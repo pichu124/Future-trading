@@ -676,3 +676,31 @@ KHÔNG phải một lần thử (không thêm dòng bảng, `n_trials` giữ 12)
   phần không giảm được và chiếm ~70% chi phí thật. Lệnh giới hạn chỉ tiết kiệm thêm ~0,07 điểm/lượt (cận dưới, chưa gắn tín
   hiệu). Một chiến lược 1 HĐ cần lợi thế thô (trước mọi chi phí) ≳ 0,6–0,7 điểm/lượt. Đối chiếu (không đổi kết luận cũ):
   lợi thế thô lớn nhất từng đo được là ~0,6 điểm/lượt của ORB (+0,2 sau giả định khớp 0,4) — vẫn dưới chi phí thật; #11 0,27; #10 0,10.
+
+### Chuẩn bị công cụ cho #12 (30/11/2026 — TRƯỚC khi chạy #12 trên bất kỳ dữ liệu thật nào)
+
+Không đổi gì trong bản đăng ký #12 (công thức, kỳ 30, chiều −1, ngưỡng 0,10, cửa sổ IS/OOS, `n_trials` 12).
+
+- **Công cụ:** `strategy/signals.py:basis_deviation` (đúng định nghĩa d và B của #8/#12; test viết trước);
+  `backtest.signal_study` nhận chuỗi tham chiếu: tín hiệu khai báo `ref_series` nhận thêm nến chỉ số CÙNG ngày, giờ mở ≤
+  phút hiện tại (`--ref-bars`), và CLI in số ngày thiếu nến chỉ số (luật "thiếu > 10% số ngày của một cửa sổ ⇒ KHÔNG
+  ĐO ĐƯỢC"). `backtest/signal_calibration.py` (`python -m backtest.signal_calibration`): chạy CHÍNH hàm tín hiệu qua CHÍNH
+  thống kê của `signal_study` trên dữ liệu ngẫu nhiên (HĐ bước ngẫu nhiên; chỉ số = HĐ − basis AR(1) độc lập ⇒ không có
+  gì để dự báo) — thực hiện luật bổ sung ghi ở mục "Sửa phương pháp đo tín hiệu".
+- **Hiệu chuẩn #12** (kỳ 30, chiều −1, ngưỡng 0,10, `n_trials` 12, 54 ngày; HĐ 1,34 điểm/phút):
+  - basis AR(1) độ lệch chuẩn 2 điểm, hệ số 0,97/phút — 1.000 bộ: t trung bình −0,03 (độ lệch chuẩn 1,03); báo động giả p <
+    0,10: 8,3% ± 1,7 (danh nghĩa 10%); sau × 12: **0,80% ± 0,56 (danh nghĩa 0,83%)**; lợi thế thô trung bình −0,005, độ
+    lệch chuẩn giữa các bộ 1,61 điểm ⇒ lợi thế thô nhỏ nhất bắt được ≈ 5,2 điểm/lượt; "ĐỦ LỚN" giả 2/1.000 (chi phí 0).
+  - độ nhạy basis 3 điểm, hệ số 0,90 — 400 bộ: t 0,08 (1,02); 9,5% ± 2,9; sau × 12: 0,50% ± 0,71; độ lệch chuẩn lợi thế thô
+    0,41 ⇒ ≈ 1,3 điểm/lượt.
+  - ⇒ Lo ngại "kiểm định hơi rộng tay ở chiều nghịch" (mục sửa phương pháp: 2,0% trên 300 bộ) KHÔNG lặp lại khi hiệu chuẩn
+    bằng chính hàm tín hiệu: tỉ lệ báo động giả đúng mức danh nghĩa. Lực của #12 phụ thuộc mạnh vào việc basis dao động
+    nhanh hay chậm (số nến vượt ngưỡng): lợi thế thô nhỏ nhất bắt được từ ~1,3 tới ~5,2 điểm/lượt; số thật biết khi chạy IS.
+- **Dữ liệu (chỉ xem cấu trúc, không xem giá):** nến 1 phút chỉ số VN30 của SSI có từ 09:15 (thị trường cơ sở khớp lệnh
+  liên tục từ 09:15) tới 11:29 và 13:00 tới 14:45 — 228 nến/ngày, kho lưu trữ có 31 ngày 15/10 → 27/11/2026. ⇒ B(t) cần 30
+  phút khớp ⇒ tín hiệu #12 sớm nhất ở nến 09:45; không đổi gì trong định nghĩa (hàm tự trả None trước đó).
+- **Lệnh chạy IS (sau 31/12/2026):** nến HĐ phải gồm cả các phiên TRƯỚC 15/10/2026 để có ADR10 ngay từ 15/10 (chỉ làm lịch
+  sử), chỉ lấy quan sát từ 15/10:
+  `python -m backtest.signal_study --bars <nến SSI HĐ, gồm trước 15/10> --ref-bars <nến SSI VN30> --signal strategy.signals:basis_deviation --horizon 30 --expected-sign -1 --threshold 0.10 --from 2026-10-15 --until 2026-12-31 --n-trials 12 --title "#12 IS"`
+  Kho lưu trữ (`claude/ssi-bar-archive`) chỉ có HĐ từ 15/10 ⇒ ghép với kho `data/ssi/ohlc1m` trên laptop/desktop, hoặc tải
+  thêm 10 phiên HĐ trước 15/10 vào kho lưu trữ.

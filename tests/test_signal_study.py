@@ -490,3 +490,64 @@ def test_cli_default_n_trials_is_rows_already_logged(tmp_path, capsys, monkeypat
     assert main(["--bars", str(cli_bars(tmp_path)), "--signal", "backtest.signal_study:placebo_signal",
                  "--horizon", "5", "--expected-sign", "1"]) == 0
     assert "× 7 cấu hình" in capsys.readouterr().out
+
+
+# ------------------------------------------------------- chuỗi tham chiếu (chỉ số) ----
+def ref_fn(bars_today, history, ref_today):
+    return float(len(ref_today)) if ref_today else None
+
+
+ref_fn.ref_series = "VN30"
+
+
+def idx_bars(day, n, start="09:00"):
+    t0 = datetime.combine(day, time.fromisoformat(start))
+    return [Bar("VN30", t0 + timedelta(minutes=i), 1300.0, 1300.0, 1300.0, 1300.0, 0) for i in range(n)]
+
+
+def test_probe_passes_todays_reference_bars_up_to_current_minute():
+    d2 = DAY + timedelta(days=1)
+    refs = idx_bars(DAY, 5) + idx_bars(d2, 2)
+    probe = SignalProbe(ref_fn, ref_bars=refs)
+    from backtest.engine import BacktestEngine  # noqa: F401  (chỉ để chắc import được)
+
+    class Ctx:
+        def __init__(self, today):
+            self.bars_today, self.history = today, ()
+    today = [bar(DAY, "09:00", 1.0, 1.0)]
+    probe.on_bar(today[-1], Ctx(today))
+    today.append(bar(DAY, "09:03", 1.0, 1.0))
+    probe.on_bar(today[-1], Ctx(today))
+    probe.on_bar(bar(d2, "09:10", 1.0, 1.0), Ctx([bar(d2, "09:10", 1.0, 1.0)]))
+    assert [v for _, v in probe.rows] == [1.0, 4.0, 2.0]                     # ≤ phút hiện tại, chỉ cùng ngày
+
+
+def test_probe_refuses_reference_signal_without_reference_bars():
+    with pytest.raises(ValueError):
+        SignalProbe(ref_fn)
+    assert SignalProbe(placebo_signal, ref_bars=idx_bars(DAY, 3)).rows == []  # tín hiệu 2 tham số bỏ qua chuỗi phụ
+
+
+def test_collect_with_reference_reports_missing_reference_days(session_cfg, cal):
+    s = cfg(session_cfg)
+    d1, d2 = DAY, DAY + timedelta(days=1)
+    bars = flat_day(d1, 20, SYM, start="09:10") + flat_day(d2, 20, SYM, start="09:10")
+    obs, info = collect(s, ref_fn, bars, horizon=1, calendar=cal, ref_bars=idx_bars(d1, 40, start="09:00"))
+    assert {o.day for o in obs} == {d1}                                      # ngày thiếu chỉ số ⇒ không có tín hiệu
+    assert info["ref_missing_days"] == [d2] and info["ref_days"] == 1
+
+
+def test_cli_reference_bars(tmp_path, capsys):
+    from core.settings import load_settings
+    mclock = MarketClock.from_settings(load_settings(), clock=FakeClock(datetime(2000, 1, 3)))
+    d = date(2026, 6, 1)
+    fpath = write_bars(tmp_path, flat_day(d, 40, mclock.trading_contract(d), start="09:10"))
+    rdir = tmp_path / "ref"
+    rdir.mkdir()
+    write_bars(rdir, idx_bars(d, 60))
+    args = ["--bars", str(fpath), "--signal", "tests.test_signal_study:ref_fn", "--horizon", "5",
+            "--expected-sign", "-1", "--n-trials", "3"]
+    assert main(args) == 2 and "❌" in capsys.readouterr().out                # thiếu --ref-bars
+    assert main(args + ["--ref-bars", str(rdir)]) == 0
+    out = capsys.readouterr().out
+    assert "chỉ số: 1/1 ngày" in out

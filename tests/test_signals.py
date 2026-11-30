@@ -110,3 +110,60 @@ def test_trend_adr_ignores_bars_of_today_in_history():
 
 def test_trend_none_without_bars():
     assert intraday_trend([], history()) is None
+
+
+# ------------------------------------------------------------ #12 ----
+from strategy.signals import basis_deviation  # noqa: E402
+
+
+def fut(i, close, day=DAY):
+    ts = datetime.combine(day, time(9, 0)) + timedelta(minutes=i)
+    return Bar(SYM, ts, close, close, close, close, 10)
+
+
+def idx(i, close, day=DAY):
+    ts = datetime.combine(day, time(9, 0)) + timedelta(minutes=i)
+    return Bar("VN30", ts, close, close, close, close, 0)
+
+
+def test_basis_declares_history_and_reference_series():
+    assert basis_deviation.history_days == 10 and basis_deviation.ref_series == "VN30"
+
+
+def test_basis_is_deviation_from_mean_of_previous_30_matched_minutes_in_adr_units():
+    # basis = 2 trong 30 phút đầu, phút 30 basis = 6 ⇒ D = (6 − 2) / 20
+    f = [fut(i, 1302.0) for i in range(30)] + [fut(30, 1306.0)]
+    r = [idx(i, 1300.0) for i in range(31)]
+    assert basis_deviation(f, history(), r) == pytest.approx(4.0 / 20.0)
+    assert basis_deviation(f[:30], history(), r[:30]) is None                 # mới có 29 phút trước
+
+
+def test_basis_window_uses_most_recent_30_matched_minutes_only():
+    f = [fut(i, 1310.0) for i in range(10)] + [fut(i, 1302.0) for i in range(10, 40)] + [fut(40, 1302.0)]
+    r = [idx(i, 1300.0) for i in range(41)]
+    assert basis_deviation(f, history(), r) == pytest.approx(0.0)              # 10 phút basis 10 nằm ngoài cửa sổ
+
+
+def test_basis_skips_minutes_without_index_bar():
+    f = [fut(i, 1302.0) for i in range(32)]
+    r = [idx(i, 1300.0) for i in range(32) if i not in (5, 6)]                 # thiếu 2 phút ⇒ chỉ còn 29 phút khớp trước phút 31
+    assert basis_deviation(f, history(), r) is None
+    f.append(fut(32, 1304.0))
+    r.append(idx(32, 1300.0))
+    assert basis_deviation(f, history(), r) == pytest.approx((4.0 - 2.0) / 20.0)
+
+
+def test_basis_none_when_current_minute_has_no_index_bar():
+    f = [fut(i, 1302.0) for i in range(31)]
+    r = [idx(i, 1300.0) for i in range(30)]
+    assert basis_deviation(f, history(), r) is None
+
+
+def test_basis_ignores_index_bars_of_other_days_and_needs_adr():
+    f = [fut(i, 1302.0) for i in range(30)] + [fut(30, 1306.0)]
+    r = [idx(i, 1300.0) for i in range(31)]
+    other = [idx(i, 9.0, day=DAY - timedelta(days=1)) for i in range(31)]
+    assert basis_deviation(f, history(), other + r) == pytest.approx(0.2)
+    assert basis_deviation(f, history(9), r) is None
+    assert basis_deviation(f, history(), []) is None
+    assert basis_deviation([], history(), r) is None

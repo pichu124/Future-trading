@@ -1,5 +1,15 @@
 # Tiến độ
 
+## 2026-11-30 — Chuẩn bị công cụ cho #12 (basis) + hiệu chuẩn trên dữ liệu ngẫu nhiên
+
+- `strategy/signals.py:basis_deviation` (#12); `backtest.signal_study` nhận chuỗi chỉ số (`--ref-bars`, báo ngày thiếu
+  chỉ số); `backtest/signal_calibration.py` (hiệu chuẩn chính hàm tín hiệu trên bước ngẫu nhiên). Test viết trước
+  (+21 test); thử phá 14 dòng ⇒ đều có test đỏ sau khi bổ sung. Cả bộ: 1.803 test đạt.
+- Hiệu chuẩn #12 (1.000 bộ): báo động giả sau × 12 = 0,80% (danh nghĩa 0,83%) — đúng mức; không lệch. Lợi thế thô nhỏ nhất
+  bắt được ~1,3–5,2 điểm/lượt tuỳ basis dao động nhanh hay chậm.
+- Nến chỉ số VN30 có từ 09:15 ⇒ tín hiệu #12 sớm nhất 09:45.
+- Đo IS sau 31/12/2026 (lệnh ở research/log.md); cần nến HĐ trước 15/10 làm lịch sử ADR.
+
 ## 2026-11-30 — Kết quả kiểm toán chi phí (12 phiên recorder)
 
 - Lệnh thị trường 1 HĐ: 0,095 ± 0,008 điểm/chiều (giả định backtest 0,20) ⇒ mỗi lượt 0,66 điểm thay vì 0,87. Lệnh giới hạn

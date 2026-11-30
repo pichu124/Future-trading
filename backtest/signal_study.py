@@ -26,6 +26,7 @@ Mỗi (tín hiệu, kỳ, ngưỡng) đo trên dữ liệu thật = MỘT lần 
 from __future__ import annotations
 
 import argparse
+import bisect
 import importlib
 import math
 import zlib
@@ -70,15 +71,37 @@ class Observation:
 
 
 class SignalProbe:
-    """Chiến lược không ra lệnh: ghi (nến, giá trị tín hiệu) tại mỗi nến đã đóng mà engine đưa tới."""
+    """Chiến lược không ra lệnh: ghi (nến, giá trị tín hiệu) tại mỗi nến đã đóng mà engine đưa tới.
 
-    def __init__(self, fn: SignalFn):
+    Tín hiệu khai báo `fn.ref_series` (vd "VN30") nhận thêm `ref_today` = nến tham chiếu CÙNG ngày, giờ mở ≤ giờ mở nến
+    hiện tại (nến tham chiếu cùng phút đóng cùng lúc ⇒ không nhìn tương lai). Cần truyền `ref_bars`.
+    """
+
+    def __init__(self, fn: SignalFn, ref_bars: Optional[Sequence[Bar]] = None):
         self.fn = fn
         self.history_days = int(getattr(fn, "history_days", 0) or 0)
+        self.needs_ref = getattr(fn, "ref_series", None) is not None
+        if self.needs_ref and ref_bars is None:
+            raise ValueError(f"tín hiệu cần chuỗi tham chiếu {fn.ref_series} — truyền ref_bars / --ref-bars")
+        self._ref: dict[date, tuple[list[datetime], list[Bar]]] = {}
+        for b in sorted(ref_bars or (), key=lambda x: x.start):
+            starts, items = self._ref.setdefault(b.start.date(), ([], []))
+            starts.append(b.start)
+            items.append(b)
         self.rows: list[tuple[Bar, Optional[float]]] = []
 
+    @property
+    def ref_dates(self) -> set:
+        return set(self._ref)
+
     def on_bar(self, bar: Bar, ctx) -> tuple:
-        self.rows.append((bar, self.fn(ctx.bars_today, ctx.history)))
+        if self.needs_ref:
+            starts, items = self._ref.get(bar.start.date(), ([], []))
+            ref_today = items[:bisect.bisect_right(starts, bar.start)]
+            value = self.fn(ctx.bars_today, ctx.history, ref_today)
+        else:
+            value = self.fn(ctx.bars_today, ctx.history)
+        self.rows.append((bar, value))
         return ()
 
 
@@ -308,7 +331,7 @@ def tradable_window(settings) -> tuple[time, time, time]:
 
 
 def collect(settings, fn: SignalFn, bars: Sequence[Bar], horizon: int, calendar=None,
-            date_from: Optional[date] = None) -> tuple[list[Observation], dict]:
+            date_from: Optional[date] = None, ref_bars: Optional[Sequence[Bar]] = None) -> tuple[list[Observation], dict]:
     """Chạy tín hiệu qua engine (không lệnh nào được đặt) → quan sát trong cửa sổ giao dịch được phép.
 
     Bỏ ngày đáo hạn khi `risk.trade_on_expiry_day` = false. `date_from`: chỉ lấy quan sát từ ngày này (nến trước đó vẫn
@@ -317,7 +340,7 @@ def collect(settings, fn: SignalFn, bars: Sequence[Bar], horizon: int, calendar=
     from backtest.engine import BacktestEngine
     from core.clock import FakeClock, MarketClock
 
-    probe = SignalProbe(fn)
+    probe = SignalProbe(fn, ref_bars=ref_bars)
     engine = BacktestEngine(settings, probe, calendar=calendar)
     res = engine.run_bars(bars)
     days = sorted({b.start.date() for b, _ in probe.rows})
@@ -331,7 +354,12 @@ def collect(settings, fn: SignalFn, bars: Sequence[Bar], horizon: int, calendar=
         obs = [o for o in obs if o.day >= date_from]
     info = {"days": len(days), "n_bars": int(res.data_quality.get("n_bars", len(probe.rows))),
             "skipped_expiry_days": len(skip), "warnings": list(res.warnings),
-            "first_day": days[0] if days else None, "last_day": days[-1] if days else None}
+            "first_day": days[0] if days else None, "last_day": days[-1] if days else None,
+            "ref_days": None, "ref_missing_days": []}
+    if probe.needs_ref:
+        have = probe.ref_dates
+        info["ref_missing_days"] = [d for d in days if d not in have]
+        info["ref_days"] = len(days) - len(info["ref_missing_days"])
     return obs, info
 
 
@@ -383,6 +411,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--until", type=date.fromisoformat, help="bỏ MỌI nến sau ngày này (đừng chạm dữ liệu còn sạch)")
     ap.add_argument("--n-trials", type=int, default=None,
                     help="mặc định = số dòng cấu hình trong research/log.md (phép đo phải được đăng ký TRƯỚC khi chạy)")
+    ap.add_argument("--ref-bars", nargs="+", help="nến 1 phút của chuỗi tham chiếu (vd data/ssi/index1m/VN30) cho tín hiệu "
+                    "khai báo ref_series")
     ap.add_argument("--title", default="")
     args = ap.parse_args(argv)
 
@@ -399,7 +429,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.threshold is not None and args.threshold_quantile is not None:
             raise ValueError("chỉ dùng một trong --threshold và --threshold-quantile")
         n_trials = args.n_trials if args.n_trials is not None else count_logged_trials()
-        obs, info = collect(settings, fn, bars, args.horizon, date_from=args.date_from)
+        ref_bars = cut_until(load_bars_parquet(args.ref_bars)[0], args.until) if args.ref_bars else None
+        obs, info = collect(settings, fn, bars, args.horizon, date_from=args.date_from, ref_bars=ref_bars)
         threshold, note = args.threshold or 0.0, ""
         if args.threshold_quantile is not None:
             q = signal_quantile(obs, args.threshold_quantile)
@@ -412,6 +443,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     print(f"(dữ liệu: {info['days']} ngày {info['first_day']} → {info['last_day']}, {info['n_bars']} nến; bỏ "
           f"{info['skipped_expiry_days']} ngày đáo hạn; {skipped} dòng nến hỏng; {len(info['warnings'])} cảnh báo engine)")
+    if info["ref_days"] is not None:
+        miss = info["ref_missing_days"]
+        pct = 100.0 * len(miss) / info["days"] if info["days"] else 0.0
+        print(f"(chỉ số: {info['ref_days']}/{info['days']} ngày có nến; thiếu {len(miss)} ngày = {pct:.0f}%"
+              + (f": {', '.join(str(d) for d in miss[:10])}" if miss else "") + ")")
     if note:
         print(note)
     print(render(report, args.title or name, args.horizon))
