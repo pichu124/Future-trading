@@ -197,6 +197,9 @@ recorder:
   # TẮT tới khi `python scripts/dnse_feed_probe.py --krx <mã chính> <mã kế tiếp> --extra-contract <tên>` xác nhận
   # server nhận đăng ký nhiều mã trong một message (docs/broker_notes.md §1.4 ❓). Chưa bật ⇒ dùng downloader.
   record_next_contract_on_roll_eve: false
+  # Ghi thêm MỖI ngày các kỳ hạn này (VN30F1M / VN30F2M / VN30F1Q / VN30F2Q) trên cùng kết nối, ngoài HĐ giao dịch.
+  # Đề xuất ["VN30F1M", "VN30F2M"] (có cả ngày đáo hạn + ngày roll). Để [] tới khi probe trên xác nhận ✅.
+  also_record: []
 
 feeds:
   primary: dnse

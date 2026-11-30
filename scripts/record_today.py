@@ -6,7 +6,8 @@
   chạy `scripts/validate_day.py` (báo cáo chất lượng + `data/bars/<ngày>.parquet` cho backtest).
 - Feed chết bất thường ⇒ vẫn lưu phần đã nhận, thoát mã 1 (Task Scheduler ghi "Last Run Result").
 - Ngày trước roll + bật `recorder.record_next_contract_on_roll_eve`: ghi thêm HĐ kế tiếp trên CÙNG kết nối
-  (đo chênh lệch back-adjust cho chiến lược nhiều ngày); kiểm định chất lượng chỉ trên HĐ giao dịch.
+  (đo chênh lệch back-adjust cho chiến lược nhiều ngày); `recorder.also_record` (vd ["VN30F1M", "VN30F2M"]): ghi thêm
+  các kỳ hạn đó MỖI ngày. Kiểm định chất lượng chỉ trên HĐ giao dịch; HĐ ghi thêm chỉ được đếm và dựng bar.
 - Chặn hai tiến trình ghi cùng lúc trên một máy bằng `live.instance_lock.InstanceLock`
   (file `state/recorder.lock`, tách khỏi khoá của bot giao dịch).
 
@@ -63,11 +64,35 @@ def roll_eve_extras(d, cal: TradingCalendar, roll_days_before_expiry: int) -> li
     return [nxt] if nxt != tc else []
 
 
+TERMS = ("VN30F1M", "VN30F2M", "VN30F1Q", "VN30F2Q")
+
+
+def also_record_extras(settings, d, cal: TradingCalendar) -> list[str]:
+    """HĐ theo kỳ hạn trong `recorder.also_record` (vd ["VN30F1M", "VN30F2M"]) tại ngày d. Thiếu / null ⇒ []."""
+    terms = settings.get("recorder.also_record")
+    if terms is None:
+        return []
+    if not isinstance(terms, (list, tuple)) or any(t not in TERMS for t in terms):
+        raise ValueError(f"recorder.also_record phải là danh sách trong {TERMS}, nhận {terms!r}")
+    listed = contracts.listed_contracts(d, cal)
+    return [listed[t] for t in terms]
+
+
 def feed_kwargs(settings, d, cal: TradingCalendar, roll_days_before_expiry: int) -> dict:
-    """Tham số thêm cho DnseFeed. Ghi HĐ kế tiếp chỉ khi bật `recorder.record_next_contract_on_roll_eve`
-    (mặc định TẮT tới khi `dnse_feed_probe.py --extra-contract` xác nhận đăng ký nhiều mã — broker_notes §1.4)."""
-    on = settings.get("recorder.record_next_contract_on_roll_eve") is True
-    return {"extra_contracts": roll_eve_extras(d, cal, roll_days_before_expiry) if on else []}
+    """Tham số thêm cho DnseFeed: HĐ ghi thêm trên CÙNG kết nối, ngoài HĐ bot giao dịch, không trùng.
+
+    - `recorder.record_next_contract_on_roll_eve`: ngày trước roll ghi HĐ kế tiếp;
+    - `recorder.also_record`: các kỳ hạn ghi thêm MỖI ngày.
+    Cả hai mặc định tắt tới khi `dnse_feed_probe.py --extra-contract` xác nhận đăng ký nhiều mã (broker_notes §1.4)."""
+    primary = contracts.trading_contract(d, cal, roll_days_before_expiry)
+    wanted = roll_eve_extras(d, cal, roll_days_before_expiry) \
+        if settings.get("recorder.record_next_contract_on_roll_eve") is True else []
+    wanted += also_record_extras(settings, d, cal)
+    out: list[str] = []
+    for name in wanted:
+        if name != primary and name not in out:
+            out.append(name)
+    return {"extra_contracts": out}
 
 
 def computed_listing(d, cal: TradingCalendar, roll_days_before_expiry: int, extras) -> list[str]:
@@ -199,7 +224,7 @@ def main(argv=None) -> int:
     today = mclock.now().date()
     extra_kw = feed_kwargs(settings, today, mclock.calendar, mclock.roll_days_before_expiry)
     if extra_kw["extra_contracts"]:
-        log.info("Ngày trước roll: ghi thêm %s (đo chênh lệch back-adjust)", ", ".join(extra_kw["extra_contracts"]))
+        log.info("Ghi thêm %s (ngoài HĐ giao dịch)", ", ".join(extra_kw["extra_contracts"]))
 
     async def lister():
         if args.krx:

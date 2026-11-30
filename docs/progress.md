@@ -1,5 +1,20 @@
 # Tiến độ
 
+## 2026-11-30 — Recorder: tuỳ chọn ghi thêm F1M + F2M mỗi ngày (`recorder.also_record`)
+
+- Trước đây recorder chỉ ghi MỘT HĐ mỗi ngày (HĐ bot giao dịch: F1M; ngày đáo hạn là F2M); cờ ghi HĐ kế tiếp ngày trước
+  roll có sẵn nhưng tắt.
+- `scripts/record_today.py`: `recorder.also_record` (danh sách kỳ hạn VN30F1M/F2M/F1Q/F2Q) ghi thêm mỗi ngày trên CÙNG kết
+  nối, gộp với cờ ngày trước roll, không trùng HĐ chính. Kiểm định chất lượng vẫn chỉ trên HĐ giao dịch; HĐ thêm được đếm
+  và dựng bar. Test viết trước (+5). Cả bộ: 1.815 test đạt.
+- Mặc định `also_record: []` — CHƯA bật, chờ probe xác nhận DNSE nhận nhiều mã trên một kết nối.
+
+**Người dùng cần làm (laptop, trong giờ giao dịch, KHÔNG trùng giờ recorder đang chạy nếu DNSE giới hạn số kết nối ❓)**
+- [ ] `git pull` nhánh này trong `D:\Future-trading`, rồi:
+  `& $PY scripts\dnse_feed_probe.py --krx 41I1GC000 41I1H1000 --extra-contract VN30F2701 --seconds 120`
+- [ ] Thấy `✅ nhận tick của mọi mã đã đăng ký` ⇒ đặt `recorder.also_record: ["VN30F1M", "VN30F2M"]` trong
+  `config/settings.yaml` (hoặc báo Claude làm).
+
 ## 2026-11-30 — Recorder: bớt báo động giả trong kiểm định cuối ngày
 
 - Hai cảnh báo ⚠️ là báo động giả: 30/11 hụt 3 HĐ / ~262 nghìn HĐ (feed rơi một hai message nhỏ); 19/11 khoảng trống
