@@ -232,3 +232,74 @@ def test_script_end_to_end(tmp_path, session_cfg):
     assert (data / "bars" / f"{DAY.isoformat()}.parquet").exists()
     assert (data / "validation" / f"{DAY.isoformat()}.json").exists()
     assert rep.reference is not None and rep.reference["minutes_compared"] == 1
+
+
+# ---------------------------------------------- ngưỡng cảnh báo (30/11/2026) ----
+# Báo động giả: hụt 3 HĐ / ~262.000 HĐ cả phiên (30/11) và khoảng trống 5–9 s trên HĐ thưa lệnh ngày đáo hạn (19/11).
+# ⇒ hụt KL chỉ là VẤN ĐỀ khi > max(số HĐ tối thiểu, tỉ lệ × KL cả phiên); dưới ngưỡng ghi vào notes. Ngày đáo hạn
+# dùng ngưỡng khoảng trống riêng (rộng hơn).
+
+def _vd(d, **kw):
+    return validate_day(d, segments=SEG, tick_size=0.1, gap_seconds=5, divergence_ticks=3, stale_seconds=5, **kw)
+
+
+class TestAlertThresholds:
+    def test_default_still_flags_any_shortfall(self, tmp_path):
+        rep = _vd(record(tmp_path, full_day_ticks()))
+        assert any("ssi" in i and "hụt 1" in i for i in rep.issues)
+
+    def test_small_shortfall_below_contract_floor_is_a_note(self, tmp_path):
+        rep = _vd(record(tmp_path, full_day_ticks()), volume_gap_alert_contracts=1)
+        assert not any("hụt" in i for i in rep.issues)                 # 1 HĐ không > 1
+        assert any("ssi" in n and "hụt 1" in n and "dưới ngưỡng" in n for n in rep.notes)
+
+    def test_fraction_of_session_volume_sets_threshold(self, tmp_path):
+        rep = _vd(record(tmp_path, full_day_ticks()), volume_gap_alert_frac=0.01)   # 1% × 151 = 1,51 HĐ
+        assert not any("hụt" in i for i in rep.issues)
+        rep = _vd(record(tmp_path / "b", full_day_ticks()), volume_gap_alert_frac=0.005)  # 0,755 HĐ
+        assert any("hụt" in i for i in rep.issues)
+
+    def test_threshold_is_the_larger_of_the_two(self, tmp_path):
+        rep = _vd(record(tmp_path, full_day_ticks()), volume_gap_alert_contracts=0, volume_gap_alert_frac=0.01)
+        assert not any("hụt" in i for i in rep.issues)
+
+
+def test_gap_seconds_for_uses_expiry_threshold_on_expiry_day():
+    from core.calendar import TradingCalendar
+    from core.settings import Settings
+    from scripts.validate_day import gap_seconds_for
+    cal = TradingCalendar.default()
+    s = Settings({"recorder": {"gap_seconds": 5, "expiry_gap_seconds": 30}, "contract": {"roll_days_before_expiry": 1}})
+    assert gap_seconds_for(date(2026, 11, 19), s, cal) == 30                     # đáo hạn VN30F2611
+    assert gap_seconds_for(date(2026, 11, 20), s, cal) == 5
+    assert gap_seconds_for(date(2026, 11, 20), Settings({}), cal) == 5.0          # thiếu cấu hình ⇒ như cũ
+    assert gap_seconds_for(date(2026, 11, 19), Settings({"recorder": {"gap_seconds": 7}}), cal) == 7
+
+
+def test_script_reads_alert_thresholds_from_settings(tmp_path, session_cfg):
+    from core.settings import Settings
+    from scripts.validate_day import run
+    exp = date(2026, 11, 19)
+    data = tmp_path / "data"
+    rec = TickRecorder(data, FakeClock(datetime(2026, 11, 19, 10, 0)))
+    for t in full_day_ticks():
+        rec.add(Tick("VN30F2612", datetime.combine(exp, t.ts.time()), last=t.last, last_qty=t.last_qty,   # HĐ giao dịch 19/11
+                     total_volume=t.total_volume, bid=t.bid, ask=t.ask, source=t.source))
+    rec.flush()
+    s = Settings({"paths": {"data_dir": str(data)}, "session": session_cfg,
+                  "contract": {"tick_size_points": 0.1, "daily_limit_pct": 7.0, "roll_days_before_expiry": 1},
+                  "feeds": {"primary": "dnse", "feed_divergence_ticks": 3, "feed_stale_seconds": 5},
+                  "recorder": {"gap_seconds": 5, "expiry_gap_seconds": 30, "volume_gap_alert_contracts": 5,
+                               "volume_gap_alert_frac": 0.0001}})
+    _, rep = run(exp, s, ref_price=None)
+    assert not any("hụt" in i for i in rep.issues)
+    assert any("khoảng trống > 30s" in i for i in rep.issues)                     # ngày đáo hạn: ngưỡng 30 s
+
+
+def test_repo_settings_have_alert_thresholds():
+    from core.settings import load_settings
+    s = load_settings()
+    assert s.require("recorder.volume_gap_alert_contracts") >= 1
+    assert 0 < s.require("recorder.volume_gap_alert_frac") < 0.01
+    assert s.require("recorder.expiry_gap_seconds") > s.require("recorder.gap_seconds") > 0
+    assert s.require("recorder.expiry_gap_seconds") < s.require("risk.flatten_on_feed_silence_seconds")

@@ -188,6 +188,11 @@ recorder:
   stop: "15:00"
   notify_end_of_day: true               # gửi tóm tắt kiểm định dữ liệu lên Telegram kênh trading sau khi dừng ghi
   watch_max_age_seconds: 180             # scripts/check_recorder.py: file mới nhất cũ hơn ngần này (phiên liên tục) ⇒ báo Telegram
+  # Kiểm định cuối ngày (scripts/validate_day.py) — ngưỡng để báo ⚠️ (30/11/2026: hai báo động giả 19/11 và 30/11).
+  gap_seconds: 5                        # khoảng trống > ngần này giây trong phiên liên tục ⇒ vấn đề
+  expiry_gap_seconds: 20                # ngày đáo hạn: HĐ theo dõi là HĐ tháng xa, thưa lệnh; giữ < risk.flatten_on_feed_silence_seconds
+  volume_gap_alert_contracts: 50        # hụt KL khớp lệnh so với KL luỹ kế chỉ là vấn đề khi > max(50 HĐ,
+  volume_gap_alert_frac: 0.0001         #   0,01% KL cả phiên); dưới ngưỡng ghi vào notes của data/validation/<ngày>.json
   # Ngày trước roll: ghi thêm HĐ kế tiếp (cùng kết nối) để đo chênh lệch back-adjust cho chiến lược nhiều ngày.
   # TẮT tới khi `python scripts/dnse_feed_probe.py --krx <mã chính> <mã kế tiếp> --extra-contract <tên>` xác nhận
   # server nhận đăng ký nhiều mã trong một message (docs/broker_notes.md §1.4 ❓). Chưa bật ⇒ dùng downloader.

@@ -1,5 +1,15 @@
 # Tiến độ
 
+## 2026-11-30 — Recorder: bớt báo động giả trong kiểm định cuối ngày
+
+- Hai cảnh báo ⚠️ là báo động giả: 30/11 hụt 3 HĐ / ~262 nghìn HĐ (feed rơi một hai message nhỏ); 19/11 khoảng trống
+  5–9 s trên VN30F2612 ngày đáo hạn (HĐ tháng xa, 16.162 lần khớp; KL luỹ kế khớp đủ 34.517 = 34.517).
+- `recorder/validate.py`: hụt KL chỉ là vấn đề khi > max(`recorder.volume_gap_alert_contracts` 50, `volume_gap_alert_frac`
+  0,01% × KL cả phiên); dưới ngưỡng ghi vào notes. `scripts/validate_day.py`: `gap_seconds_for` — ngày đáo hạn dùng
+  `recorder.expiry_gap_seconds` 20 s (vẫn < `risk.flatten_on_feed_silence_seconds` 30 s), ngày thường `recorder.gap_seconds` 5 s.
+- Test viết trước (+7 test, 5/5 đột biến bị bắt). Cả bộ: 1.810 test đạt. Chỉ đổi cách BÁO, không đổi dữ liệu ghi.
+- Laptop cần `git pull` nhánh này trên `D:\Future-trading` để recorder dùng ngưỡng mới.
+
 ## 2026-11-30 — Chuẩn bị công cụ cho #12 (basis) + hiệu chuẩn trên dữ liệu ngẫu nhiên
 
 - `strategy/signals.py:basis_deviation` (#12); `backtest.signal_study` nhận chuỗi chỉ số (`--ref-bars`, báo ngày thiếu

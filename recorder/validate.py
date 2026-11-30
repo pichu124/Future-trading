@@ -218,7 +218,8 @@ def validate_day(day_dir: Path, *, segments: Sequence[Segment], tick_size: float
                  ref_price: Optional[float] = None, daily_limit_pct: float = 7.0,
                  jump_pct: float = 1.0, reference_bars: Optional[Sequence[Bar]] = None,
                  bars_source: Optional[str] = None, tolerance_ticks: float = 2.0,
-                 primary_symbol: Optional[str] = None) -> DayReport:
+                 primary_symbol: Optional[str] = None, volume_gap_alert_contracts: float = 0,
+                 volume_gap_alert_frac: float = 0.0) -> DayReport:
     """`primary_symbol` = HĐ bot giao dịch ngày đó: mọi kiểm chất lượng chỉ trên HĐ này; HĐ khác (ghi thêm ngày
     trước roll) chỉ được đếm và dựng bar. Không truyền mà dữ liệu có nhiều HĐ ⇒ báo lỗi (kiểm lẫn HĐ là sai)."""
     all_ticks = load_ticks(Path(day_dir)) if Path(day_dir).exists() else []
@@ -277,8 +278,13 @@ def validate_day(day_dir: Path, *, segments: Sequence[Segment], tick_size: float
         if s.jumps:
             rep.notes.append(f"{src}: {s.jumps} lần giá nhảy > {jump_pct:g}% giữa hai lần khớp")
         if s.volume.get("checked") and s.volume["missing"]:
-            rep.issues.append(f"{src}: hụt {s.volume['missing']} HĐ khớp lệnh so với KL luỹ kế "
-                              "(feed rơi message)")
+            # hụt vài HĐ / cả phiên (feed rơi một hai message nhỏ) không ảnh hưởng giá/nến ⇒ chỉ là vấn đề khi vượt ngưỡng
+            limit = max(float(volume_gap_alert_contracts), volume_gap_alert_frac * abs(s.volume["implied"]))
+            text = f"{src}: hụt {s.volume['missing']} HĐ khớp lệnh so với KL luỹ kế (feed rơi message)"
+            if abs(s.volume["missing"]) > limit:
+                rep.issues.append(text)
+            else:
+                rep.notes.append(f"{text} — dưới ngưỡng cảnh báo {limit:g} HĐ")
 
     rep.divergence = divergence_stats(ticks, segments, tick_size, divergence_ticks, stale_seconds)
     if rep.divergence and rep.divergence["seconds_over_threshold"]:
