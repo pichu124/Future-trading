@@ -1,5 +1,17 @@
 # Tiến độ
 
+## 2026-11-30 — Kết quả kiểm toán chi phí (12 phiên recorder)
+
+- Lệnh thị trường 1 HĐ: 0,095 ± 0,008 điểm/chiều (giả định backtest 0,20) ⇒ mỗi lượt 0,66 điểm thay vì 0,87. Lệnh giới hạn
+  chờ 10–60 s rồi đuổi: 0,059–0,069 điểm/chiều (khớp 69–86%) ⇒ 0,58–0,60 điểm/lượt (cận dưới cho tín hiệu theo đà).
+- Spread 1 bước chỉ 43,6% thời gian (2 bước 31,3%, ≥ 3 bước 25,1%); độ sâu trung vị 3 HĐ ở giá tốt nhất.
+- Theo luật chốt trước: cận trên 0,103 làm tròn lên bước giá = 0,2 ⇒ GIỮ NGUYÊN giả định chi phí của backtest; 12 lần thử
+  cũ giữ kết luận. Phí + thuế 0,467 chiếm ~70% chi phí thật.
+
+**Người dùng cần làm**
+- [ ] Xoá thư mục phụ khi không cần: `git worktree remove ..\ft-research` (laptop: trong `D:\Future-trading`; desktop:
+  trong `E:\Future-trading`).
+
 ## 2026-11-28 — Kiểm toán chi phí khớp lệnh (`backtest/cost_audit.py`)
 
 **Đã xong**

@@ -651,3 +651,28 @@ KHÔNG phải một lần thử (không thêm dòng bảng, `n_trials` giữ 12)
   chạy ~1 giây; lệnh thị trường 0,058 điểm/chiều (= nửa spread trung bình, đúng như phải thế); lệnh giới hạn chờ 10/30/60 s
   khớp 83/91/94% nhưng thiếu hụt 0,10–0,13 — trên bước ngẫu nhiên, lệnh giới hạn khớp đúng lúc giá đi ngược và bị lỡ đúng
   lúc giá đi xuôi, nên rẻ hơn lệnh thị trường là KHÔNG tự nhiên; số thật sẽ cho biết thị trường có khác bước ngẫu nhiên không.
+
+### Kết quả kiểm toán chi phí — 12 phiên 11/11 → 27/11/2026 (30/11/2026, laptop, commit d322ec8)
+
+- **Dữ liệu:** recorder feed DNSE, 12 phiên (10/11 không có thư mục trong khoảng chạy; 11/11 bắt đầu muộn ⇒ 358 thay vì 416
+  quyết định; 19/11 là ngày đáo hạn F2611, F2612 chỉ 218.738 tick). 4.934 quyết định (đầu phút × 2 chiều), 47,1 giờ phiên
+  liên tục, 1.133.187 lần khớp.
+- **Spread theo thời gian:** 1 bước 43,6% · 2 bước 31,3% · ≥ 3 bước 25,1%; nửa spread trung bình 0,096 điểm; gần như đều
+  theo khung giờ (0,095–0,100). Độ sâu nhỏ hơn của hai phía ở giá tốt nhất: trung vị 3 HĐ. Spread RỘNG hơn giả định ngầm
+  "thường 1 bước" của spread giả trong backtest, nhưng backtest bù bằng trượt 1 bước.
+- **Giao dịch thật:** nửa spread hiệu dụng 0,139 (theo KL 0,147) > nửa spread niêm yết 0,096 — khớp dồn vào lúc spread
+  rộng, và báo giá gắn trên tick khớp là báo giá TRƯỚC khớp (có thể đã cũ); 47,9% khớp ở giá bán, 48,6% ở giá mua.
+- **Thiếu hụt mỗi chiều so với mid lúc quyết định (± 2 sai số chuẩn theo ngày):** lệnh thị trường 0,095 ± 0,008 (cận
+  trên 0,103); giới hạn chờ 10 s rồi đuổi 0,069 ± 0,009 (khớp 68,9%); 30 s 0,061 ± 0,010 (81,0%); 60 s 0,059 ± 0,015
+  (86,3%). Mỗi lượt (gồm phí + thuế 0,467): thị trường 0,66; giới hạn 0,58–0,60; giả định backtest 0,87.
+- **Áp luật đã chốt (mục trên, luật 2):** ≥ 10 phiên ✅; cận trên lệnh thị trường 0,103 < giả định 0,20 ✅ ⇒ được hạ, nhưng
+  chỉ tới mức làm tròn LÊN theo bước giá của cận trên: 0,103 → 0,2 điểm. ⇒ **GIỮ NGUYÊN** `backtest.slippage_ticks: 1`,
+  `backtest.synthetic_spread_ticks: 1` (engine chỉ biểu diễn được bội số bước giá; 0,103 nhỉnh hơn 0,1). Luật 1: 12 lần
+  thử cũ giữ kết luận.
+- **Ghi nhận trung thực:** bỏ ngày đáo hạn 19/11 (bot không giao dịch ngày đáo hạn, `trade_on_expiry_day: false`) có thể
+  kéo cận trên xuống dưới 0,1 — nhưng đó là quyết định SAU khi xem số ⇒ không áp dụng cho lần này. Đề xuất (chưa làm):
+  công cụ bỏ ngày đáo hạn cho khớp với luật rủi ro, áp từ lần kiểm toán SAU trên dữ liệu MỚI (≥ 10 phiên sau 27/11).
+- **Ý nghĩa:** chi phí khớp lệnh thật ~0,19 điểm/lượt (lệnh thị trường) — khoảng một nửa giả định 0,4; phí + thuế 0,467 là
+  phần không giảm được và chiếm ~70% chi phí thật. Lệnh giới hạn chỉ tiết kiệm thêm ~0,07 điểm/lượt (cận dưới, chưa gắn tín
+  hiệu). Một chiến lược 1 HĐ cần lợi thế thô (trước mọi chi phí) ≳ 0,6–0,7 điểm/lượt. Đối chiếu (không đổi kết luận cũ):
+  lợi thế thô lớn nhất từng đo được là ~0,6 điểm/lượt của ORB (+0,2 sau giả định khớp 0,4) — vẫn dưới chi phí thật; #11 0,27; #10 0,10.
