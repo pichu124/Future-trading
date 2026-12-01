@@ -749,3 +749,13 @@ CME, ranh giới ngày 22:00 UTC) → (3) kiểm toán chi phí/spread/biên đ�
   tỷ lệ chi phí / RMS, hồ sơ theo giờ phiên (biến động, khối lượng hoặc số tick, spread).
 - Không chọn tín hiệu hay tham số nào từ bảng này. Kỳ nắm giữ cho tín hiệu ở module 4 sẽ được đăng ký trước kèm lý do;
   được phép viện dẫn bảng "chi phí / RMS" (không dùng lợi suất có điều kiện theo tín hiệu nào). `n_trials` không đổi.
+
+**Kết quả kiểm toán BTC IS (laptop, 01/12/2026)** — 1.461 ngày, 1 ngày ngắn bị loại (08/02/2018):
+- Chi phí / biên độ ngày: 4,6–6,5 % (ADR) và 5,5–8,0 % (ngày trung vị) — gấp 2–3 lần VN30F (2,3–3,0 %).
+- RMS lợi suất 15/30/60/240 phút: 44,9 / 62,6 / 87,1 / 165,7 bps ⇒ chi phí / RMS 0,71 / 0,51 / 0,37 / 0,19 (VN30F ước
+  ~0,12 ở 30 phút, ~0,08 ở 60 phút với độ lệch 1,34 điểm/phút). RMS ≈ 1,75 × |TB| ⇒ đuôi dày.
+- Tương quan hoà vốn của chiến lược theo dấu tín hiệu ≈ (chi phí / RMS) / 0,8 ⇒ ~0,64 ở 30 phút, ~0,46 ở 60 phút,
+  ~0,24 ở 240 phút — phi thực tế cho tín hiệu intraday.
+- Theo giờ: biến động + khối lượng cao nhất 12–16 UTC (phiên Mỹ), thấp nhất 3–7 UTC.
+- Quyết định (01/12/2026): KHÔNG đăng ký tín hiệu intraday BTC nào; đợi kiểm toán vàng. Nếu thử BTC sau này: chỉ kỳ ≥ 4 giờ,
+  đăng ký trước, cộng `n_trials`. Kịch bản perp nước ngoài (~10–12 bps) chỉ để tham khảo — kênh đã loại vì pháp lý.
