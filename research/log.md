@@ -704,3 +704,9 @@ Không đổi gì trong bản đăng ký #12 (công thức, kỳ 30, chiều −
   `python -m backtest.signal_study --bars <nến SSI HĐ, gồm trước 15/10> --ref-bars <nến SSI VN30> --signal strategy.signals:basis_deviation --horizon 30 --expected-sign -1 --threshold 0.10 --from 2026-10-15 --until 2026-12-31 --n-trials 12 --title "#12 IS"`
   Kho lưu trữ (`claude/ssi-bar-archive`) chỉ có HĐ từ 15/10 ⇒ ghép với kho `data/ssi/ohlc1m` trên laptop/desktop, hoặc tải
   thêm 10 phiên HĐ trước 15/10 vào kho lưu trữ.
+
+## 2026-12-01 — Kiểm toán khả thi thị trường khác (vàng, dầu, coin) — KHÔNG phải một lần thử
+
+Xem `research/feasibility_other_markets.md`. Không có kênh hợp pháp + tự động được nào tại 01/12/2026 ⇒ giữ VN30F là
+thị trường duy nhất. `n_trials` giữ nguyên (12). Nếu sau này mở thị trường mới: đăng ký trước tại đây và cộng vào
+`n_trials` chung.
