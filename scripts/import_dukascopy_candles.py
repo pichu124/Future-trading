@@ -3,8 +3,8 @@
     python scripts/import_dukascopy_candles.py --symbol XAUUSD --from 2016-01-01 --to 2020-12-31 --workers 4
 
 - Mỗi ngày (UTC) hai file `…/datafeed/<SYM>/<YYYY>/<tháng 0–11>/<DD>/{BID,ASK}_candles_min_1.bi5` (LZMA; bản ghi
-  24 byte big-endian: giây từ đầu ngày, open, close, low, high (số nguyên ÷ hệ số), volume float). Thứ tự trường ❓
-  (chưa có tài liệu chính thức) — kiểm low ≤ open/close ≤ high trên MỌI phút, sai ⇒ dừng. Hệ số chia như bộ tải tick.
+  24 byte big-endian: giây từ đầu ngày, open, close, low, high (số nguyên ÷ hệ số), volume float). Thứ tự trường ✅
+  (kiểm 01/12/2026) — vẫn kiểm low ≤ open/close ≤ high trên MỌI phút, sai ⇒ dừng. Hệ số chia như bộ tải tick.
 - Máy chủ chậm (~14 s/yêu cầu đo 01/12/2026 trên laptop) ⇒ tải song song `--workers` luồng, mỗi yêu cầu thử lại như
   bộ tải tick; file lỗi bỏ qua (không ghi) và liệt kê — chạy lại cùng lệnh để tải bù. Thứ Bảy bỏ qua.
 - Nhập: `<out>/ohlc1m/<SYM>/<YYYY-MM-DD>.parquet` (ngày UTC, cùng chỗ bộ tải tick; `source=dukascopy_m1`). OHLC theo

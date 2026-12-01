@@ -23,9 +23,8 @@ Bối cảnh và giới hạn pháp lý: `research/feasibility_other_markets.md`
 
 - URL theo giờ: `https://datafeed.dukascopy.com/datafeed/<SYM>/<YYYY>/<tháng 00–11>/<DD>/<HH>h_ticks.bi5` (tháng
   đếm từ 0). Giờ trống ⇒ file rỗng.
-- `.bi5` = LZMA; bản ghi 20 byte big-endian `>IIIff`: ms từ đầu giờ, ask, bid (số nguyên), ask_vol, bid_vol. Mốc UTC ❓.
-- Hệ số chia giá XAUUSD = 1000 ❓ (chưa có tài liệu chính thức; script kiểm giá trong [200, 20000], sai ⇒ dừng).
-  Kiểm lần đầu: so vài nến với giá vàng công bố cùng ngày.
+- `.bi5` = LZMA; bản ghi 20 byte big-endian `>IIIff`: ms từ đầu giờ, ask, bid (số nguyên), ask_vol, bid_vol. Mốc UTC ✅ (xem dưới).
+- Hệ số chia giá XAUUSD = 1000 ✅ (script vẫn kiểm giá trong [200, 20000], sai ⇒ dừng).
 - Kho: `data/ext/dukascopy/ohlc1m/XAUUSD/<YYYY-MM-DD>.parquet` (ngày UTC); OHLC giá giữa + `bid_close`, `ask_close`,
   `spread_mean`, `spread_max`, `n_ticks`; `volume=0`, `volume_reliable=False` (volume nhà cung cấp, không phải khớp).
 - Khối lượng tải: ~24 request/ngày × ~6 ngày/tuần ⇒ 2016–2026 khoảng 80–95 nghìn request; nghỉ 0,2 s ⇒ vài giờ.
@@ -40,11 +39,15 @@ Bối cảnh và giới hạn pháp lý: `research/feasibility_other_markets.md`
 - Đo 01/12/2026 trên laptop: ~14 s/yêu cầu (độ trễ, file chỉ ~14 KB) ⇒ tải tick theo giờ cho IS (~37 nghìn yêu cầu)
   mất ~6 ngày. Nến theo ngày: 2 file/ngày (BID, ASK) ⇒ ~2.600 yêu cầu cho IS, tải song song `--workers 4`.
 - URL: `…/datafeed/<SYM>/<YYYY>/<tháng 00–11>/<DD>/{BID,ASK}_candles_min_1.bi5`; bản ghi 24 byte `>IIIIIf`: giây từ đầu
-  ngày, open, close, low, high, volume — thứ tự ❓, script kiểm low ≤ open/close ≤ high mọi phút (sai ⇒ dừng).
+  ngày, open, close, low, high, volume — thứ tự ✅ (script vẫn kiểm low ≤ open/close ≤ high mọi phút).
 - Kho: cùng `data/ext/dukascopy/ohlc1m/XAUUSD/`, `source=dukascopy_m1`; `spread_mean` = spread lúc ĐÓNG phút (không phải
   trung bình tick); `lp_volume` = volume nhà cung cấp (hồ sơ thanh khoản theo giờ, không phải khối lượng khớp). Phút
   hai phía volume 0 bị bỏ (không có báo giá mới).
 - File thô: `data/ext/dukascopy/raw_m1/`. Bộ tải tick (`import_dukascopy_ticks.py`) giữ lại cho phân tích chi tiết.
+
+- **Đã kiểm 01/12/2026 (laptop, 04/01/2016)**: 1.380 nến 00:00 → 23:59 UTC, thiếu đúng giờ 22:00–23:00 UTC = nghỉ CME
+  17:00–18:00 ET mùa đông ⇒ mốc UTC ✅; giá 1.063 → ~1.075 (đúng phiên Trung Quốc sập 04/01/2016) ⇒ hệ số 1000 ✅;
+  không phút nào sai low/open/close/high ⇒ thứ tự trường nến ✅; spread 0,28–0,38 USD/oz.
 
 ## Mạng
 

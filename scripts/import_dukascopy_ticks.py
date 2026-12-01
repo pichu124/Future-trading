@@ -6,7 +6,7 @@
 - Mỗi giờ một file `…/datafeed/<SYM>/<YYYY>/<tháng 0–11>/<DD>/<HH>h_ticks.bi5` (LZMA; bản ghi 20 byte big-endian:
   ms từ đầu giờ, ask, bid (số nguyên ÷ hệ số), ask_vol, bid_vol float). Lưu nguyên file vào `<raw>`; giờ trống cũng
   lưu (0 byte) để chạy lại không hỏi lại. Thứ Bảy (UTC) bỏ qua — vàng không giao dịch.
-- Hệ số chia: XAUUSD/XAGUSD 1000 ❓ (chưa đối chiếu tài liệu chính thức) — có kiểm khoảng giá hợp lý, sai ⇒ dừng.
+- Hệ số chia: XAUUSD 1000 ✅ (kiểm 01/12/2026), XAGUSD 1000 ❓ — vẫn kiểm khoảng giá hợp lý, sai ⇒ dừng.
   Mã khác phải truyền `--divisor`.
 - Nhập: `<out>/ohlc1m/<SYM>/<YYYY-MM-DD>.parquet` theo NGÀY UTC; OHLC theo giá GIỮA (bid+ask)/2, thêm `bid_close`,
   `ask_close`, `spread_mean`, `spread_max`, `n_ticks`. Volume Dukascopy là thanh khoản nhà cung cấp, không phải khối lượng
@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 BASE = "https://datafeed.dukascopy.com/datafeed"
 RECORD = struct.Struct(">IIIff")
-DIVISORS = {"XAUUSD": 1000, "XAGUSD": 1000}               # ❓ kiểm bằng khoảng giá hợp lý bên dưới
+DIVISORS = {"XAUUSD": 1000, "XAGUSD": 1000}               # XAUUSD ✅ 01/12/2026; XAGUSD ❓; vẫn kiểm khoảng giá
 SANE = {"XAUUSD": (200.0, 20000.0), "XAGUSD": (2.0, 500.0)}
 COLUMNS = ["symbol", "start", "open", "high", "low", "close", "volume", "interval_s", "volume_reliable", "source",
            "bid_close", "ask_close", "spread_mean", "spread_max", "n_ticks"]
