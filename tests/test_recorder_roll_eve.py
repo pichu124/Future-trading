@@ -230,6 +230,7 @@ def test_main_passes_extras_to_feed_on_roll_eve(monkeypatch, tmp_path, cal, sess
     d = copy.deepcopy(load_settings()._data)
     d["paths"].update(data_dir=str(tmp_path / "data"), state_dir=str(tmp_path / "state"), log_dir=str(tmp_path / "logs"))
     d["recorder"]["record_next_contract_on_roll_eve"] = flag
+    d["recorder"]["also_record"] = []                 # chỉ thử cờ ngày trước roll; gộp với also_record có test riêng
     settings = Settings(d)
     monkeypatch.setattr("core.settings.load_settings", lambda *a, **k: settings)
     monkeypatch.setattr("monitoring.logger.setup_logging", lambda *a, **k: None)
@@ -294,9 +295,10 @@ def test_also_record_rejects_unknown_terms(cal):
     assert feed_kwargs(_s(also_record=None), D18, cal, 1) == {"extra_contracts": []}
 
 
-def test_repo_also_record_defaults_empty():
+def test_repo_also_record_front_and_second_month():
+    # Bật 01/12/2026 sau probe DNSE nhiều mã trên một kết nối ✅ (docs/broker_notes.md §1.4).
     from core.settings import load_settings
-    assert load_settings().get("recorder.also_record") == []
+    assert load_settings().get("recorder.also_record") == ["VN30F1M", "VN30F2M"]
 
 
 def test_computed_listing_for_also_record(cal):

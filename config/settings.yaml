@@ -198,8 +198,9 @@ recorder:
   # server nhận đăng ký nhiều mã trong một message (docs/broker_notes.md §1.4 ❓). Chưa bật ⇒ dùng downloader.
   record_next_contract_on_roll_eve: false
   # Ghi thêm MỖI ngày các kỳ hạn này (VN30F1M / VN30F2M / VN30F1Q / VN30F2Q) trên cùng kết nối, ngoài HĐ giao dịch.
-  # Đề xuất ["VN30F1M", "VN30F2M"] (có cả ngày đáo hạn + ngày roll). Để [] tới khi probe trên xác nhận ✅.
-  also_record: []
+  # BẬT 01/12/2026 sau probe ✅ (laptop 09:46–09:48: 41I1GC000 + 41I1H1000 trên một kết nối, 14.099 + 1.382 tick,
+  # 0 ngắt / 0 frame lỗi). Ngày thường ghi F1M + F2M; ngày đáo hạn có cả HĐ đang đáo hạn lẫn HĐ kế tiếp.
+  also_record: ["VN30F1M", "VN30F2M"]
 
 feeds:
   primary: dnse

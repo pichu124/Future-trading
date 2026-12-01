@@ -1,5 +1,16 @@
 # Tiến độ
 
+## 2026-12-01 — Bật ghi F1M + F2M mỗi ngày (`recorder.also_record`)
+
+- Probe trên dây (laptop, 09:46–09:48): DNSE nhận hai mã trong một kết nối ✅ — VN30F2612 14.099 tick, VN30F2701 1.382
+  tick, 0 ngắt, 0 frame lỗi. Ghi vào `docs/broker_notes.md` §1.4.
+- `config/settings.yaml`: `recorder.also_record: ["VN30F1M", "VN30F2M"]`; test repo-settings đổi theo.
+- Rủi ro còn lại: giới hạn số kết nối đồng thời của DNSE vẫn ❓ (recorder chỉ dùng MỘT kết nối nên không ảnh hưởng);
+  HĐ tháng xa thưa lệnh ⇒ file F2M nhỏ, kiểm định cuối ngày vẫn chỉ soi HĐ giao dịch.
+
+**Người dùng cần làm**
+- [ ] Laptop: `git pull` nhánh này trong `D:\Future-trading` trước phiên sáng mai; recorder dùng cấu hình mới từ lần khởi động sau.
+
 ## 2026-11-30 — Recorder: tuỳ chọn ghi thêm F1M + F2M mỗi ngày (`recorder.also_record`)
 
 - Trước đây recorder chỉ ghi MỘT HĐ mỗi ngày (HĐ bot giao dịch: F1M; ngày đáo hạn là F2M); cờ ghi HĐ kế tiếp ngày trước
@@ -10,10 +21,9 @@
 - Mặc định `also_record: []` — CHƯA bật, chờ probe xác nhận DNSE nhận nhiều mã trên một kết nối.
 
 **Người dùng cần làm (laptop, trong giờ giao dịch, KHÔNG trùng giờ recorder đang chạy nếu DNSE giới hạn số kết nối ❓)**
-- [ ] `git pull` nhánh này trong `D:\Future-trading`, rồi:
+- [x] `git pull` nhánh này trong `D:\Future-trading`, rồi:
   `& $PY scripts\dnse_feed_probe.py --krx 41I1GC000 41I1H1000 --extra-contract VN30F2701 --seconds 120`
-- [ ] Thấy `✅ nhận tick của mọi mã đã đăng ký` ⇒ đặt `recorder.also_record: ["VN30F1M", "VN30F2M"]` trong
-  `config/settings.yaml` (hoặc báo Claude làm).
+- [x] Thấy `✅ nhận tick của mọi mã đã đăng ký` (01/12/2026) ⇒ đã đặt `recorder.also_record: ["VN30F1M", "VN30F2M"]`.
 
 ## 2026-11-30 — Recorder: bớt báo động giả trong kiểm định cuối ngày
 
