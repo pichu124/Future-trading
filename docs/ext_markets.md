@@ -31,6 +31,9 @@ Bối cảnh và giới hạn pháp lý: `research/feasibility_other_markets.md`
 - Khối lượng tải: ~24 request/ngày × ~6 ngày/tuần ⇒ 2016–2026 khoảng 80–95 nghìn request; nghỉ 0,2 s ⇒ vài giờ.
   Ctrl+C rồi chạy lại cùng lệnh để tiếp (file đã tải được dùng lại).
 - Đây là giá CFD/ECN của Dukascopy, không phải sổ lệnh CME/MXV ⇒ spread chỉ là tham chiếu.
+- Máy chủ Dukascopy chậm/bóp tốc độ (01/12/2026 laptop: hết 30 s chờ ở giờ thứ 3). Từ bản này: chờ 60 s, thử 5 lần
+  (nghỉ 2/4/8/16 s), User-Agent chung chung; giờ lỗi bỏ qua (không ghi file) và liệt kê cuối lượt — chạy lại cùng lệnh
+  để tải bù; 2 ngày liền lỗi hết ⇒ dừng.
 
 ## Mạng
 

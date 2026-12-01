@@ -89,20 +89,78 @@ def test_download_day_caches_hours_and_empty_hours(tmp_path):
         return _bi5([(0, 1730.25, 1730.05, 1, 1)]) if url.endswith("/14h_ticks.bi5") else b""
 
     rep = D.download_day("XAUUSD", date(2020, 6, 3), tmp_path, fetch, sleep_s=0)
-    assert rep == {"downloaded": 24, "cached": 0}
+    assert rep == {"downloaded": 24, "cached": 0, "failed": []}
     assert (tmp_path / "XAUUSD" / "2020" / "06" / "03" / "14h_ticks.bi5").stat().st_size > 0
     assert (tmp_path / "XAUUSD" / "2020" / "06" / "03" / "13h_ticks.bi5").stat().st_size == 0   # giờ trống cũng lưu
-    assert D.download_day("XAUUSD", date(2020, 6, 3), tmp_path, fetch, sleep_s=0) == {"downloaded": 0, "cached": 24}
+    assert D.download_day("XAUUSD", date(2020, 6, 3), tmp_path, fetch, sleep_s=0) == {"downloaded": 0, "cached": 24,
+                                                                                    "failed": []}
     assert len(calls) == 24
 
 
-def test_download_failure_leaves_no_partial_file(tmp_path):
+def test_failed_hours_are_skipped_reported_and_leave_no_file(tmp_path):
     def fetch(url):
-        raise OSError("timeout")
+        if url.endswith("/02h_ticks.bi5"):
+            raise OSError("read timeout")
+        return b""
 
+    rep = D.download_day("XAUUSD", date(2020, 6, 3), tmp_path, fetch, sleep_s=0)
+    assert rep["downloaded"] == 23 and rep["failed"] == [D.hour_url("XAUUSD", datetime(2020, 6, 3, 2, tzinfo=UTC))]
+    assert not (tmp_path / "XAUUSD" / "2020" / "06" / "03" / "02h_ticks.bi5").exists()   # chạy lại sẽ tải bù
+    calls = []
+    rep2 = D.download_day("XAUUSD", date(2020, 6, 3), tmp_path, lambda u: calls.append(u) or b"", sleep_s=0)
+    assert rep2["downloaded"] == 1 and rep2["cached"] == 23 and calls[0].endswith("/02h_ticks.bi5")
+
+
+def test_http_fetch_retries_with_backoff_then_raises(monkeypatch):
+    import requests
+    sleeps, calls = [], []
+
+    class Resp:
+        status_code, content = 200, b"x"
+
+        def raise_for_status(self):
+            pass
+
+    def get(url, timeout, headers):
+        calls.append(headers.get("User-Agent"))
+        if len(calls) < 3:
+            raise requests.exceptions.ReadTimeout("slow")
+        return Resp()
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(D.time, "sleep", sleeps.append)
+    assert D.http_fetch("u") == b"x" and sleeps == [2, 4] and calls[0] and "@" not in calls[0]
+    calls.clear()
+    sleeps.clear()
+    monkeypatch.setattr(requests, "get", lambda url, timeout, headers: (_ for _ in ()).throw(
+        requests.exceptions.ReadTimeout("slow")))
     with pytest.raises(OSError):
-        D.download_day("XAUUSD", date(2020, 6, 3), tmp_path, fetch, sleep_s=0)
-    assert not list((tmp_path).rglob("*.bi5"))
+        D.http_fetch("u", retries=5)
+    assert sleeps == [2, 4, 8, 16]
+
+
+def test_main_stops_early_when_server_is_down(tmp_path, monkeypatch, capsys):
+    calls = []
+
+    def dead(url, *a, **k):
+        calls.append(url)
+        raise OSError("timeout")
+    monkeypatch.setattr(D, "http_fetch", dead)
+    code = D.main(["--from", "2020-06-01", "--to", "2020-06-30", "--raw", str(tmp_path / "raw"),
+                   "--out", str(tmp_path / "out"), "--sleep", "0"])
+    assert code == 1 and len(calls) == 48                      # 2 ngày liền chết hẳn ⇒ dừng, không chạy cả tháng
+    assert "không trả lời" in capsys.readouterr().out
+
+
+def test_main_reports_failed_hours_and_exits_1(tmp_path, monkeypatch, capsys):
+    def flaky(url, *a, **k):
+        if url.endswith("/05h_ticks.bi5"):
+            raise OSError("timeout")
+        return b""
+    monkeypatch.setattr(D, "http_fetch", flaky)
+    code = D.main(["--from", "2020-06-01", "--to", "2020-06-02", "--raw", str(tmp_path / "raw"),
+                   "--out", str(tmp_path / "out"), "--sleep", "0"])
+    out = capsys.readouterr().out
+    assert code == 1 and "2 giờ tải lỗi" in out and "chạy lại" in out
 
 
 def test_saturday_is_skipped_without_requests(tmp_path):

@@ -107,36 +107,48 @@ def _hour_path(raw: Path, symbol: str, hour: datetime) -> Path:
     return raw / symbol / f"{hour.year:04d}" / f"{hour.month:02d}" / f"{hour.day:02d}" / f"{hour.hour:02d}h_ticks.bi5"
 
 
-def http_fetch(url: str, timeout: float = 30.0, retries: int = 3) -> bytes:
+USER_AGENT = "Mozilla/5.0 (compatible; research-downloader)"   # chung chung, không thông tin cá nhân
+
+
+def http_fetch(url: str, timeout: float = 60.0, retries: int = 5) -> bytes:
+    """GET có thử lại (nghỉ 2, 4, 8, 16… s). 404 ⇒ b"" (giờ không có dữ liệu). Hết lượt ⇒ OSError."""
     import requests
     last = None
     for k in range(retries):
         try:
-            r = requests.get(url, timeout=timeout)
+            r = requests.get(url, timeout=timeout, headers={"User-Agent": USER_AGENT})
             if r.status_code == 404:
                 return b""
             r.raise_for_status()
             return r.content
         except requests.RequestException as e:
             last = e
-            time.sleep(2 ** k)
+            if k < retries - 1:
+                time.sleep(2 ** (k + 1))
     raise OSError(f"{url}: {last}")
 
 
 def download_day(symbol: str, d: date, raw_dir: Path | str, fetch: Callable[[str], bytes] = http_fetch,
                  sleep_s: float = 0.2) -> dict:
+    """Tải 24 giờ của ngày d. Giờ tải lỗi (máy chủ không trả lời) ⇒ bỏ qua, KHÔNG ghi file (chạy lại sẽ tải bù),
+    liệt kê ở `failed`."""
     from utils.atomic_io import write_bytes_atomic
     if d.weekday() == 5:
         return {"downloaded": 0, "cached": 0, "skipped": "saturday"}
     raw = Path(raw_dir)
-    rep = {"downloaded": 0, "cached": 0}
+    rep: dict = {"downloaded": 0, "cached": 0, "failed": []}
     for h in range(24):
         hour = datetime(d.year, d.month, d.day, h, tzinfo=timezone.utc)
         dest = _hour_path(raw, symbol, hour)
         if dest.exists():
             rep["cached"] += 1
             continue
-        blob = fetch(hour_url(symbol, hour))
+        url = hour_url(symbol, hour)
+        try:
+            blob = fetch(url)
+        except OSError:
+            rep["failed"].append(url)
+            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         write_bytes_atomic(blob, dest)
         rep["downloaded"] += 1
@@ -186,11 +198,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     out = Path(a.out) if a.out else root / "data" / "ext" / "dukascopy"
     raw = Path(a.raw) if a.raw else out / "raw"
     totals = {"days": 0, "bars": 0, "ticks": 0, "crossed": 0, "missing_hours": 0, "downloaded": 0}
+    failed: list[str] = []
+    dead_days = 0
     d = a.start
     try:
         while d <= a.end:
             if not a.no_download:
-                totals["downloaded"] += download_day(a.symbol, d, raw, sleep_s=a.sleep).get("downloaded", 0)
+                rep = download_day(a.symbol, d, raw, fetch=http_fetch, sleep_s=a.sleep)
+                totals["downloaded"] += rep.get("downloaded", 0)
+                failed += rep.get("failed", [])
+                tried = rep.get("downloaded", 0) + len(rep.get("failed", []))
+                dead_days = dead_days + 1 if tried and len(rep.get("failed", [])) == tried else 0
+                if dead_days >= 2:
+                    print(f"❌ máy chủ Dukascopy không trả lời 2 ngày liền (tới {d}) — dừng; thử lại sau, cùng lệnh "
+                          "(file đã tải được dùng lại)")
+                    return 1
             if d.weekday() != 5:
                 rep = import_day(raw, out, a.symbol, d, a.divisor)
                 for k in ("bars", "ticks", "crossed", "missing_hours"):
@@ -208,6 +230,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(f"xong: {totals['bars']} nến / {totals['days']} ngày có dữ liệu, {totals['ticks']} tick, "
           f"báo giá ngược bỏ {totals['crossed']}, giờ thiếu file {totals['missing_hours']}, "
           f"tải mới {totals['downloaded']} giờ → {out / 'ohlc1m' / a.symbol}")
+    if failed:
+        print(f"⚠️ {len(failed)} giờ tải lỗi (máy chủ không trả lời) — chạy lại cùng lệnh để tải bù. Ví dụ: "
+              + ", ".join(failed[:3]))
+        return 1
     return 0
 
 
