@@ -1,5 +1,18 @@
 # Tiến độ
 
+## 2026-12-01 — Nghiên cứu BTC + vàng, module 2: đặc tả công cụ + đồng hồ phiên (`backtest/ext_markets.py`)
+
+- Không dùng `BacktestEngine` (gắn lịch HOSE/hợp đồng/roll VN30F); lớp mỏng đưa nến vào cùng thống kê của
+  `signal_study` (`forward_observations`, `study`). Không broker, không live.
+- `SPECS`: BTCUSDT (chỉ mua, 32 bps khứ hồi) và XAUUSD (phí $1,35/oz/lượt + trượt $0,10 + spread đo được) — khớp chi phí
+  chốt trước trong `research/log.md`. `round_trip_cost_bps(spec, price, spread)`.
+- Đồng hồ phiên: BTC = ngày UTC; vàng = giờ New York + 7 h ⇒ phiên CME 18:00→17:00 ET thành 01:00→24:00 một ngày,
+  tự theo giờ mùa hè/đông, tối Chủ nhật thuộc thứ Hai.
+- Nến nghiên cứu theo giá log (1e4·ln giá) ⇒ lợi suất bps so được giữa các năm. `collect_ext(fn, bars, horizon, …)`
+  gọi `fn(bars_today, history)` (khung nhìn không chép; 30 ngày BTC 1 phút ≈ 0,15 s).
+- Test viết trước (+16, gồm giả dược trên bước ngẫu nhiên ⇒ không ra tín hiệu). Cả bộ đạt.
+- **Tiếp theo**: module 3 — kiểm toán chi phí/spread/biên độ trên dữ liệu thật (cần dữ liệu laptop đang tải).
+
 ## 2026-12-01 — Nghiên cứu BTC + vàng, module 1: nhập dữ liệu
 
 - Người dùng quyết nghiên cứu BTC và vàng (chỉ nghiên cứu). Cửa sổ IS/OOS + chi phí bảo thủ đã chốt trước trong
