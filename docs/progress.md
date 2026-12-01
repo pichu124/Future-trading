@@ -1,5 +1,19 @@
 # Tiến độ
 
+## 2026-12-01 — Cảnh báo tiến trình bị TREO (`monitoring/stall.py`)
+
+- Sự cố: recorder laptop đứng yên 10:05 → 11:15 (không có dòng thống kê phút nào; dòng 10:05 in lúc 11:15:53), rồi
+  chỉ báo "mất kết nối". Event Log không có sự kiện ngủ ⇒ gần như chắc do console bị chọn chữ (QuickEdit). Mất tick +
+  sổ lệnh F2612 khoảng đó (nến 1 phút vẫn bù được bằng bộ tải lịch sử 15:30).
+- `StallDetector`: đo khoảng giữa hai vòng bằng cả đồng hồ đơn điệu lẫn hệ thống (lấy lớn hơn; lùi giờ bỏ qua); vượt
+  `monitoring.stall_alert_seconds` (30) ⇒ `record_session` log cảnh báo + Telegram trong luồng riêng.
+- `docs/recorder_windows.md`: lệnh tắt QuickEdit. Test viết trước (+12), 5/5 đột biến bị bắt. Cả bộ: 1.872 test đạt.
+- Rủi ro còn lại: chỉ báo SAU khi chạy lại (lúc treo không gì chạy được); `live/runner.py` chưa gắn bộ này — nên gắn
+  trước khi chạy paper/live (khi treo đang có vị thế thì cần quy trình khẩn cấp).
+
+**Người dùng cần làm (laptop, sau 14:45)**: `Set-ItemProperty -Path HKCU:\Console -Name QuickEdit -Value 0`, rồi
+`git pull` để recorder sáng mai có cảnh báo treo.
+
 ## 2026-12-01 — Nghiên cứu BTC + vàng, module 2: đặc tả công cụ + đồng hồ phiên (`backtest/ext_markets.py`)
 
 - Không dùng `BacktestEngine` (gắn lịch HOSE/hợp đồng/roll VN30F); lớp mỏng đưa nến vào cùng thống kê của

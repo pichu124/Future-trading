@@ -24,6 +24,7 @@ import argparse
 import asyncio
 import logging
 import os
+import socket
 import sys
 from datetime import datetime, time, timedelta
 from pathlib import Path
@@ -35,6 +36,8 @@ from core import contracts  # noqa: E402
 from core.calendar import TradingCalendar  # noqa: E402
 from core.clock import MarketClock, SessionState  # noqa: E402
 from feeds.base import DataFeed  # noqa: E402
+from monitoring.stall import StallDetector, stall_message  # noqa: E402
+from monitoring.telegram import notify  # noqa: E402
 from recorder.tick_recorder import TickRecorder  # noqa: E402
 
 log = logging.getLogger("record_today")
@@ -105,19 +108,31 @@ async def record_session(feed: DataFeed, recorder: TickRecorder, mclock: MarketC
                          stop_at: time,
                          poll: Callable[[float], Awaitable[None]] = asyncio.sleep,
                          heartbeat: Optional[Callable[[], None]] = None,
-                         stale_warn_every_s: float = 60.0) -> int:
-    """Chạy feed → recorder tới `stop_at`. Trả 0 nếu êm, 1 nếu feed chết bất thường."""
+                         stale_warn_every_s: float = 60.0,
+                         stall: Optional[StallDetector] = None,
+                         on_stall: Optional[Callable[[str], None]] = None) -> int:
+    """Chạy feed → recorder tới `stop_at`. Trả 0 nếu êm, 1 nếu feed chết bất thường.
+
+    `stall` (tuỳ chọn): phát hiện cả tiến trình bị treo (máy ngủ / console QuickEdit) ⇒ log cảnh báo + `on_stall(tin)`
+    chạy trong luồng riêng (gửi Telegram chậm không làm treo vòng ghi)."""
     feed.on_tick(recorder.add)
     flusher = asyncio.create_task(recorder.run_flusher())
     feed_task = asyncio.create_task(feed.run())
     code = 0
     last_warn: Optional[datetime] = None
+    alerts: list[asyncio.Future] = []
     try:
         while mclock.now().time() < stop_at and not feed_task.done():
             await poll(1.0)
             if heartbeat is not None:
                 heartbeat()
             now = mclock.now()
+            gap = stall.tick() if stall is not None else None
+            if gap is not None:
+                msg = stall_message(gap, now, "Recorder")
+                log.warning(msg)
+                if on_stall is not None:
+                    alerts.append(asyncio.get_running_loop().run_in_executor(None, on_stall, msg))
             if feed.is_stale(now) and (last_warn is None
                                        or (now - last_warn).total_seconds() >= stale_warn_every_s):
                 last_warn = now
@@ -137,7 +152,7 @@ async def record_session(feed: DataFeed, recorder: TickRecorder, mclock: MarketC
         except Exception:
             log.exception("recorder: flush/gộp cuối ngày thất bại — part đã ghi vẫn còn trên đĩa")
             code = code or 1
-        await asyncio.gather(flusher, return_exceptions=True)
+        await asyncio.gather(flusher, *alerts, return_exceptions=True)
         log.info("recorder: %s", recorder.stats())
     return code
 
@@ -248,12 +263,15 @@ def main(argv=None) -> int:
             feed = DnseFeed.from_settings(settings, key, secret, lister, mclock, **extra_kw)
             rec = TickRecorder.from_settings(settings, mclock.clock)
             log.info("Ghi vào %s, dừng lúc %s", rec.day_dir(), stop.strftime("%H:%M"))
-            return await record_session(feed, rec, mclock, stop_at=stop, heartbeat=lock.heartbeat)
+            threshold = settings.get("monitoring.stall_alert_seconds")
+            stall = StallDetector(float(threshold)) if threshold else None
+            return await record_session(feed, rec, mclock, stop_at=stop, heartbeat=lock.heartbeat, stall=stall,
+                                        on_stall=lambda text: notify(f"{text}\n({socket.gethostname()})",
+                                                                     channel="trading", parse_mode=""))
         code = asyncio.run(go())
     finally:
         lock.release()
     # kiểm định + dựng bar 1 phút cho backtest (P1.5) + báo cáo Telegram
-    import socket
     from monitoring.telegram import send_message
     from scripts.validate_day import run as validate
     host = socket.gethostname()

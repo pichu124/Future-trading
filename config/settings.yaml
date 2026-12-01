@@ -271,6 +271,9 @@ live:
 
 monitoring:
   heartbeat_seconds: 30
+  # Cả tiến trình đứng yên > N giây (máy ngủ, console bị chọn chữ — QuickEdit) ⇒ khi chạy lại: log cảnh báo + Telegram.
+  # Sự cố 01/12/2026: recorder treo 70 phút mà chỉ báo "mất kết nối". null ⇒ tắt.
+  stall_alert_seconds: 30
   telegram_channel: trading             # dùng TELEGRAM_TRADING_BOT_TOKEN / _CHAT_ID trong .env
 
 # Nhật ký regime "shadow" của nhóm AI (research/regime_shadow.md). CHỈ NGHIÊN CỨU: không module nào của bot (live/,

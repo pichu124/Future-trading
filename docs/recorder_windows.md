@@ -66,6 +66,17 @@ powercfg /setactive SCHEME_CURRENT
 Và tắt chế độ ngủ trong giờ giao dịch (Control Panel → Power Options → *Put the computer to sleep*:
 **Never**, hoặc ít nhất lớn hơn 7 tiếng).
 
+**Tắt QuickEdit của console (thêm 01/12/2026).** Click hoặc chọn chữ trong cửa sổ console kiểu cũ (PowerShell / cmd)
+làm Windows DỪNG chương trình tới khi bấm Esc/Enter — recorder đã treo 10:05 → 11:15 ngày 01/12/2026 vì vậy. Chạy một
+lần (áp dụng cho cửa sổ console mở SAU lệnh; đừng chạy lại recorder giữa phiên):
+
+```powershell
+Set-ItemProperty -Path HKCU:\Console -Name QuickEdit -Value 0
+```
+
+Muốn xem/copy log: mở file trong `logs\` (Notepad), đừng bôi đen trên cửa sổ đang chạy. Nếu tiến trình vẫn bị treo
+(máy ngủ…), khi chạy lại recorder log cảnh báo "bị TREO … phút" và gửi Telegram (`monitoring.stall_alert_seconds`).
+
 ## 2b. Task canh recorder — báo Telegram khi không ghi (thêm 12/11/2026)
 
 Recorder không tự báo được khi nó KHÔNG chạy (12/11/2026: task bị Windows chặn vì laptop chạy pin, không ai
