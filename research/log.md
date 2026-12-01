@@ -740,3 +740,12 @@ thật; chỉ dữ liệu sau 01/12/2026 mới là OOS sạch.
 **Thứ tự (mỗi bước một module, test trước):** (1) nhập dữ liệu → (2) đặc tả công cụ + lịch phiên (BTC 24/7; vàng theo giờ
 CME, ranh giới ngày 22:00 UTC) → (3) kiểm toán chi phí/spread/biên độ trên dữ liệu thật → (4) đăng ký trước tín hiệu và
 đo bằng `signal_study`. `n_trials` vẫn 12; mỗi tín hiệu × thị trường đăng ký sau này cộng 1.
+
+### Kiểm toán chi phí + biên độ BTC/vàng (module 3) — luật CHỐT TRƯỚC khi chạy (01/12/2026)
+
+- Chỉ chạy trên cửa sổ **IS** (BTC 2018–2021, vàng 2016–2020); OOS-A/OOS-B không được đọc ở bước này.
+- Chỉ MÔ TẢ: biên độ ngày (bps) theo năm, chi phí khứ hồi (bps, theo chi phí đã chốt ở mục trên; vàng dùng spread đo
+  được), tỷ lệ chi phí / biên độ ngày (so với VN30F 2,3–3,0 %), độ lớn biến động theo kỳ 15/30/60/240 phút (RMS bps) và
+  tỷ lệ chi phí / RMS, hồ sơ theo giờ phiên (biến động, khối lượng hoặc số tick, spread).
+- Không chọn tín hiệu hay tham số nào từ bảng này. Kỳ nắm giữ cho tín hiệu ở module 4 sẽ được đăng ký trước kèm lý do;
+  được phép viện dẫn bảng "chi phí / RMS" (không dùng lợi suất có điều kiện theo tín hiệu nào). `n_trials` không đổi.

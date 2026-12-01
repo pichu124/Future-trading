@@ -1,5 +1,17 @@
 # Tiến độ
 
+## 2026-12-01 — Nghiên cứu BTC + vàng, module 3: kiểm toán chi phí + biên độ (`backtest/ext_audit.py`)
+
+- Luật chốt trước trong `research/log.md`: chỉ chạy IS (OOS cần `--allow-oos`), chỉ mô tả, không chọn tín hiệu/tham số.
+- Báo cáo: theo năm (ADR bps, chi phí bps, chi phí / biên độ — so VN30F 2,3–3,0 %), theo kỳ 15/30/60/240 phút (RMS
+  bps, chi phí / RMS), theo giờ phiên (|1 phút|, khối lượng % hoặc tick %, spread). Lợi suất chỉ giữa phút liền nhau
+  cùng ngày phiên. `WINDOWS` (IS/OOS) chuyển vào `backtest/ext_markets.py`.
+- Test viết trước (+13). Cả bộ đạt. Dữ liệu giả cỡ thật (2,1 triệu nến) tính ~1 s.
+
+**Người dùng cần làm (laptop)**: `git pull`, rồi
+`& $PY -m backtest.ext_audit --symbol BTCUSDT --bars data\ext\binance\spot\ohlc1m\BTCUSDT` — dán kết quả.
+Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukascopy\ohlc1m\XAUUSD` khi tải xong.
+
 ## 2026-12-01 — Gắn phát hiện TREO vào live runner + luật risk mới
 
 - Lỗ hổng: luật `flatten_on_feed_silence_seconds` KHÔNG bắt được tiến trình treo — chạy lại thì tick đọng trong bộ đệm

@@ -47,6 +47,15 @@ SPECS = {
 }
 
 
+# Cửa sổ IS / OOS chốt trước 01/12/2026 (research/log.md, mục "Nghiên cứu BTC + vàng").
+WINDOWS = {
+    "BTCUSDT": {"IS": (date(2018, 1, 1), date(2021, 12, 31)), "OOS-A": (date(2022, 1, 1), date(2023, 12, 31)),
+                "OOS-B": (date(2024, 1, 1), date(2026, 11, 30))},
+    "XAUUSD": {"IS": (date(2016, 1, 1), date(2020, 12, 31)), "OOS-A": (date(2021, 1, 1), date(2023, 12, 31)),
+               "OOS-B": (date(2024, 1, 1), date(2026, 11, 30))},
+}
+
+
 # ------------------------------------------------------------------ đồng hồ ----
 
 def session_clock(ts: datetime, spec: InstrumentSpec) -> datetime:
