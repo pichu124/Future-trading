@@ -1,5 +1,16 @@
 # Tiến độ
 
+## 2026-12-01 — Vàng: bộ tải nến 1 phút BID/ASK theo ngày (`scripts/import_dukascopy_candles.py`)
+
+- Máy chủ Dukascopy ~14 s/yêu cầu (đo trên laptop) ⇒ tải tick theo giờ cho IS mất ~6 ngày. Nến theo ngày: 2 file/ngày,
+  tải song song 4 luồng ⇒ IS ~2.600 yêu cầu (vài giờ). Giá giữa từ BID/ASK, spread lúc đóng phút, `lp_volume`.
+- Bộ tải tick: thử lại kiên nhẫn hơn, bỏ qua giờ lỗi rồi tải bù, dừng khi máy chủ chết hẳn. `ext_audit` dùng
+  `lp_volume` cho vàng; báo rõ khi chưa nhập dữ liệu.
+- Test viết trước (+16). Cả bộ đạt. Giả định ❓: thứ tự trường file nến (có kiểm), hệ số chia 1000, mốc UTC.
+
+**Người dùng cần làm (laptop)**: `git pull`, rồi
+`& $PY scripts\import_dukascopy_candles.py --symbol XAUUSD --from 2016-01-01 --to 2020-12-31 --workers 4`.
+
 ## 2026-12-01 — Nghiên cứu BTC + vàng, module 3: kiểm toán chi phí + biên độ (`backtest/ext_audit.py`)
 
 - Luật chốt trước trong `research/log.md`: chỉ chạy IS (OOS cần `--allow-oos`), chỉ mô tả, không chọn tín hiệu/tham số.

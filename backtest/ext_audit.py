@@ -200,7 +200,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     yearly = yearly_summary(daily)
     cost = float(daily.loc[~daily["short"], "cost_bps"].median())
     moves = horizon_moves(df, a.horizons, cost)
-    hourly = hourly_profile(df, "volume" if a.symbol == "BTCUSDT" else None)
+    hourly = hourly_profile(df, "volume" if a.symbol == "BTCUSDT" else "lp_volume")   # vàng: volume nhà cung cấp
     print(render(spec, a.window, start, end, daily, yearly, moves, hourly, cost))
     return 0
 

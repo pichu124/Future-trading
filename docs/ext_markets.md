@@ -35,6 +35,17 @@ Bối cảnh và giới hạn pháp lý: `research/feasibility_other_markets.md`
   (nghỉ 2/4/8/16 s), User-Agent chung chung; giờ lỗi bỏ qua (không ghi file) và liệt kê cuối lượt — chạy lại cùng lệnh
   để tải bù; 2 ngày liền lỗi hết ⇒ dừng.
 
+## Dukascopy — nến 1 phút BID/ASK theo ngày (`scripts/import_dukascopy_candles.py`) — cách mặc định cho vàng
+
+- Đo 01/12/2026 trên laptop: ~14 s/yêu cầu (độ trễ, file chỉ ~14 KB) ⇒ tải tick theo giờ cho IS (~37 nghìn yêu cầu)
+  mất ~6 ngày. Nến theo ngày: 2 file/ngày (BID, ASK) ⇒ ~2.600 yêu cầu cho IS, tải song song `--workers 4`.
+- URL: `…/datafeed/<SYM>/<YYYY>/<tháng 00–11>/<DD>/{BID,ASK}_candles_min_1.bi5`; bản ghi 24 byte `>IIIIIf`: giây từ đầu
+  ngày, open, close, low, high, volume — thứ tự ❓, script kiểm low ≤ open/close ≤ high mọi phút (sai ⇒ dừng).
+- Kho: cùng `data/ext/dukascopy/ohlc1m/XAUUSD/`, `source=dukascopy_m1`; `spread_mean` = spread lúc ĐÓNG phút (không phải
+  trung bình tick); `lp_volume` = volume nhà cung cấp (hồ sơ thanh khoản theo giờ, không phải khối lượng khớp). Phút
+  hai phía volume 0 bị bỏ (không có báo giá mới).
+- File thô: `data/ext/dukascopy/raw_m1/`. Bộ tải tick (`import_dukascopy_ticks.py`) giữ lại cho phân tích chi tiết.
+
 ## Mạng
 
 Mạng phiên cloud của Claude chặn cả `data.binance.vision`, `api.binance.com` lẫn `datafeed.dukascopy.com` (thử

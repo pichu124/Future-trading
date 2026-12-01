@@ -158,3 +158,13 @@ def test_cli_missing_store_explains_instead_of_traceback(tmp_path, capsys):
     assert A.main(["--symbol", "XAUUSD", "--bars", str(tmp_path / "XAUUSD")]) == 1
     out = capsys.readouterr().out
     assert "import_dukascopy_ticks.py" in out and "2016-01-01" in out
+
+
+def test_cli_gold_uses_provider_volume_and_spread(tmp_path, capsys):
+    store = tmp_path / "XAUUSD"
+    store.mkdir()
+    rows = minutes(date(2016, 1, 4), 600, px=1075.0, step_bps=0.2, start_h=8, spread=0.35)
+    frame(rows).assign(symbol="XAUUSD", lp_volume=2.0).to_parquet(store / "2016-01-04.parquet")
+    assert A.main(["--symbol", "XAUUSD", "--bars", str(store)]) == 0
+    out = capsys.readouterr().out
+    assert "khối lượng %" in out and "spread" in out and "2016" in out
