@@ -161,3 +161,13 @@ def test_bars_today_view_behaves_like_a_prefix_list():
     bars = _day_bars("S", date(2021, 1, 4), 5)
     X.collect_ext(fn, bars, horizon=1)
     assert seen == {"last": bars[2].start, "first": bars[0].start, "tail": [bars[1].start, bars[2].start], "n": 3}
+
+
+def test_observations_spanning_a_data_gap_are_dropped():
+    # 09:00–09:04 rồi mất 3 phút, tiếp 09:08–09:11: kỳ 2 nến không được bắc qua chỗ thiếu
+    day = date(2021, 1, 4)
+    full = _day_bars("S", day, 12)
+    bars = full[:5] + full[8:]
+    obs, info = X.collect_ext(lambda bt, h: 1.0, bars, horizon=2)
+    assert [o.ts.time() for o in obs] == [time(9, 0), time(9, 1), time(9, 2), time(9, 8), time(9, 9)]
+    assert info["gap_dropped"] == 2                           # tín hiệu 09:03, 09:04 bắc qua chỗ thiếu

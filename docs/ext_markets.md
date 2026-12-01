@@ -14,6 +14,10 @@ Bối cảnh và giới hạn pháp lý: `research/feasibility_other_markets.md`
 - Kho: `data/ext/binance/spot/ohlc1m/BTCUSDT/<YYYY-MM-DD>.parquet` (ngày UTC). `volume` = USDT làm tròn; giữ
   `base_volume`, `quote_volume`, `trades`, `taker_buy_base`.
 - Binance có lúc nghỉ bảo trì ⇒ ngày < 1440 phút được liệt kê khi nhập.
+- **Đã nhập 01/12/2026 (laptop `D:\Future-trading`)**: 106 tháng 2018-01 → 2026-10, 4.637.375 nến / 3.226 ngày UTC
+  (đủ ngày; thiếu 8.065 phút = 0,17 %), 0 dòng hỏng, 0 trùng; 31 ngày < 1440 phút — trùng các lần Binance dừng hệ thống
+  (08–09/02/2018, 15/05/2019…). Tháng 2026-11 chưa có trên server (file tháng đăng sau khi hết tháng) — thuộc OOS-B.
+- Chỗ thiếu phút: `collect_ext` bỏ quan sát mà kỳ nắm giữ bắc qua chỗ thiếu (`info["gap_dropped"]`).
 
 ## Dukascopy — XAUUSD (`scripts/import_dukascopy_ticks.py`)
 

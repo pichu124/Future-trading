@@ -109,6 +109,7 @@ def collect_ext(fn: SignalFn, bars: Sequence[Bar], horizon: int, entry_from: Opt
     `fn(bars_today, history)`: `bars_today` = nến đã đóng của phiên tới nến hiện tại (gồm nó); `history` = nến của
     đúng `fn.history_days` phiên TRƯỚC (thuộc tính, mặc định 0), cũ nhất trước. Vào ở GIÁ MỞ nến kế tiếp, ra ở giá đóng
     nến i+horizon, cùng phiên — như `signal_study.forward_observations`. Cửa sổ giờ tính theo đồng hồ phiên.
+    Quan sát mà từ nến tín hiệu tới nến ra không liền mạch (thiếu phút) bị bỏ, đếm ở `info["gap_dropped"]`.
     """
     for a, b in zip(bars, bars[1:]):
         if b.start <= a.start:
@@ -121,13 +122,20 @@ def collect_ext(fn: SignalFn, bars: Sequence[Bar], horizon: int, entry_from: Opt
         days.setdefault(b.start.date(), []).append(b)
     order = sorted(days)
     rows: list[tuple[Bar, Optional[float]]] = []
+    gap_dropped = 0
     for k, d in enumerate(order):
         history = tuple(x for dd in order[max(0, k - n_hist):k] for x in days[dd]) if n_hist else ()
         seq = days[d]
         for i in range(len(seq)):
-            rows.append((seq[i], fn(_Prefix(seq, i + 1), history)))
+            value = fn(_Prefix(seq, i + 1), history)
+            # kỳ tính theo số nến: chỗ thiếu phút (bảo trì sàn, phút không có tick) làm kỳ dài hơn thật ⇒ bỏ
+            j = i + horizon
+            if value is not None and j < len(seq) and \
+                    (seq[j].start - seq[i].start).total_seconds() != horizon * seq[i].interval_s:
+                value, gap_dropped = None, gap_dropped + 1
+            rows.append((seq[i], value))
     obs = forward_observations(rows, horizon, entry_from, entry_until, exit_by)
     if date_from is not None:
         obs = [o for o in obs if o.day >= date_from]
-    return obs, {"days": len(order), "n_bars": len(bars),
+    return obs, {"days": len(order), "n_bars": len(bars), "gap_dropped": gap_dropped,
                  "first_day": order[0] if order else None, "last_day": order[-1] if order else None}
