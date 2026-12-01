@@ -133,3 +133,15 @@ def test_repo_setting_stall_alert_seconds():
     from core.settings import load_settings
     v = load_settings().get("monitoring.stall_alert_seconds")
     assert v == 30 and v < load_settings().get("risk.flatten_on_feed_silence_seconds") + 1
+
+
+def test_reset_starts_measuring_from_now():
+    c, d = make()
+    c.advance(900.0)                                    # vd chờ OTP lúc khởi động
+    d.reset()
+    c.advance(1.0)
+    assert d.tick() is None
+
+
+def test_message_icon_can_be_overridden():
+    assert stall_message(120.0, datetime(2026, 12, 1, 11, 0), "Bot", icon="🚨").startswith("🚨 Bot bị TREO 2 phút")

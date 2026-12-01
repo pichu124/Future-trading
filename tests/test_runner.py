@@ -444,3 +444,59 @@ def test_kill_at_lunch_waits_for_pm_open_instead_of_timing_out(rig):
     rig.at(datetime(2026, 11, 9, 13, 0, 2))
     rig.trade(1351.0)
     assert rig.step() == 0 and rig.state.net_qty(SYM) == 0
+
+
+# ------------------------------------------------------------------ tiến trình bị treo ----
+
+class _Clocks:
+    def __init__(self):
+        self.mono, self.wall = 0.0, 0.0
+
+
+def _detector(c):
+    from monitoring.stall import StallDetector
+    return StallDetector(30.0, expected_s=1.0, mono=lambda: c.mono, wall=lambda: c.wall)
+
+
+def test_stall_with_position_alerts_and_flattens_even_with_buffered_tick(rig):
+    """Sự cố 01/12/2026: tiến trình đứng yên 70 phút; khi chạy lại tick cũ trong bộ đệm làm dữ liệu trông như tươi."""
+    rig.start()
+    c = _Clocks()
+    rig.runner.stall = _detector(c)
+    rig.open_position()                                      # 10:01:02, Long 1
+    c.mono = c.wall = 4203.0                                 # đứng yên
+    rig.at(T0 + timedelta(seconds=62 + 4203))
+    rig.trade(1350.2)                                        # tick đọng ⇒ market_data_at = bây giờ
+    rig.step()
+    assert any(n.startswith("🚨 Bot bị TREO 70 phút") for n in rig.notes)
+    assert [o.tag for o in rig.state.working_orders.values()] == ["flatten"]
+
+
+def test_stall_without_position_only_alerts(rig):
+    rig.start()
+    c = _Clocks()
+    rig.runner.stall = _detector(c)
+    rig.at(T0 + timedelta(seconds=5))
+    rig.step()
+    c.mono = c.wall = 600.0
+    rig.at(T0 + timedelta(seconds=605))
+    rig.step()
+    assert any("bị TREO 10 phút" in n for n in rig.notes)
+    assert not rig.state.working_orders and rig.state.stall_window is None
+
+
+def test_run_resets_stall_detector_after_startup(rig):
+    class Det:
+        resets = 0
+
+        def reset(self):
+            Det.resets += 1
+
+        def tick(self):
+            return None
+    rig.runner.stall = Det()
+
+    async def stop_now():
+        return 0
+    rig.runner.step = stop_now
+    assert rig.run(rig.runner.run()) == 0 and Det.resets == 1

@@ -13,6 +13,8 @@ Mỗi vòng (`step`, mặc định mỗi giây):
   4. bar đóng theo đồng hồ ⇒ strategy ⇒ ExecutionManager (qua risk);
   5. lệnh Telegram: /kill /status /pnl /help;
   6. `risk.check` ⇒ hành động (flatten, kill, khẩn cấp); gỡ hedge khi broker chính sống lại;
+  (đầu mỗi vòng) cả tiến trình vừa đứng yên > `monitoring.stall_alert_seconds` (máy ngủ / console QuickEdit) ⇒
+     cảnh báo + `risk.note_stall` (có vị thế + treo trong phiên liên tục ⇒ đóng hết);
   7. kết thúc: kill + đã phẳng ⇒ báo cáo, thoát 0 (quá `kill_flat_timeout_s` chưa phẳng ⇒ thoát 1);
      sau giờ đóng cửa ⇒ báo cáo, thoát 0 nếu phẳng, 1 nếu còn vị thế.
 Báo cáo cuối ngày: lệnh, P&L sau phí, lệnh bị risk từ chối kèm lý do, cảnh báo — gửi Telegram và
@@ -45,6 +47,7 @@ from backtest.report import TradeBook, compute_metrics  # noqa: E402
 from brokers.base import BrokerAdapter  # noqa: E402
 from brokers.paper import PaperBroker  # noqa: E402
 from monitoring.logger import log_event, setup_logging  # noqa: E402
+from monitoring.stall import StallDetector, stall_message  # noqa: E402
 from core.bars import BarBuilder  # noqa: E402
 from core.clock import MarketClock, SessionState  # noqa: E402
 from core.execution import ExecutionManager  # noqa: E402
@@ -87,7 +90,8 @@ class Runner:
                  background: Sequence[Callable[[], Awaitable[None]]] = (),
                  preflight: Sequence[Callable[[], Awaitable[None]]] = (),
                  auth: Sequence[Any] = (),
-                 history_loader: Optional[Callable[[date], Any]] = None):
+                 history_loader: Optional[Callable[[date], Any]] = None,
+                 stall: Optional[StallDetector] = None):
         self.settings, self.strategy, self.feed = settings, strategy, feed
         # history_loader(hôm nay) → đối tượng có `.view(hđ)` (live/history.py); chỉ gọi khi chiến lược cần
         self.history_loader = history_loader
@@ -133,6 +137,8 @@ class Runner:
         self._bg_tasks: list[asyncio.Task] = []
         self._bg_alerted: set[int] = set()
         self._queued: deque[str] = deque()             # cảnh báo từ callback đồng bộ (feed tổng hợp)
+        # phát hiện cả tiến trình bị treo (máy ngủ / console QuickEdit) — monitoring/stall.py, sự cố 01/12/2026
+        self.stall = stall
 
     # ------------------------------------------------------------------ tiện ích ----
 
@@ -314,6 +320,13 @@ class Runner:
         if self._halted:
             return 3
         now = self.clock.now()
+        gap = self.stall.tick() if self.stall is not None else None
+        if gap is not None:
+            exposed = not self._flat()
+            self.risk.note_stall(self.state, gap)              # risk quyết: có vị thế + treo trong phiên ⇒ đóng hết
+            await self._say(stall_message(gap, now, "Bot", icon="🚨" if exposed else "⚠️")
+                            + (" Đang có vị thế ⇒ risk đóng hết nếu khoảng treo rơi vào phiên liên tục."
+                               if exposed else ""))
         if self.lock is not None and self._last_heartbeat is not None and \
                 (now - self._last_heartbeat).total_seconds() >= self.config.heartbeat_s:
             try:
@@ -568,6 +581,8 @@ class Runner:
             return code
         feed_task = asyncio.create_task(self.feed.run())
         self.start_background()
+        if self.stall is not None:
+            self.stall.reset()                                 # khởi động (chờ OTP…) không tính là treo
         errors = 0
         try:
             while True:
@@ -779,7 +794,9 @@ def main(argv=None) -> int:
                         config=RunnerConfig(heartbeat_s=float(settings.get("monitoring.heartbeat_seconds", 30)),
                                             otp_wait_s=float(settings.get("live.otp_wait_seconds", 600))),
                         mode=f"{'live' if live else mode}@{machine}", background=background, preflight=preflight,
-                        auth=auth, history_loader=history_loader)
+                        auth=auth, history_loader=history_loader,
+                        stall=(StallDetector(float(settings.get("monitoring.stall_alert_seconds")))
+                               if settings.get("monitoring.stall_alert_seconds") else None))
         for text in pending_alerts:
             runner.queue_alert(text)
         alert_sink["fn"] = runner.queue_alert

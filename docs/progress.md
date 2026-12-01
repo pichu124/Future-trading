@@ -1,5 +1,17 @@
 # Tiến độ
 
+## 2026-12-01 — Gắn phát hiện TREO vào live runner + luật risk mới
+
+- Lỗ hổng: luật `flatten_on_feed_silence_seconds` KHÔNG bắt được tiến trình treo — chạy lại thì tick đọng trong bộ đệm
+  làm `market_data_at` trông như tươi; vị thế có thể đã không có stop suốt thời gian treo.
+- `risk_manager.note_stall(state, giây)` + luật trong `check`: có vị thế và phần khoảng treo rơi vào phiên liên tục
+  > `flatten_on_feed_silence_seconds` (30 s) ⇒ FLATTEN_ALL ("Tiến trình bị treo … stop đã mù"), đòi đóng tới khi phẳng;
+  không vị thế / treo trong nghỉ trưa ⇒ chỉ xoá dấu. `AccountState.stall_window`.
+- `live/runner.py`: `StallDetector` đầu mỗi vòng (`monitoring.stall_alert_seconds`), cảnh báo Telegram (🚨 khi có vị
+  thế), `reset()` sau khởi động (chờ OTP không tính là treo).
+- Test viết trước (+14: 7 risk, 3 runner, 2 detector…), 6/6 đột biến bị bắt. Cả bộ: 1.884 test đạt.
+- Đề xuất (chưa sửa, cần người dùng đồng ý): thêm một dòng luật này vào CLAUDE.md mục 5.
+
 ## 2026-12-01 — Cảnh báo tiến trình bị TREO (`monitoring/stall.py`)
 
 - Sự cố: recorder laptop đứng yên 10:05 → 11:15 (không có dòng thống kê phút nào; dòng 10:05 in lúc 11:15:53), rồi

@@ -26,6 +26,10 @@ class StallDetector:
         self._mono, self._wall = mono, wall
         self._last_mono, self._last_wall = mono(), wall()
 
+    def reset(self) -> None:
+        """Đo lại từ bây giờ (vd sau khi khởi động chờ OTP — chờ có chủ đích không phải treo)."""
+        self._last_mono, self._last_wall = self._mono(), self._wall()
+
     def tick(self) -> Optional[float]:
         m, w = self._mono(), self._wall()
         elapsed = max(m - self._last_mono, w - self._last_wall)
@@ -33,9 +37,9 @@ class StallDetector:
         return elapsed if elapsed - self.expected_s > self.threshold_s else None
 
 
-def stall_message(seconds: float, resumed_at: datetime, what: str = "Tiến trình") -> str:
+def stall_message(seconds: float, resumed_at: datetime, what: str = "Tiến trình", icon: str = "⚠️") -> str:
     length = f"{seconds / 60:.0f} phút" if seconds >= 60 else f"{seconds:.0f} giây"
     since = resumed_at - timedelta(seconds=seconds)
-    return (f"⚠️ {what} bị TREO {length} ({since:%H:%M:%S}→{resumed_at:%H:%M:%S}) rồi chạy lại. Nguyên nhân hay gặp: "
+    return (f"{icon} {what} bị TREO {length} ({since:%H:%M:%S}→{resumed_at:%H:%M:%S}) rồi chạy lại. Nguyên nhân hay gặp: "
             f"máy ngủ, hoặc cửa sổ console bị click/chọn chữ (QuickEdit — bấm Esc để chạy tiếp). "
             f"Dữ liệu trong khoảng này bị mất.")

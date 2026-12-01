@@ -252,6 +252,8 @@ class AccountState:
     round_trip_points: dict[str, float] = field(default_factory=dict)  # symbol → lãi/lỗ lượt đang mở
     unprotected_since: dict[str, datetime] = field(default_factory=dict)  # symbol → lúc mất stop
     unwinding: set[str] = field(default_factory=set)  # symbol đang gỡ hedge dở (fill không tính là lượt)
+    # (bắt đầu, chạy lại) của lần tiến trình bị treo gần nhất (`RiskManager.note_stall`); risk xoá khi đã phẳng
+    stall_window: Optional[tuple[datetime, datetime]] = None
 
     def net_qty(self, symbol: str) -> int:
         """Vị thế ròng của một hợp đồng cộng trên MỌI broker (CLAUDE.md mục 3)."""
