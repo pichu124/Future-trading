@@ -1,5 +1,14 @@
 # Tiến độ
 
+## 2026-12-01 — Kiểm toán khả thi vàng / dầu / coin (`research/feasibility_other_markets.md`)
+
+- Chỉ tài liệu, không code, không đổi mục tiêu `CLAUDE.md`, không tính vào `n_trials`.
+- Kết luận: tại 01/12/2026 không thị trường nào có đường giao dịch vừa hợp pháp vừa tự động được từ Việt Nam — MXV
+  không có vàng, đã ngừng WTI/Brent từ 05/2024; coin chưa có sàn được cấp phép (NQ 05/2025), sàn nước ngoài rủi ro
+  theo NĐ 284/2026; CFD nước ngoài không được cấp phép. Chi phí khứ hồi / biên độ ngày cũng không rẻ hơn VN30F (2,3–3,0 %).
+- Nguồn chủ yếu là đoạn trích tìm kiếm (mạng cloud chặn mxv.com.vn, cmegroup.com, thuvienphapluat.vn) ⇒ các mục ❓ cần
+  xác minh. Mục 5 liệt kê điều kiện mở lại; mục 6 là câu hỏi gửi MXV/công ty thành viên.
+
 ## 2026-12-01 — Bật ghi F1M + F2M mỗi ngày (`recorder.also_record`)
 
 - Probe trên dây (laptop, 09:46–09:48): DNSE nhận hai mã trong một kết nối ✅ — VN30F2612 14.099 tick, VN30F2701 1.382
