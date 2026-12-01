@@ -190,7 +190,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     spec = SPECS[a.symbol]
     start, end = WINDOWS[a.symbol][a.window]
-    df = load_store(a.bars, start, end, spec)
+    try:
+        df = load_store(a.bars, start, end, spec)
+    except ValueError as e:
+        tool = "import_binance_klines.py" if a.symbol == "BTCUSDT" else "import_dukascopy_ticks.py"
+        print(f"❌ {e} — chưa nhập dữ liệu? chạy scripts/{tool} cho {start} → {end} trước (docs/ext_markets.md)")
+        return 1
     daily = daily_table(df, spec)
     yearly = yearly_summary(daily)
     cost = float(daily.loc[~daily["short"], "cost_bps"].median())

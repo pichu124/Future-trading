@@ -152,3 +152,9 @@ def test_load_keeps_gold_sunday_evening_in_first_session(tmp_path):
     frame([(datetime(2015, 12, 31, 23, 30, tzinfo=UTC), 1060, 1061, 1059, 1060)]).to_parquet(store / "2015-12-31.parquet")
     df = A.load_store(store, date(2016, 1, 1), date(2020, 12, 31), XAU)
     assert list(df["sday"]) == [date(2016, 1, 1)]                     # 18:30 ET 31/12 thuộc phiên 01/01
+
+
+def test_cli_missing_store_explains_instead_of_traceback(tmp_path, capsys):
+    assert A.main(["--symbol", "XAUUSD", "--bars", str(tmp_path / "XAUUSD")]) == 1
+    out = capsys.readouterr().out
+    assert "import_dukascopy_ticks.py" in out and "2016-01-01" in out
