@@ -1,0 +1,34 @@
+# Thị trường ngoài VN30F — nguồn dữ liệu (CHỈ NGHIÊN CỨU)
+
+Bối cảnh và giới hạn pháp lý: `research/feasibility_other_markets.md`. Cửa sổ IS/OOS và chi phí chốt trước:
+`research/log.md` (mục "Nghiên cứu BTC + vàng", 01/12/2026). Không có adapter broker nào cho các thị trường này.
+
+## Binance public data — BTCUSDT (`scripts/import_binance_klines.py`)
+
+- URL: `https://data.binance.vision/data/spot/monthly/klines/<SYM>/1m/<SYM>-1m-YYYY-MM.zip` (+ `.CHECKSUM` sha256);
+  USDⓈ-M: `data/futures/um/monthly/klines/...`. Tháng chưa có ⇒ 404.
+- CSV 12 cột: open_time, open, high, low, close, volume (base), close_time, quote_volume, trades, taker_buy_base,
+  taker_buy_quote, ignore. File futures có dòng tiêu đề (từ ~2022) ❓; spot không.
+- Mốc thời gian spot: mili giây tới 2024, **micro giây từ 01/01/2025** (nguồn: repo binance-public-data) ❓ — script nhận
+  cả hai, đơn vị khác ⇒ dừng.
+- Kho: `data/ext/binance/spot/ohlc1m/BTCUSDT/<YYYY-MM-DD>.parquet` (ngày UTC). `volume` = USDT làm tròn; giữ
+  `base_volume`, `quote_volume`, `trades`, `taker_buy_base`.
+- Binance có lúc nghỉ bảo trì ⇒ ngày < 1440 phút được liệt kê khi nhập.
+
+## Dukascopy — XAUUSD (`scripts/import_dukascopy_ticks.py`)
+
+- URL theo giờ: `https://datafeed.dukascopy.com/datafeed/<SYM>/<YYYY>/<tháng 00–11>/<DD>/<HH>h_ticks.bi5` (tháng
+  đếm từ 0). Giờ trống ⇒ file rỗng.
+- `.bi5` = LZMA; bản ghi 20 byte big-endian `>IIIff`: ms từ đầu giờ, ask, bid (số nguyên), ask_vol, bid_vol. Mốc UTC ❓.
+- Hệ số chia giá XAUUSD = 1000 ❓ (chưa có tài liệu chính thức; script kiểm giá trong [200, 20000], sai ⇒ dừng).
+  Kiểm lần đầu: so vài nến với giá vàng công bố cùng ngày.
+- Kho: `data/ext/dukascopy/ohlc1m/XAUUSD/<YYYY-MM-DD>.parquet` (ngày UTC); OHLC giá giữa + `bid_close`, `ask_close`,
+  `spread_mean`, `spread_max`, `n_ticks`; `volume=0`, `volume_reliable=False` (volume nhà cung cấp, không phải khớp).
+- Khối lượng tải: ~24 request/ngày × ~6 ngày/tuần ⇒ 2016–2026 khoảng 80–95 nghìn request; nghỉ 0,2 s ⇒ vài giờ.
+  Ctrl+C rồi chạy lại cùng lệnh để tiếp (file đã tải được dùng lại).
+- Đây là giá CFD/ECN của Dukascopy, không phải sổ lệnh CME/MXV ⇒ spread chỉ là tham chiếu.
+
+## Mạng
+
+Mạng phiên cloud của Claude chặn cả `data.binance.vision`, `api.binance.com` lẫn `datafeed.dukascopy.com` (thử
+01/12/2026) ⇒ tải và nhập chạy trên máy người dùng (desktop, `E:\Future-trading`).

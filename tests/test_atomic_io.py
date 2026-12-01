@@ -63,3 +63,22 @@ def test_replace_gives_up_and_cleans_tmp(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):
         atomic_io.write_json_atomic({"a": 1}, tmp_path / "x.json")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_write_bytes_atomic_writes_and_leaves_no_tmp(tmp_path):
+    atomic_io.write_bytes_atomic(b"\x00\x01", tmp_path / "sub" / "a.bi5")
+    assert (tmp_path / "sub" / "a.bi5").read_bytes() == b"\x00\x01"
+    assert [p.name for p in (tmp_path / "sub").iterdir()] == ["a.bi5"]
+
+
+def test_write_bytes_atomic_failure_keeps_old_file(tmp_path, monkeypatch):
+    dest = tmp_path / "a.zip"
+    dest.write_bytes(b"old")
+
+    def always_locked(src, dst):
+        raise PermissionError("locked")
+    monkeypatch.setattr(atomic_io.os, "replace", always_locked)
+    monkeypatch.setattr(atomic_io.time, "sleep", lambda s: None)
+    with pytest.raises(PermissionError):
+        atomic_io.write_bytes_atomic(b"new", dest)
+    assert dest.read_bytes() == b"old" and [p.name for p in tmp_path.iterdir()] == ["a.zip"]

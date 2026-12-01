@@ -70,6 +70,11 @@ def write_dataframe_atomic(df, out_path: Path | str, compression: str = "snappy"
     write_table_atomic(pa.Table.from_pandas(df, preserve_index=False), out_path, compression)
 
 
+def write_bytes_atomic(data: bytes, out_path: Path | str) -> None:
+    """Ghi bytes thô (vd file tải về sau khi đã kiểm checksum) — không bao giờ để lại file cụt."""
+    _write_via_tmp(Path(out_path), lambda p: Path(p).write_bytes(data))
+
+
 def write_text_atomic(text: str, out_path: Path | str, encoding: str = "utf-8") -> None:
     """Ghi văn bản (vd báo cáo HTML) theo kiểu tmp-rồi-tráo."""
     _write_via_tmp(Path(out_path), lambda tmp: Path(tmp).write_text(text, encoding=encoding))

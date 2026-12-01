@@ -1,5 +1,23 @@
 # Tiến độ
 
+## 2026-12-01 — Nghiên cứu BTC + vàng, module 1: nhập dữ liệu
+
+- Người dùng quyết nghiên cứu BTC và vàng (chỉ nghiên cứu). Cửa sổ IS/OOS + chi phí bảo thủ đã chốt trước trong
+  `research/log.md`; `n_trials` vẫn 12.
+- `scripts/import_binance_klines.py`: tải tháng + kiểm sha256, nhập nến 1 phút BTCUSDT theo ngày UTC (mốc ms/µs).
+- `scripts/import_dukascopy_ticks.py`: tải tick bid/ask theo giờ (LZMA `.bi5`), dựng nến 1 phút giá giữa + spread.
+- `utils/atomic_io.write_bytes_atomic`. Ghi chú nguồn: `docs/ext_markets.md`.
+- Test viết trước (+29). Cả bộ: 1.844 test đạt. Đầu ra đọc được bằng `backtest.engine.load_bars_parquet`.
+- Giả định còn lại ❓: hệ số chia XAUUSD = 1000 (có chặn khoảng giá); mốc Dukascopy là UTC; spot Binance đổi sang µs
+  từ 2025. Kiểm khi chạy thật lần đầu.
+
+**Người dùng cần làm (desktop `E:\Future-trading`, mạng cloud chặn hai nguồn này)**
+- [ ] `git pull`, rồi BTC: `& $PY scripts\import_binance_klines.py --symbol BTCUSDT --from 2018-01 --to 2026-11`
+- [ ] Vàng (vài giờ, dừng/chạy lại được): `& $PY scripts\import_dukascopy_ticks.py --symbol XAUUSD --from 2016-01-01 --to 2026-11-30`
+- [ ] Dán dòng tóm tắt cuối của mỗi lệnh cho Claude.
+
+**Tiếp theo**: module 2 — đặc tả công cụ + lịch phiên (BTC 24/7; vàng theo giờ CME, ranh giới ngày 22:00 UTC).
+
 ## 2026-12-01 — Kiểm toán khả thi vàng / dầu / coin (`research/feasibility_other_markets.md`)
 
 - Chỉ tài liệu, không code, không đổi mục tiêu `CLAUDE.md`, không tính vào `n_trials`.

@@ -710,3 +710,33 @@ Không đổi gì trong bản đăng ký #12 (công thức, kỳ 30, chiều −
 Xem `research/feasibility_other_markets.md`. Không có kênh hợp pháp + tự động được nào tại 01/12/2026 ⇒ giữ VN30F là
 thị trường duy nhất. `n_trials` giữ nguyên (12). Nếu sau này mở thị trường mới: đăng ký trước tại đây và cộng vào
 `n_trials` chung.
+
+## Nghiên cứu BTC + vàng (chỉ nghiên cứu, không giao dịch) — chia dữ liệu và chi phí CHỐT TRƯỚC (01/12/2026, trước khi tải dữ liệu)
+
+Người dùng quyết 01/12/2026: nghiên cứu BTC và vàng trên dữ liệu công khai; chưa có kênh giao dịch hợp pháp + tự động
+(`research/feasibility_other_markets.md`) ⇒ mọi kết quả chỉ để biết, không dẫn tới giao dịch cho tới khi điều kiện mở
+lại ở mục 5 tài liệu đó xảy ra. Lõi VN30F không đổi.
+
+**Nguồn**: BTCUSDT nến 1 phút Binance spot (data.binance.vision, có checksum); XAUUSD tick bid/ask Dukascopy (nguồn CFD/ECN,
+KHÔNG phải sổ lệnh CME — spread khác MGC). Mốc thời gian UTC.
+
+**Chia cửa sổ (chốt trước khi tải):**
+
+| | IS | OOS-A | OOS-B (đóng tới khi IS + OOS-A đạt) |
+|---|---|---|---|
+| BTCUSDT | 2018-01-01 → 2021-12-31 | 2022-01-01 → 2023-12-31 | 2024-01-01 → 2026-11-30 |
+| XAUUSD | 2016-01-01 → 2020-12-31 | 2021-01-01 → 2023-12-31 | 2024-01-01 → 2026-11-30 |
+
+Lưu ý trung thực: người làm nghiên cứu (kể cả Claude) đã biết diễn biến giá lớn của các năm này ⇒ OOS ở đây yếu hơn OOS
+thật; chỉ dữ liệu sau 01/12/2026 mới là OOS sạch.
+
+**Chi phí quyết định (bảo thủ = kênh hợp pháp giả định):**
+- BTC: chỉ mua (tín hiệu bán ⇒ bỏ qua / đóng vị thế), phí 0,10 %/lượt ❓ (sàn VN chưa công bố; lấy mức Binance spot cơ
+  bản), thuế 0,1 % mỗi lần bán, trượt 0,01 %/lượt ⇒ khứ hồi ≈ 0,32 %. Kịch bản tham khảo (không quyết định): perp taker
+  0,05 %/lượt hai chiều.
+- Vàng (mỗi 10 oz ~ một MGC): phí 350.000đ/lượt ❓ (≈ $13,5 ở 25.860 VND/USD ⇒ $1,35/oz/lượt), cộng nửa spread ĐO TỪ
+  dữ liệu bid/ask mỗi lượt, trượt $0,10/oz/lượt; được bán khống.
+
+**Thứ tự (mỗi bước một module, test trước):** (1) nhập dữ liệu → (2) đặc tả công cụ + lịch phiên (BTC 24/7; vàng theo giờ
+CME, ranh giới ngày 22:00 UTC) → (3) kiểm toán chi phí/spread/biên độ trên dữ liệu thật → (4) đăng ký trước tín hiệu và
+đo bằng `signal_study`. `n_trials` vẫn 12; mỗi tín hiệu × thị trường đăng ký sau này cộng 1.
