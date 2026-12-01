@@ -37,6 +37,8 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
 
 ## 2026-12-01 — Cảnh báo tiến trình bị TREO (`monitoring/stall.py`)
 
+- Xác nhận cuối ngày: TREO HAI LẦN — 10:05 → 11:15:53 và 11:18 → 12:11:27, cả hai trùng lúc người dùng bôi đen log
+  trong cửa sổ recorder ⇒ QuickEdit ✅. Mất trong phiên ~82 phút (kiểm định: 2 khoảng trống 4.973 s, hụt 75.425 HĐ).
 - Sự cố: recorder laptop đứng yên 10:05 → 11:15 (không có dòng thống kê phút nào; dòng 10:05 in lúc 11:15:53), rồi
   chỉ báo "mất kết nối". Event Log không có sự kiện ngủ ⇒ gần như chắc do console bị chọn chữ (QuickEdit). Mất tick +
   sổ lệnh F2612 khoảng đó (nến 1 phút vẫn bù được bằng bộ tải lịch sử 15:30).
