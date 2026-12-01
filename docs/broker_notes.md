@@ -211,7 +211,8 @@ Còn ❓ trên dây — downloader **tự kiểm, không đoán** (sai ⇒ báo 
     `symbols` là danh sách ✅ (SDK); server nhận NHIỀU mã trong một message ✅ — probe trên dây 01/12/2026 (laptop,
     09:46–09:48, `dnse_feed_probe.py --krx 41I1GC000 41I1H1000 --extra-contract VN30F2701 --seconds 120`): 1 kết nối,
     0 ngắt, 15.489 frame / 0 lỗi, tick VN30F2612 14.099 + VN30F2701 1.382 ⇒ đã bật `recorder.also_record`
-    ["VN30F1M", "VN30F2M"]. Giới hạn số kết nối đồng thời của DNSE vẫn ❓ (probe là kết nối riêng, không ngắt);
+    ["VN30F1M", "VN30F2M"]. Kết nối đồng thời: ≥ 2 với cùng khoá ✅ — recorder chạy song song suốt 09:36–09:55 không
+    ngắt, msg/phút vẫn đều (6.326–8.042 trong 09:46–09:48); giới hạn trên chưa biết ❓;
     trade, quote, giá dự kiến, secdef đều đi chung kênh `tick.G1.json` ✅;
   - phản hồi xác thực thành công: SDK chỉ kiểm `action != "auth_error"` ⇒ định dạng bản thành công ❓;
   - model dùng `alias_generator=to_camel` + `populate_by_name` ⇒ field trên dây nhiều khả năng camelCase

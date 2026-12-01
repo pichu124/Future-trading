@@ -5,7 +5,8 @@
 - Probe trên dây (laptop, 09:46–09:48): DNSE nhận hai mã trong một kết nối ✅ — VN30F2612 14.099 tick, VN30F2701 1.382
   tick, 0 ngắt, 0 frame lỗi. Ghi vào `docs/broker_notes.md` §1.4.
 - `config/settings.yaml`: `recorder.also_record: ["VN30F1M", "VN30F2M"]`; test repo-settings đổi theo.
-- Rủi ro còn lại: giới hạn số kết nối đồng thời của DNSE vẫn ❓ (recorder chỉ dùng MỘT kết nối nên không ảnh hưởng);
+- Log recorder 09:36–09:55 không ngắt trong lúc probe ⇒ DNSE cho ≥ 2 kết nối đồng thời cùng khoá ✅ (giới hạn trên ❓).
+- Rủi ro còn lại:
   HĐ tháng xa thưa lệnh ⇒ file F2M nhỏ, kiểm định cuối ngày vẫn chỉ soi HĐ giao dịch.
 
 **Người dùng cần làm**
