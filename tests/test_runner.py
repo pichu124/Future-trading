@@ -509,3 +509,67 @@ def test_corrupt_daily_state_alerts_and_exits_2_without_trading(rig, tmp_path):
     assert rig.start() == 2
     assert any(n.startswith("🚨") and "state.json" in n and "KHÔNG giao dịch" in n for n in rig.notes)
     assert not rig.state.positions and not rig.state.working_orders
+
+
+# ------------------------------------- nạp lại nến hôm nay khi khởi động giữa phiên (sự cố 02/12/2026) ----
+
+class RecPlan(Plan):
+    def __init__(self, plan):
+        super().__init__(plan)
+        self.seen = []
+
+    def on_bar(self, bar, ctx):
+        self.seen.append(bar.start)
+        return super().on_bar(bar, ctx)
+
+
+def _bars(start, n, sym=SYM, day=T0.date(), px=1350.0):
+    from core.models import Bar
+    t0 = datetime.combine(day, start)
+    return [Bar(sym, t0 + timedelta(minutes=i), px, px + 0.5, px - 0.5, px, 5) for i in range(n)]
+
+
+def test_midday_start_replays_today_bars_without_placing_orders(session_cfg, cal, tmp_path):
+    from datetime import time as dtime
+    r = Rig(session_cfg, cal, tmp_path, start=T0 + timedelta(minutes=6, seconds=10))    # 10:06:10
+    strat = RecPlan({"09:30": (1340.0,)})
+    r.runner.strategy = strat
+    r.runner.today_bars_loader = lambda day, sym: [("recorder", lambda: _bars(dtime(9, 0), 66))]
+    sent = []
+    real_on_signal = r.runner.execution.on_signal
+
+    async def spy(sig):
+        sent.append(sig)
+        await real_on_signal(sig)
+    r.runner.execution.on_signal = spy
+    assert r.start() is None
+    assert sent == []                                                         # KHÔNG tín hiệu quá khứ nào tới execution
+    assert len(strat.seen) == 66 and strat.seen[-1].time() == dtime(10, 5)
+    assert not r.state.working_orders and r.state.net_qty(SYM) == 0           # tín hiệu 09:30 KHÔNG đặt lệnh
+    assert any("Nạp lại 66 nến" in n for n in r.notes)
+    assert any(n.startswith("⚠️") and "09:30" in n and "không vào bù" in n for n in r.notes)
+    # tick trễ của phút đã nạp (10:05) ⇒ bỏ, không sinh nến 10:05 trùng; nến live đầu tiên là 10:06
+    r.feed.emit(Tick(SYM, T0 + timedelta(minutes=5, seconds=50), last=1350.1, last_qty=1, bid=1350.0, ask=1350.2))
+    r.trade(1350.0)
+    r.at(T0 + timedelta(minutes=7, seconds=1))
+    r.step()
+    assert strat.seen[66:] == [T0 + timedelta(minutes=6)]
+
+
+def test_midday_start_warns_about_gaps_and_loader_failure(session_cfg, cal, tmp_path):
+    from datetime import time as dtime
+    r = Rig(session_cfg, cal, tmp_path, start=T0 + timedelta(minutes=6, seconds=10))
+
+    def boom():
+        raise OSError("api down")
+    r.runner.today_bars_loader = lambda day, sym: [("recorder", lambda: _bars(dtime(9, 0), 20)), ("dnse", boom)]
+    assert r.start() is None                                                  # vẫn chạy tiếp
+    assert any("thiếu" in n and "09:20" in n for n in r.notes)
+    assert any("dnse: OSError: api down" in n for n in r.notes)
+
+
+def test_start_before_open_does_not_load(session_cfg, cal, tmp_path):
+    called = []
+    r = Rig(session_cfg, cal, tmp_path, start=datetime(2026, 11, 9, 8, 40))
+    r.runner.today_bars_loader = lambda day, sym: called.append(1) or []
+    assert r.start() is None and called == []

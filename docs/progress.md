@@ -1,5 +1,15 @@
 # Tiến độ
 
+## 2026-12-02 — Runner khởi động giữa phiên nạp lại nến hôm nay (`live/warmup.py`)
+
+- Lý do: reset 12:50 → bot paper khởi động lại 13:07 không còn nến sáng ⇒ #3 lỡ quyết định duy nhất trong ngày.
+- `live/warmup.py` (thuần): lọc nến đã đóng trong phiên liên tục, tìm đoạn thiếu ≥ 3 phút, dựng nến từ recorder hoặc
+  khớp lệnh lịch sử DNSE, chọn nguồn đủ nhất. `Runner._warmup` cuối `startup`: chạy lại nến qua chiến lược, tín hiệu
+  quá khứ chỉ log, lỡ ENTER ⇒ ⚠️ "không vào bù"; `BarBuilder.mark_closed` chặn nến trùng từ tick trễ.
+- Test viết trước (+18), 4/4 đột biến bị bắt (gồm "đặt lệnh cho tín hiệu quá khứ"). Cả bộ: 1.935 test đạt.
+- Rủi ro còn lại ❓: nguồn DNSE lịch sử cho ngày đang giao dịch chưa thử trên dây; nến phút đầu sau khởi động có thể
+  thiếu đầu phút; chiến lược cần `history_days` vẫn dùng history_loader như trước.
+
 ## 2026-12-02 — Ghi file bền khi mất điện (`fsync`) + runner không chết im lặng
 
 - Sự cố: laptop bị reset cứng ~12:50 khi recorder, bot paper và bộ tải vàng đang chạy. `state/daily_state.json` còn

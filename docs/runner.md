@@ -106,6 +106,16 @@ Register-ScheduledTask -TaskName "VN30F Paper Runner" -Action $act -Trigger $trg
 - Đổi chiến lược: sửa `$args_` rồi chạy lại `Register-ScheduledTask … -Force`.
 - CHỈ dùng cho paper. Live không chạy bằng task tự động (cần `/otp` và người theo dõi).
 
+## Khởi động giữa phiên — nạp lại nến hôm nay (thêm 02/12/2026)
+
+Runner khởi động sau 09:00 (máy reset, chạy lại tay…) ⇒ trước khi giao dịch, chạy lại mọi nến 1 phút ĐÃ ĐÓNG của hôm
+nay (phiên liên tục) qua chiến lược để dựng lại trạng thái (`live/warmup.py`). Tín hiệu sinh ra lúc chạy lại thuộc quá
+khứ ⇒ chỉ ghi log (`replay_signal`), KHÔNG đặt lệnh; tín hiệu vào lệnh bị lỡ khi đang phẳng ⇒ ⚠️ Telegram "không vào
+bù". Nguồn: tick recorder trên cùng máy (`data/raw/<ngày>/`) trước; thiếu ≥ 3 phút liền ⇒ thử khớp lệnh lịch sử DNSE
+(❓ chưa thử trên dây với ngày đang giao dịch; tốn vài trăm request). Vẫn thiếu ⇒ ⚠️ nêu các đoạn thiếu.
+Giới hạn: phút đang chạy lúc khởi động chỉ có tick từ lúc khởi động (nến đầu tiên có thể thiếu đầu phút); khởi động
+sau khung quyết định của chiến lược (#3: 13:00–13:05) thì vẫn lỡ — chỉ báo, không vào bù.
+
 ## Tải lịch sử tự động mỗi chiều (thêm 12/11/2026)
 
 Runner nghiêm ngặt về lịch sử (thiếu một phiên ⇒ thoát 2). `scripts/download_today.py` thay việc chạy tay
