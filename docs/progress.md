@@ -11,6 +11,9 @@
   ngầm giới hạn lỗ ngày); lỗi không xử lý trong `main` ⇒ log traceback + cố gửi Telegram, thoát 1.
 - Test viết trước (+5), 3/3 đột biến bị bắt. Cả bộ: 1.919 test đạt.
 - Xử lý tay hôm nay: đổi tên thành `state/daily_state.json.corrupt-20261202`, bot paper chạy lại với bộ đếm về 0.
+- Paper #3 ngày 02/12/2026 = **LỠ VÌ SỰ CỐ KỸ THUẬT** (không phải "không có tín hiệu"): reset 12:50, khởi động lại
+  13:07 — đã qua khung quyết định 13:00–13:05 và mất nến buổi sáng trong bộ nhớ. Khi so paper với backtest: loại
+  ngày này hoặc ghi riêng.
 
 ## 2026-12-01 — Vàng: bộ tải nến 1 phút BID/ASK theo ngày (`scripts/import_dukascopy_candles.py`)
 
