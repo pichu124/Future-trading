@@ -3,7 +3,8 @@
 Port từ `vnstock-dashboard/vnstock_parquet_io.py`. Lý do: `pq.write_table` ghi
 thẳng sẽ cắt file về 0 byte trước khi chép nội dung mới — process chết giữa
 chừng (mất điện, Task Scheduler kill, Ctrl+C) để lại file cụt. Tráo nguyên tử
-nghĩa là file trên đĩa luôn là bản cũ đầy đủ hoặc bản mới đầy đủ.
+nghĩa là file trên đĩa luôn là bản cũ đầy đủ hoặc bản mới đầy đủ — với điều kiện file tạm đã được `fsync`
+trước khi tráo (thêm 02/12/2026 sau một lần reset cứng để lại file toàn byte 0).
 
 Windows khoá file tạm thời (antivirus, Explorer, Dropbox) ⇒ `os.replace` có thể
 ném PermissionError ngay; ta thử lại với backoff, hết lượt thì ném lỗi cuối —
@@ -42,12 +43,40 @@ def replace_with_retry(tmp: Path, dest: Path, retries: int = REPLACE_RETRIES,
     raise last if last is not None else OSError(f"không tráo được {tmp} → {dest}")
 
 
+def _fsync_path(path: Path) -> None:
+    """Ép nội dung file xuống đĩa. Không làm ⇒ mất điện ngay sau khi tráo tên có thể để lại file đúng độ dài nhưng
+    toàn byte 0 (sự cố 02/12/2026: state/daily_state.json sau một lần reset cứng). Windows cần quyền ghi."""
+    fd = os.open(str(path), os.O_RDWR | getattr(os, "O_BINARY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _fsync_dir(path: Path) -> None:
+    """POSIX: ép cả mục thư mục (tên mới) xuống đĩa. Windows không mở được thư mục ⇒ bỏ qua (NTFS ghi nhật ký metadata)."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(str(path), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 def _write_via_tmp(out_path: Path, writer) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = _tmp_path(out_path)
     try:
         writer(tmp)
+        _fsync_path(tmp)                          # dữ liệu xuống đĩa TRƯỚC khi tên mới trỏ vào nó
         replace_with_retry(tmp, out_path)
+        _fsync_dir(out_path.parent)
     except BaseException:
         try:
             tmp.unlink(missing_ok=True)

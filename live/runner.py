@@ -209,7 +209,16 @@ class Runner:
                                 f"{type(exc).__name__}: {exc} — thoát, KHÔNG giao dịch")
                 return 2
         self.risk.new_day(self.state, now.date())
-        if self.state_path is not None and load_daily_state(self.state_path, self.state):
+        try:
+            restored = self.state_path is not None and load_daily_state(self.state_path, self.state)
+        except ValueError as exc:
+            # KHÔNG tự bỏ qua: chạy với bộ đếm về 0 = xoá ngầm giới hạn lỗ ngày (sự cố 02/12/2026 — reset cứng ⇒ toàn byte 0)
+            log.error("runner: %s", exc)
+            await self._say(f"🚨 {exc} — KHÔNG giao dịch. Nếu do mất điện (file toàn byte 0): đổi tên file đó rồi chạy "
+                            "lại — bộ đếm trong ngày về 0; với live, đối chiếu tay số lượt + lãi/lỗ hôm nay trên broker "
+                            "trước khi chạy lại.")
+            return 2
+        if restored:
             await self._say(f"Khôi phục bộ đếm hôm nay: {self.state.trades_today} lượt, "
                             f"lãi/lỗ {self.state.realized_points_today:+.1f} điểm")
         for b in self.brokers.values():
@@ -800,7 +809,17 @@ def main(argv=None) -> int:
         for text in pending_alerts:
             runner.queue_alert(text)
         alert_sink["fn"] = runner.queue_alert
-        return asyncio.run(runner.run())
+        try:
+            return asyncio.run(runner.run())
+        except Exception as exc:
+            # chạy bằng pythonw (Task Scheduler) thì traceback không hiện ở đâu ⇒ ghi log + cố báo Telegram (02/12/2026)
+            log.exception("runner: dừng vì lỗi không xử lý")
+            try:
+                asyncio.run(notify(f"🚨 Runner {mode}@{machine} dừng vì lỗi: {type(exc).__name__}: {exc} — xem "
+                                   "logs/bot_<ngày>.jsonl"))
+            except Exception:
+                pass
+            return 1
     finally:
         lock.release()
 

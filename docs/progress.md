@@ -1,5 +1,17 @@
 # Tiến độ
 
+## 2026-12-02 — Ghi file bền khi mất điện (`fsync`) + runner không chết im lặng
+
+- Sự cố: laptop bị reset cứng ~12:50 khi recorder, bot paper và bộ tải vàng đang chạy. `state/daily_state.json` còn
+  đúng 257 byte nhưng toàn byte 0 (tráo tên đã ghi nhận, dữ liệu chưa xuống đĩa) ⇒ bot paper khởi động lại thoát mã 1
+  mà không log, không Telegram (task chạy bằng `pythonw`). Các parquet ghi sau 12:00 (data/raw, vàng) kiểm `PAR1` đều ổn.
+- `utils/atomic_io`: `fsync` file tạm TRƯỚC khi tráo tên (+ fsync thư mục trên POSIX) cho mọi hàm ghi;
+  `live/instance_lock`: fsync khi tạo khoá.
+- `live/runner`: file trạng thái hỏng ⇒ 🚨 Telegram + log + thoát 2 (vẫn KHÔNG tự bỏ qua — chạy với bộ đếm về 0 là xoá
+  ngầm giới hạn lỗ ngày); lỗi không xử lý trong `main` ⇒ log traceback + cố gửi Telegram, thoát 1.
+- Test viết trước (+5), 3/3 đột biến bị bắt. Cả bộ: 1.919 test đạt.
+- Xử lý tay hôm nay: đổi tên thành `state/daily_state.json.corrupt-20261202`, bot paper chạy lại với bộ đếm về 0.
+
 ## 2026-12-01 — Vàng: bộ tải nến 1 phút BID/ASK theo ngày (`scripts/import_dukascopy_candles.py`)
 
 - Máy chủ Dukascopy ~14 s/yêu cầu (đo trên laptop) ⇒ tải tick theo giờ cho IS mất ~6 ngày. Nến theo ngày: 2 file/ngày,

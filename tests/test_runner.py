@@ -500,3 +500,12 @@ def test_run_resets_stall_detector_after_startup(rig):
         return 0
     rig.runner.step = stop_now
     assert rig.run(rig.runner.run()) == 0 and Det.resets == 1
+
+
+# ------------------------------------------------------- file trạng thái hỏng (sự cố 02/12/2026) ----
+
+def test_corrupt_daily_state_alerts_and_exits_2_without_trading(rig, tmp_path):
+    (tmp_path / "state.json").write_bytes(b"\x00" * 257)              # reset cứng: nội dung toàn byte 0
+    assert rig.start() == 2
+    assert any(n.startswith("🚨") and "state.json" in n and "KHÔNG giao dịch" in n for n in rig.notes)
+    assert not rig.state.positions and not rig.state.working_orders
