@@ -1,5 +1,15 @@
 # Tiến độ
 
+## 2026-12-03 — P3: dự báo biên độ ngày (`backtest/range_forecast.py`)
+
+- Luật chốt trước trong `research/log.md` (bài toán dự báo, `n_trials` giữ 12). So ADR10 với EWMA10 và HAR mức (OLS
+  cửa sổ mở rộng, ≥ 60 cặp) bằng QLIKE + Diebold–Mariano một phía (HAC trễ 5); kèm bảng tercile chi phí/biên độ và Brier
+  lớp biên độ low/normal/high (chỉ mô tả). CLI: `python -m backtest.range_forecast --bars <thư mục nến 1 phút>…`.
+- Test viết trước (+14). Phát hiện khi test: với chuỗi iid HAR VẪN thắng ADR10 vì hồi quy dài hạn ước lượng mức trung
+  bình ổn hơn TB 10 phiên ⇒ "HAR thắng" chưa chắc nhờ độ bền biên độ; báo cáo in hệ số R(t)/TB5/TB22 để phân biệt.
+  Luật kết luận không đổi. Cả bộ: 1.954 test đạt.
+- Chưa chạy trên dữ liệu thật (máy cloud không có nến) — chạy trên laptop/desktop.
+
 ## 2026-12-03 — Quét arXiv tuần + chẩn đoán tương quan agent cho regime shadow
 
 - Tác vụ hẹn giờ mới "Quét arXiv q-fin hằng tuần" (thứ Bảy 08:47 VN, trả kết quả vào phiên này; chỉ đọc + tóm tắt).
