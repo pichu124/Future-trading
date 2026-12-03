@@ -759,3 +759,17 @@ CME, ranh giới ngày 22:00 UTC) → (3) kiểm toán chi phí/spread/biên đ�
 - Theo giờ: biến động + khối lượng cao nhất 12–16 UTC (phiên Mỹ), thấp nhất 3–7 UTC.
 - Quyết định (01/12/2026): KHÔNG đăng ký tín hiệu intraday BTC nào; đợi kiểm toán vàng. Nếu thử BTC sau này: chỉ kỳ ≥ 4 giờ,
   đăng ký trước, cộng `n_trials`. Kịch bản perp nước ngoài (~10–12 bps) chỉ để tham khảo — kênh đã loại vì pháp lý.
+
+## 2026-12-03 — Quét arXiv tuần 26/11–02/12 + chẩn đoán MÔ TẢ cho regime shadow (không đổi luật kết luận)
+
+Quét q-fin.TR + q-fin.ST tuần 26/11–02/12/2026 (31 mục, đọc tóm tắt 12 bài). Không có tín hiệu nào đáng đăng ký trước
+cho VN30F: các bài thực nghiệm đáng tin đều là kết quả RỖNG làm cẩn thận (2612.02302 phân tích kỹ thuật phổ biến dưới
+đăng ký trước — không luật nào đứng vững; 2612.02319 dòng quyền chọn ETF crypto; 2611.40394 cảm xúc tin tức không cải
+thiện dự báo ngày sau). `n_trials` giữ nguyên (12).
+
+Áp dụng được: arXiv 2611.38503 — ba LLM "độc lập" (Claude, Gemini, DeepSeek) có sai số tương quan ρ = 0,96 ⇒ ~1,03
+người bỏ phiếu hiệu dụng, và thiên lệch chung một phía. Regime shadow của ta so `debate` (nhiều agent CÙNG một mô hình)
+với `single` ⇒ rủi ro y hệt. Thêm vào `scripts/score_regime_calls.py` phần CHẨN ĐOÁN CHỈ MÔ TẢ: ρ sai số single–debate,
+người dự báo hiệu dụng 2/(1+ρ), khoảng cách debate–single, khoảng cách debate–climatology, thiên lệch TB từng lớp.
+Thêm ngày 03/12/2026, TRƯỚC khi có cửa sổ kết luận 60 phiên; luật kết luận đăng ký 16/11/2026 KHÔNG đổi (vẫn: Brier
+debate < cả climatology lẫn markov và p sign-flip < ngưỡng). Chẩn đoán không được dùng để cứu một kết luận âm.

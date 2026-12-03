@@ -1,5 +1,14 @@
 # Tiến độ
 
+## 2026-12-03 — Quét arXiv tuần + chẩn đoán tương quan agent cho regime shadow
+
+- Tác vụ hẹn giờ mới "Quét arXiv q-fin hằng tuần" (thứ Bảy 08:47 VN, trả kết quả vào phiên này; chỉ đọc + tóm tắt).
+  Môi trường cloud cho phép `arxiv.org` (WebFetch vẫn không tới được — dùng `curl`).
+- Lượt quét tay tuần 26/11–02/12: không có tín hiệu đáng đăng ký; xem `research/log.md`.
+- `scripts/score_regime_calls.py`: `diagnostics()` + mục "Chẩn đoán (chỉ mô tả)" trong báo cáo — ρ sai số single–debate,
+  người dự báo hiệu dụng, khoảng cách tới single/climatology, thiên lệch TB (arXiv 2611.38503). Không đổi kết luận.
+- Test viết trước (+5). Cả bộ: 1.940 test đạt.
+
 ## 2026-12-02 — Runner khởi động giữa phiên nạp lại nến hôm nay (`live/warmup.py`)
 
 - Lý do: reset 12:50 → bot paper khởi động lại 13:07 không còn nến sáng ⇒ #3 lỡ quyết định duy nhất trong ngày.

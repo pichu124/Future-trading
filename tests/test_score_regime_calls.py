@@ -275,3 +275,53 @@ def test_rules_from_settings_reads_verdict_from():
     s = Settings({"research": {"regime_shadow": dict(base, verdict_from="2026-11-19")}})
     assert Rules.from_settings(s).verdict_from == date(2026, 11, 19)
     assert Rules.from_settings(Settings({"research": {"regime_shadow": base}})).verdict_from is None
+
+
+# ------------------------------- chẩn đoán CHỈ MÔ TẢ (thêm 03/12/2026, arXiv 2611.38503) — không đổi kết luận ----
+
+def _row(q_probs_single, q_probs_debate, outcome, clim=None, q="day_type"):
+    from scripts.score_regime_calls import brier as _b
+    probs = {"single": q_probs_single, "debate": q_probs_debate,
+             "climatology": clim or {"trend": 0.5, "range": 0.5}, "markov": {"trend": 0.5, "range": 0.5}}
+    return {q: {"outcome": outcome, "probs": probs, "brier": {w: _b(p, outcome) for w, p in probs.items()}}}
+
+
+def test_diagnostics_identical_forecasters_are_one_effective_voter():
+    from scripts.score_regime_calls import diagnostics
+    rows = [_row({"trend": p, "range": 1 - p}, {"trend": p, "range": 1 - p}, o)
+            for p, o in [(0.6, "trend"), (0.3, "trend"), (0.7, "range"), (0.55, "range"), (0.4, "trend")]]
+    d = diagnostics(rows, "day_type")
+    assert d["error_corr"] == pytest.approx(1.0) and d["effective_voters"] == pytest.approx(1.0)
+    assert d["tv_single_debate"] == pytest.approx(0.0)
+
+
+def test_diagnostics_independent_like_forecasters_count_more():
+    from scripts.score_regime_calls import diagnostics
+    rows = [_row({"trend": a, "range": 1 - a}, {"trend": b, "range": 1 - b}, o)
+            for a, b, o in [(0.9, 0.1, "trend"), (0.1, 0.9, "trend"), (0.8, 0.3, "range"), (0.2, 0.7, "range"),
+                            (0.6, 0.6, "trend")]]
+    d = diagnostics(rows, "day_type")
+    assert d["error_corr"] < 0.5 and d["effective_voters"] > 1.3
+
+
+def test_diagnostics_distance_from_climatology_and_bias_in_the_large():
+    from scripts.score_regime_calls import diagnostics
+    rows = [_row({"trend": 0.5, "range": 0.5}, {"trend": 0.8, "range": 0.2}, o) for o in ("range", "range", "trend", "range")]
+    d = diagnostics(rows, "day_type")
+    assert d["tv_debate_climatology"] == pytest.approx(0.3)                   # ½(|0,8−0,5|+|0,2−0,5|)
+    assert d["bias"]["trend"] == pytest.approx(0.8 - 0.25)                     # TB xác suất − tần suất thực tế
+    assert d["bias"]["range"] == pytest.approx(0.2 - 0.75)
+
+
+def test_diagnostics_too_few_rows_gives_no_correlation():
+    from scripts.score_regime_calls import diagnostics
+    d = diagnostics([_row({"trend": 0.5, "range": 0.5}, {"trend": 0.6, "range": 0.4}, "trend")] * 2, "day_type")
+    assert d["error_corr"] is None and d["effective_voters"] is None
+
+
+def test_render_shows_diagnostics_but_verdict_rules_unchanged(cal, schedule):
+    ds, truth, labels, _ = _world(cal, schedule, 5)
+    rep = score([call(d, 0.6, 0.55) for d in ds], labels, RULES, cal)
+    out = render(rep)
+    assert "Chẩn đoán" in out and "chỉ mô tả" in out
+    assert rep["verdict"] == "CHƯA ĐỦ"                                          # chẩn đoán không đụng kết luận

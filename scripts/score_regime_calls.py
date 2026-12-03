@@ -172,6 +172,37 @@ def _summary(rows: Sequence[dict], q: str) -> dict:
             "base_rates": {c: sum(r[q]["outcome"] == c for r in rows) / n for c in QUESTIONS[q]}}
 
 
+def _tv(p: Mapping[str, float], q: Mapping[str, float]) -> float:
+    """Khoảng cách biến phân toàn phần ½Σ|p − q| giữa hai phân phối (0 = giống hệt, 1 = rời nhau)."""
+    return 0.5 * sum(abs(p.get(k, 0.0) - q.get(k, 0.0)) for k in set(p) | set(q))
+
+
+def diagnostics(rows: Sequence[dict], q: str) -> dict:
+    """Chẩn đoán CHỈ MÔ TẢ (thêm 03/12/2026 theo arXiv 2611.38503 — các LLM "độc lập" có sai số tương quan rất cao,
+    ρ ≈ 0,96 ⇒ ~1 người bỏ phiếu hiệu dụng, và thiên lệch chung). KHÔNG dùng trong kết luận (luật 16/11/2026 giữ nguyên).
+
+    - `error_corr`: tương quan Pearson giữa Brier từng ngày của `single` và `debate`; `effective_voters` = 2/(1+ρ).
+    - `tv_single_debate`: TB khoảng cách giữa hai phân phối — tranh luận có thật sự đổi gì so với một agent không.
+    - `tv_debate_climatology`: TB khoảng cách của `debate` tới climatology ngày đó — dám rời tần suất nền bao xa.
+    - `bias`: mỗi lớp, TB xác suất `debate` gán − tần suất thực tế (thiên lệch "đồng loạt" một phía)."""
+    import numpy as np
+    n = len(rows)
+    out = {"n": n, "error_corr": None, "effective_voters": None}
+    if not n:
+        return out
+    a = np.array([r[q]["brier"]["single"] for r in rows], dtype=float)
+    b = np.array([r[q]["brier"]["debate"] for r in rows], dtype=float)
+    if n >= 3 and a.std() > 0 and b.std() > 0:
+        rho = float(np.corrcoef(a, b)[0, 1])
+        out["error_corr"] = rho
+        out["effective_voters"] = 2.0 / (1.0 + max(rho, -0.999))
+    out["tv_single_debate"] = sum(_tv(r[q]["probs"]["single"], r[q]["probs"]["debate"]) for r in rows) / n
+    out["tv_debate_climatology"] = sum(_tv(r[q]["probs"]["debate"], r[q]["probs"]["climatology"]) for r in rows) / n
+    out["bias"] = {c: sum(r[q]["probs"]["debate"].get(c, 0.0) for r in rows) / n
+                   - sum(r[q]["outcome"] == c for r in rows) / n for c in QUESTIONS[q]}
+    return out
+
+
 def score(calls: Sequence[Mapping], labels: Mapping[date, Mapping[str, str]], rules: Rules,
           calendar: TradingCalendar) -> dict:
     calls = sorted(calls, key=lambda c: c["trade_date"])
@@ -208,6 +239,7 @@ def score(calls: Sequence[Mapping], labels: Mapping[date, Mapping[str, str]], ru
            "rows": rows, "primary": rules.primary_question, "min_days": rules.min_days,
            "p_threshold": rules.p_threshold,
            "all": {q: _summary(rows, q) for q in QUESTIONS} if rows else {},
+           "diagnostics": {q: diagnostics(rows, q) for q in QUESTIONS} if rows else {},
            "verdict_window": None, "verdict": "CHƯA ĐỦ", "reasons": []}
     if len(eligible) < rules.min_days:
         rep["reasons"].append(f"mới chấm được {len(eligible)}/{rules.min_days} phiên"
@@ -264,6 +296,16 @@ def render(rep: dict) -> str:
     if rep["missing_days"]:
         lines.append(f"Ngày giao dịch KHÔNG có nhận định ({len(rep['missing_days'])}): "
                      + ", ".join(rep["missing_days"][-10:]))
+    if rep.get("diagnostics"):
+        lines.append("Chẩn đoán (chỉ mô tả, KHÔNG đổi kết luận — arXiv 2611.38503: LLM 'độc lập' sai cùng nhau):")
+        lines.append("  câu hỏi    ρ sai số single–debate  người dự báo hiệu dụng  khác single  rời climatology  "
+                     "thiên lệch TB (xác suất − thực tế)")
+        f = lambda x, d=2: "—" if x is None else f"{x:.{d}f}"          # noqa: E731
+        for q in QUESTIONS:
+            dg = rep["diagnostics"][q]
+            bias = ", ".join(f"{c} {v:+.2f}" for c, v in dg.get("bias", {}).items())
+            lines.append(f"  {q:<10} {f(dg['error_corr']):>22} {f(dg['effective_voters']):>23} "
+                         f"{f(dg.get('tv_single_debate')):>12} {f(dg.get('tv_debate_climatology')):>16}  {bias}")
     lines.append(f"KẾT LUẬN: {rep['verdict']}" + (" — " + "; ".join(rep["reasons"]) if rep["reasons"] else ""))
     return "\n".join(lines)
 
