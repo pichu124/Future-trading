@@ -860,3 +860,18 @@ lệch về phía chiều vừa chạy (≤ nửa spread ~0,1 điểm, thiên v�
   dự báo (nhóm cao dự báo 35,5–50,7, thực 34,9 ⇒ biên độ quay về trung bình mạnh hơn mô hình nghĩ); chi phí / biên độ
   3,48 % / 2,89 % / 2,48 %. Lớp biên độ low/normal/high: Brier HAR 0,6643 vs tần suất nền 0,6679 ⇒ gần như không có kỹ năng.
 - Dùng kết quả: các chiến lược đăng ký sau tiếp tục dùng ADR10. Không có bộ lọc ngày nào được rút ra từ bảng tercile.
+
+**Kết quả kiểm toán vàng IS (laptop, 03/12/2026)** — 1.290 ngày phiên (giờ NY + 7 h), 0 ngày ngắn; dữ liệu đủ (1.555 file ngày
+UTC, thiếu phía 0, ask < bid 0):
+- Chi phí khứ hồi trung vị 24,4 bps ⇒ chi phí / ADR 10,9–25,7 % theo năm (2020 thấp nhất vì biên độ lớn + giá cao).
+- RMS lợi suất 15/30/60/240 phút: 9,0 / 12,7 / 18,1 / 38,0 bps ⇒ chi phí / RMS 2,70 / 1,92 / 1,35 / 0,64.
+- Theo giờ: biến động + khối lượng cao nhất giờ phiên 15–18 (08:00–11:00 NY: mở COMEX, tin Mỹ 08:30), thấp nhất 6–7 và
+  23; spread phẳng ~$0,27–0,28 trừ giờ 0 ($2,29, quanh lúc nghỉ 17:00–18:00 NY) và giờ 23.
+- **Lỗi thiết kế (Claude) phát hiện khi đọc kết quả:** phí giả định là số TIỀN cố định ($1,35/oz/lượt, quy từ VND/HĐ) áp
+  lên GIÁ của 2016–2020 ($1.050–2.070) ⇒ tính ra bps cao gấp ~2,5–4 lần so với cùng mức phí ở giá hiện nay. Kiểm số học:
+  khứ hồi $2,70 + trượt $0,20 + spread ~$0,275 = $3,175/oz ⇒ 25,4 bps ở $1.250 (khớp 25,7 của 2016). Ở giá 2026 (~$4.600,
+  suy từ biên độ ~$120 ≈ 2,6 % đã ghi trong research/feasibility_other_markets.md) ⇒ ~6,9 bps ⇒ chi phí / ADR ~2,7 % (như
+  VN30F) và chi phí / RMS theo RMS của IS: 0,77 / 0,54 / 0,38 / 0,18. Biến động bps 2026 có thể cao hơn IS (ADR ~260 so với
+  97–174 bps) ⇒ các tỉ lệ này còn có thể giảm tới ~một nửa. Không đổi công cụ; con số quy đổi chỉ là mô tả.
+- Đối chiếu VN30F (chi phí / RMS ~0,12 ở 30 phút, ~0,08 ở 60 phút): kể cả quy về giá 2026 và giả định biến động gấp đôi,
+  vàng vẫn đắt hơn VN30F ở cùng kỳ (~0,27 / ~0,19). Kênh hợp pháp từ VN vẫn ❌ (MXV không niêm yết vàng).
