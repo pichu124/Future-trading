@@ -88,6 +88,7 @@ Thứ tự làm: #3 → #4 → #5, mỗi chiến lược một module (test trư
 | 2026-11-27 | Đo tín hiệu: dòng tiền theo khối lượng (`strategy/signals.py:volume_flow`) — cấu hình #10 | F = Σ dấu(đóng − mở) × KL / Σ KL trên 30 nến gần nhất của hôm nay; kỳ 60 nến; chiều THUẬN (+1); ngưỡng độ lớn = phân vị 85% của \|F\| trên quan sát IS | nến DNSE (`data/history/ohlc1m`): IS 11/05→31/08/2026 · OOS 01/09→30/10/2026 — **IS chạy 28/11/2026** (desktop) | IS: 75 ngày, 10.738 quan sát; tương quan +0,0047 (t 0,09); lợi thế thô 0,10 điểm − chi phí 0,87 = −0,77 | p 0,470 / p_adj 1,000 | **KHÔNG CÓ TÍN HIỆU** — dừng, KHÔNG mở OOS. Đăng ký trước 27/11/2026 |
 | 2026-11-27 | Đo tín hiệu: xu hướng trong ngày (`strategy/signals.py:intraday_trend`) — cấu hình #11 | T = (đóng nến hiện tại − mở nến đầu tiên hôm nay) / ADR10; kỳ 60 nến; chiều THUẬN (+1); ngưỡng độ lớn = phân vị 85% của \|T\| trên quan sát IS | nến SSI (`data/ssi/ohlc1m`): IS 22/07→31/12/2025 · OOS-A 01/01→24/03/2026 — **IS chạy 28/11/2026** (desktop) | IS: 89 ngày, 14.329 quan sát; tương quan −0,0206 (t −0,32, ngược chiều); lợi thế thô 0,27 điểm − chi phí 0,87 = −0,59 | p 0,632 / p_adj 1,000 | **KHÔNG CÓ TÍN HIỆU** — dừng, KHÔNG mở OOS (OOS-A vẫn sạch). Đăng ký trước 27/11/2026 |
 | 2026-11-27 | Đo tín hiệu: basis lệch khỏi mức quen (`strategy/signals.py:basis_deviation`) — cấu hình #12 | D = (basis − trung bình basis 30 phút khớp được gần nhất trước đó, hôm nay) / ADR10, basis = đóng HĐ − đóng VN30 cùng phút; kỳ 30 nến; chiều NGHỊCH (−1); ngưỡng độ lớn \|D\| ≥ 0,10 | nến SSI HĐ + chỉ số VN30: IS 15/10→31/12/2026 · OOS 04/01→31/03/2027 | CHƯA CHẠY (chờ đủ dữ liệu) | — | đăng ký trước 27/11/2026 |
+| 2026-12-03 | Theo xu hướng đa thị trường (`backtest/tsmom.py`) — cấu hình #13, KIỂM ĐỊNH XÁC NHẬN TRÊN PAPER | dấu lợi suất 12 tháng; mỗi thị trường nhắm 40 %/năm ÷ N (biến động EWMA, khối tâm 60 ngày); tái cân bằng cuối tháng, khớp giá mở phiên kế ± nửa spread; 10 thị trường (XAU, Brent, WTI, 7 cặp FX chính) | lịch sử 2004→11/2026 CHỈ MÔ TẢ · kiểm định = dữ liệu paper từ 01/2027, nhìn 2 lần (31/12/2028, 31/12/2031), α/2 mỗi lần | CHƯA CHẠY | — | đăng ký trước 03/12/2026; xem mục "#13 — theo xu hướng đa thị trường" |
 
 ### Kết quả #3–#5 và kế hoạch (10/11/2026)
 
@@ -921,3 +922,74 @@ Không phải lần thử; `n_trials` giữ 12. Áp cho mọi lần đăng ký S
    - Lợi thế lấy từ một phép thử trước, khi dùng cho cổng lực hay định cỡ vị thế, phải cắt theo Harvey–Liu:
      edge × z(1 − p hiệu chỉnh) / z(1 − p thô) (`validation.haircut_edge`).
    - Người đăng ký tự truyền edge đã cắt vào `power_gate`.
+
+
+## 2026-12-03 — #13 — theo xu hướng đa thị trường (vàng, dầu, tiền tệ): đăng ký trước, paper trading
+
+Người dùng quyết 03/12/2026: vàng / dầu / tiền tệ chỉ NGHIÊN CỨU + PAPER TRADING (TradingView). Không có tiền thật, không
+có đường live, không đụng lõi VN30F. Lý do và lực thống kê: `research/other_markets_2026-12.md` §3–4.
+
+Ghi TRƯỚC khi tải bất kỳ dữ liệu nào cho mục này. Áp luật phương pháp 03/12/2026.
+
+**Hai phần, tách bạch:**
+
+1. **Lịch sử 2004 → 30/11/2026 — CHỈ MÔ TẢ, không phải lần thử, không kết luận.**
+   - Người làm (kể cả Claude) đã biết diễn biến giá ⇒ không có ngoài mẫu sạch.
+   - Báo cáo: lợi suất/năm, biến động, Sharpe, drawdown sâu nhất, từng năm, đóng góp từng thị trường, vòng quay,
+     tỷ trọng chi phí; tách 2004–2012 (trước công bố MOP 2012) và 2013–2026 (sau công bố).
+   - p chỉ in để tham khảo.
+   - **Không đổi bất kỳ tham số nào sau khi xem.** Thấy lỗi code thì sửa lỗi và ghi lại; không được "sửa" quy tắc.
+2. **Kiểm định xác nhận = lần thử #13, trên dữ liệu PAPER tiến về phía trước** (luật 5).
+   - Tháng đầu tiên: tín hiệu cuối 12/2026 ⇒ vị thế từ phiên đầu 01/2027.
+   - Thước đo: P&L theo NGÀY của danh mục paper, tính lại bằng chính code này trên giá Dukascopy
+     (lệnh đặt tay trên TradingView chỉ để theo dõi; chênh lệch khớp được ghi riêng).
+   - Nhìn đúng **2 lần, khai trước** (luật 2): 31/12/2028 và 31/12/2031, mỗi lần α/2.
+   - CÓ LỢI THẾ ⇔ P&L TB > 0 VÀ p (sign-flip theo ngày, 20.000 lần, kèm khối 5 ngày khi |ρ₁| > 2/√n) × `n_trials`
+     hiện tại < 0,05 (tức 0,1/2).
+   - Dừng vì vô vọng: luôn được phép.
+   - **Lực (nói trước, trung thực):** với z ≈ 2,7 (α/2, n_trials 13), 2 năm chỉ phát hiện được Sharpe ≳ 1,9; 5 năm ≳ 1,2.
+     Tài liệu cho rổ hẹp này kỳ vọng Sharpe 0,3–0,6 ⇒ gần như chắc chắn "chưa kết luận". Đây là thước đo trung thực,
+     không phải lời hứa có lãi.
+
+**Quy tắc (cố định, lấy nguyên từ Moskowitz–Ooi–Pedersen 2012; không dò tham số):**
+
+- **Rổ (10):**
+  - XAUUSD; BRENT.CMD/USD; LIGHT.CMD/USD (WTI);
+  - EURUSD, GBPUSD, USDJPY, AUDUSD, USDCAD, USDCHF, NZDUSD.
+  - Thị trường vào rổ khi có ≥ 12 tháng + 60 phiên dữ liệu.
+- **Dữ liệu:**
+  - nến NGÀY BID/ASK của Dukascopy (`…/datafeed/<SYM>/<YYYY>/{BID,ASK}_candles_day_1.bi5`); giá = giữa (BID+ASK)/2;
+  - bỏ phiên thứ Bảy và Chủ nhật;
+  - CFD dầu của Dukascopy có thể nhảy giá ở ngày roll ⇒ module dữ liệu phải phát hiện và báo cáo (|lợi suất ngày| > 8 σ);
+    không tự sửa nếu chưa ghi cách sửa vào đây.
+- **Tín hiệu** (đóng phiên cuối mỗi tháng, ngày t): r12 = ln(P_t / P_s), với s là phiên cuối cùng có ngày ≤ (t − 12 tháng lịch).
+  Chiều = dấu(r12); r12 = 0 ⇒ đứng ngoài.
+- **Biến động:** EWMA của bình phương lợi suất log ngày, khối tâm 60 ngày (δ = 60/61); năm hoá × √261. Cần ≥ 60 lợi suất.
+- **Định cỡ:**
+  - danh nghĩa_i = vốn × chiều × (0,40 / σ_i) / N_hoạt_động;
+  - tổng danh nghĩa (gộp) bị chặn ≤ 5 × vốn: vượt thì co tỷ lệ tất cả;
+  - vốn = vốn đầu tháng.
+- **Khớp:**
+  - giá MỞ phiên kế tiếp sau ngày tín hiệu; mua ở giá mở ASK, bán ở giá mở BID (tức giữa ± nửa spread lúc mở);
+  - chỉ giao dịch phần chênh giữa danh nghĩa đích và danh nghĩa đang giữ (theo giá mới).
+- **Chi phí:**
+  - nửa spread như trên;
+  - hoa hồng 0,005 %/lượt trên danh nghĩa giao dịch;
+  - phí qua đêm giả định 2,5 %/năm trên danh nghĩa gộp đang giữ, cả mua lẫn bán (bảo thủ), tính theo ngày lịch
+    (thứ Sáu → thứ Hai = 3 ngày).
+- **P&L:**
+  - danh nghĩa × lợi suất đơn giản của giá giữa (đóng → đóng); ngày khớp tính từ giá khớp;
+  - quy về đồng tiền định giá bằng chính tỷ giá trong rổ (cặp USDxxx: P&L theo xxx ⇒ chia cho USDxxx).
+- **Paper:**
+  - sau mỗi cuối tháng, `python -m backtest.tsmom --orders` in bảng lệnh (thị trường, chiều, danh nghĩa USD, lot gợi ý);
+  - người dùng đặt trên TradingView Paper Trading lúc mở phiên kế tiếp;
+  - vốn paper khai trước: 100.000 USD.
+
+**`n_trials`:** thêm dòng #13 vào bảng ⇒ 13. #12 vẫn chạy theo đăng ký cũ: `--legacy-rules --n-trials 12`
+(đăng ký 27/11/2026 khi n = 12). Luật 1 vẫn in dòng hiệu lực theo `n_trials` hiện tại.
+
+**Thứ tự (mỗi bước một module, test trước):**
+1. `scripts/import_dukascopy_daily.py`: tải + nhập nến ngày;
+2. `backtest/tsmom.py`: tín hiệu, định cỡ, P&L, báo cáo mô tả, bảng lệnh;
+3. chạy phần lịch sử (mô tả);
+4. bắt đầu paper từ cuối 12/2026.
