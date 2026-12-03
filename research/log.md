@@ -1010,3 +1010,28 @@ Ghi TRƯỚC khi tải bất kỳ dữ liệu nào cho mục này. Áp luật ph
   - vốn cho định cỡ = vốn lúc đóng phiên tín hiệu.
 - Lịch sử: tín hiệu đầu tiên là cuối 12/2003, báo cáo các phiên 02/01/2004 → 30/11/2026, vốn khởi điểm 100.000 USD
   (lãi kép theo tháng như paper).
+
+**Kết quả phần lịch sử 03/12/2026 — CHỈ MÔ TẢ** (`python -m backtest.tsmom`, bản đầy đủ: `research/tsmom_history_2026-12.txt`):
+
+| Kỳ | CAGR ròng | Sharpe ròng | DD sâu nhất | Lợi nhuận gộp/năm | Phí qua đêm/năm | Spread + hoa hồng/năm | Đòn bẩy gộp TB |
+|---|---|---|---|---|---|---|---|
+| 2004–11/2026 | −9,2 % | −0,33 | −91,8 % | +2,6 % | 9,55 % | 0,28 % | 3,8× |
+| 2004–2012 | −5,4 % | −0,12 | −54,9 % | +5,9 % | 8,46 % | 0,18 % | 3,4× |
+| 2013–11/2026 | −11,6 % | −0,48 | −87,8 % | +0,5 % | 10,26 % | 0,33 % | 4,1× |
+
+- **Kiểm chéo:** một phép tính độc lập theo tháng (vector hoá, không phí) cho Sharpe gộp 0,12 toàn kỳ, 0,21 trước 2013 và
+  0,05 sau 2013, khớp engine từng năm trong khoảng 1–3 %.
+- **Lỗi code đã sửa trước khi đọc kết quả:** Brent chưa có giá trước 12/2010 ⇒ 0 × NaN làm hỏng danh nghĩa gộp
+  (có test). Không đổi tham số nào.
+- **Dữ liệu:**
+  - Brent CFD chỉ có giá thật từ 02/12/2010 (2006–2010 là nến phẳng volume 0);
+  - USDJPY có 84 ngày ask < bid (64 ngày năm 2004), đã bỏ;
+  - ngày > 8σ của dầu (chỉ báo, không sửa): WTI 2008-12-19 +17,1 % (nhiều khả năng là ngày roll), cụm 03–05/2020
+    (giá WTI âm / OPEC), 2026-04-07 −16,6 %; Brent cụm 2020 và 2022-03-09. Tổng đóng góp của hai thị trường dầu
+    chỉ +11 % / +9 % cộng dồn trong 23 năm ⇒ không thể đảo kết luận.
+- **Đọc kết quả (mô tả, không phải kiểm định):**
+  - Lợi thế gộp của rổ hẹp này đã gần như biến mất sau công bố (Sharpe gộp 0,05), đúng như tài liệu cảnh báo.
+  - Giả định phí qua đêm 2,5 %/năm trên danh nghĩa gộp ~4× ăn ~10 %/năm ⇒ ròng âm sâu.
+  - Không được sửa quy tắc hay giả định phí sau khi xem. Một bộ quy tắc khác sẽ là lần thử mới và đã bị nhiễm bởi việc
+    xem kết quả này.
+- **Quyết định paper (luật dừng vì vô vọng luôn được phép):** chờ người dùng.

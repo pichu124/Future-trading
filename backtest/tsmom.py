@@ -169,7 +169,7 @@ def simulate(panel: Mapping[str, pd.DataFrame], start: date, end: Optional[date]
             break
         if k > 0 and d >= start:
             dp = cal[k - 1]
-            gross_prev = sum(abs(q[s]) * (1.0 if s in USD_BASE else A[s]["close"][k - 1]) for s in syms)
+            gross_prev = sum(abs(q[s]) * (1.0 if s in USD_BASE else A[s]["close"][k - 1]) for s in syms if q[s])
             fin = rules.financing * gross_prev * (d - dp).days / 365
             spread = comm = traded = 0.0
             per = {}
@@ -232,6 +232,11 @@ def _stats(daily: pd.DataFrame, ann: int, n_sim: int) -> dict:
             "max_dd": dd, "p": dp["p"], "rho1": dp["rho1"], "block_used": dp["block_used"],
             "turnover": float(daily["turnover"].sum() / years),
             "cost_ret_year": float(costs.sum() / years),
+            "gross_ret_year": float(gross_ret / years),
+            "spread_year": float((daily["spread_cost"] / eq_prev).sum() / years),
+            "commission_year": float((daily["commission"] / eq_prev).sum() / years),
+            "financing_year": float((daily["financing"] / eq_prev).sum() / years),
+            "avg_gross_lev": float((daily["gross_prev"] / eq_prev).mean()),
             "cost_share": float(costs.sum() / gross_ret) if gross_ret > 0 else None}
 
 
@@ -260,8 +265,10 @@ def orders(panel: Mapping[str, pd.DataFrame], paper_start: date = PAPER_START,
         rows.append({"symbol": s, "side": "MUA" if delta > 0 else ("BÁN" if delta < 0 else "GIỮ"),
                      "target_usd": usd, "target_units": units, "current_units": cur, "delta_units": delta,
                      "unit": UNIT_NAME.get(s, s[:3]), "fx_lots": delta / 100_000 if s not in UNIT_NAME else None})
+    first = (pd.Timestamp(paper_start) - pd.offsets.BMonthEnd(1)).date()        # tín hiệu đầu tiên của paper
     return {"signal_date": res.signal_date, "equity": eq, "rows": rows,
-            "data_end": max(df["date"].iloc[-1] for df in panel.values())}
+            "data_end": max(df["date"].iloc[-1] for df in panel.values()),
+            "preview": res.signal_date is None or res.signal_date < first, "first_signal": first}
 
 
 def render(rep: dict) -> str:
@@ -272,7 +279,9 @@ def render(rep: dict) -> str:
         cs = "—" if s["cost_share"] is None else f"{s['cost_share']:.0%}"
         return (f"  {name} ({s['start']} → {s['end']}, {s['n_days']} phiên): CAGR {s['cagr']:+.1%}, vol {s['vol']:.1%}, "
                 f"Sharpe {sh}, DD sâu nhất {s['max_dd']:.1%}, vòng quay {s['turnover']:.1f}×/năm, chi phí "
-                f"{s['cost_ret_year']:.2%}/năm ({cs} lợi nhuận gộp), ρ₁ {s['rho1']:+.3f}"
+                f"{s['cost_ret_year']:.2%}/năm ({cs} lợi nhuận gộp) = spread {s['spread_year']:.2%} + hoa hồng "
+                f"{s['commission_year']:.2%} + qua đêm {s['financing_year']:.2%}; lợi nhuận gộp {s['gross_ret_year']:+.2%}/năm; "
+                f"đòn bẩy gộp TB {s['avg_gross_lev']:.1f}×; ρ₁ {s['rho1']:+.3f}"
                 f"{' (khối 5 ngày)' if s['block_used'] else ''}, p tham khảo {s['p']:.4f}")
     out = ["#13 TSMOM — LỊCH SỬ CHỈ MÔ TẢ (không phải lần thử; không đổi tham số sau khi xem)",
            line("Toàn kỳ", rep["full"])]
@@ -286,6 +295,8 @@ def render(rep: dict) -> str:
 def render_orders(sh: dict) -> str:
     out = [f"#13 PAPER — tín hiệu đóng phiên {sh['signal_date']} (dữ liệu tới {sh['data_end']}); vốn mô hình "
            f"{sh['equity']:,.0f} USD. Đặt trên TradingView Paper Trading lúc MỞ phiên kế tiếp."]
+    if sh.get("preview"):
+        out.append(f"  ⚠️ XEM TRƯỚC — chưa tới tín hiệu paper đầu tiên ({sh['first_signal']}); KHÔNG đặt lệnh theo bảng này.")
     if not sh["rows"]:
         out.append("  Không có lệnh chờ (chưa tới cuối tháng hoặc chưa tới ngày bắt đầu paper).")
     for r in sh["rows"]:

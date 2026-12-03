@@ -1450,3 +1450,21 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
 - Giá trong bar import: dashboard có thể ghi theo điểm hoặc nghìn-lần; script tự chia 1000 khi > 50.000 và báo số dòng đã chia — kiểm vài ngày đầu bằng mắt.
 
 **Bước tiếp theo:** P1.1 (ghi chú tài liệu DNSE LightSpeed sau KRX + SSI FC Data vào `docs/broker_notes.md`).
+
+## 2026-12-03 — #13 TSMOM đa thị trường: dữ liệu + engine + lịch sử mô tả
+
+- `scripts/import_dukascopy_daily.py`: nến ngày BID/ASK Dukascopy cho 10 thị trường (2003 → 02/12/2026).
+  - Năm hiện tại được ghép từ nến giờ/phút (đã kiểm khớp file năm).
+  - Thử lại khi gặp 503; nến hỏng nhẹ thì nới high/low, hỏng nặng thì bỏ ngày; báo ngày nhảy > 8σ.
+  - Dữ liệu ở `data/ext/dukascopy/` (gitignore).
+- `backtest/tsmom.py`: quy tắc đăng ký #13 (MOP 2012), khớp ở giá mở BID/ASK phiên sau, hoa hồng, phí qua đêm, quy đổi
+  USD, báo cáo mô tả, `--orders` cho paper (bảo "XEM TRƯỚC" khi chưa tới tín hiệu đầu tiên 31/12/2026).
+- **Lịch sử 2004–11/2026 (chỉ mô tả):** ròng CAGR −9,2 %, Sharpe −0,33.
+  - Gộp +2,6 %/năm (Sharpe gộp 0,12; sau 2013 chỉ 0,05).
+  - Phí qua đêm giả định 9,6 %/năm là phần lớn chi phí.
+  - Chi tiết: `research/log.md` (#13), `research/tsmom_history_2026-12.txt`.
+- Rủi ro / giả định còn lại:
+  - phí qua đêm thật trên TradingView/CFD khác giả định;
+  - nến dầu ngày roll chưa xử lý;
+  - Brent chỉ có từ 12/2010;
+  - tiếp tục paper hay dừng vì vô vọng: chờ người dùng.

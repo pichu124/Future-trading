@@ -166,7 +166,8 @@ def test_describe_splits_pre_and_post_publication():
     res = T.simulate({"XAUUSD": market(d, up, half_spread=0.02)}, start=date(2004, 1, 1), end=d[-1])
     rep = T.describe(res, n_sim=500)
     assert set(rep["periods"]) == {"2004–2012", "2013–"} and rep["full"]["n_days"] == len(res.daily)
-    for k in ("cagr", "vol", "sharpe", "max_dd", "p", "turnover", "cost_share"):
+    for k in ("cagr", "vol", "sharpe", "max_dd", "p", "turnover", "cost_share", "financing_year", "spread_year",
+              "commission_year", "gross_ret_year", "avg_gross_lev"):
         assert k in rep["full"]
     assert "XAUUSD" in rep["by_market"] and rep["by_year"]
 
@@ -178,4 +179,15 @@ def test_orders_sheet_lists_pending_targets(capsys):
     panel = {"XAUUSD": market(d[: d.index(t) + 1], up[: d.index(t) + 1])}
     sheet = T.orders(panel, paper_start=date(2003, 6, 1))
     assert sheet["signal_date"] == t and sheet["rows"][0]["symbol"] == "XAUUSD"
-    assert sheet["rows"][0]["side"] == "MUA"
+    assert sheet["rows"][0]["side"] == "MUA" and not sheet["preview"]
+    early = T.orders(panel, paper_start=date(2030, 1, 1))
+    assert early["preview"] and "XEM TRƯỚC" in T.render_orders(early)
+
+
+def test_market_listed_later_does_not_poison_the_portfolio():
+    # dữ liệu thật: Brent CFD chỉ có giá từ 12/2010 ⇒ trước đó cột giá là NaN trên lịch chung
+    d, up = trend(1500, g=0.0006)
+    late = market(d[900:], up[900:] * 0.8)
+    res = T.simulate({"XAUUSD": market(d, up), "BRENTCMDUSD": late}, start=date(2004, 1, 1), end=d[-1])
+    assert np.isfinite(res.daily[["pnl", "equity", "gross_prev", "financing"]].to_numpy()).all()
+    assert (res.contrib["BRENTCMDUSD"].abs() > 0).any()
