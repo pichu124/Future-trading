@@ -1034,4 +1034,15 @@ Ghi TRƯỚC khi tải bất kỳ dữ liệu nào cho mục này. Áp luật ph
   - Giả định phí qua đêm 2,5 %/năm trên danh nghĩa gộp ~4× ăn ~10 %/năm ⇒ ròng âm sâu.
   - Không được sửa quy tắc hay giả định phí sau khi xem. Một bộ quy tắc khác sẽ là lần thử mới và đã bị nhiễm bởi việc
     xem kết quả này.
-- **Quyết định paper (luật dừng vì vô vọng luôn được phép):** chờ người dùng.
+- **Quyết định 03/12/2026 (người dùng): DỪNG #13 vì vô vọng** trước khi chạy paper (luật dừng đã khai trước). Không
+  chạy kiểm định xác nhận; #13 vẫn tính trong `n_trials` (đã đăng ký). Giữ code + dữ liệu để tham khảo; không lập lần thử
+  "#13 sửa" từ kết quả này.
+
+## 2026-12-03 — Basis VN30F1M theo ngày: đo mô tả (không phải lần thử, `n_trials` giữ 13)
+
+- Người dùng sửa CLAUDE.md cho phép giữ qua đêm (mục 5b). Bước (b) của đề xuất: đo basis 2018–2026, cố ý không tính lợi
+  suất theo tín hiệu.
+- Chi tiết: `research/basis_daily_2026-12.md`.
+- Kết luận cấu trúc: mua F1M không phòng hộ để hưởng basis có Sharpe giới hạn trên ≈ 0,26 kể cả biết trước dấu basis,
+  trong khi cần ≥ 0,92 để kiểm được ⇒ **không đăng ký**.
+- Cơ chế còn lại cần chân ETF (tăng cường chỉ số cho người đã nắm VN30) ⇒ chờ người dùng quyết phạm vi.

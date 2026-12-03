@@ -1467,4 +1467,25 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
   - phí qua đêm thật trên TradingView/CFD khác giả định;
   - nến dầu ngày roll chưa xử lý;
   - Brent chỉ có từ 12/2010;
-  - tiếp tục paper hay dừng vì vô vọng: chờ người dùng.
+  - **03/12/2026: người dùng quyết DỪNG #13** (vô vọng), không chạy paper.
+
+## 2026-12-03 — CLAUDE.md: cho phép module nhiều ngày (giữ qua đêm)
+
+- Người dùng quyết cho phép giữ VN30F qua đêm. Lõi intraday không đổi (`flatten_time` chỉ áp cho vị thế intraday).
+- Thêm mục 5b: ký quỹ thật từ broker, giới hạn lỗ khi chạm biên ±7 %, stop đặt lại mỗi phiên, roll trước đáo hạn,
+  sụt giảm khoá module, đối chiếu vị thế khi khởi động lại, phí qua đêm. Mục 6: luật backtest cho tín hiệu theo ngày.
+- Live cho nhiều ngày cần người dùng đồng ý riêng. Chưa có code; các khoá `multiday.*` sẽ thêm vào `settings.yaml`
+  (giá trị `null`) cùng module đầu tiên.
+
+## 2026-12-03 — Basis VN30F1M theo ngày (đo mô tả)
+
+- `scripts/import_basis_daily.py`: VN30F1M/F2M (Entrade, từ 08/2018) + VN30 (CafeF; Entrade chỉ để đối chiếu).
+  Dữ liệu ở `data/ext/basis/`.
+- `backtest/basis_study.py`: basis theo năm và theo số phiên tới đáo hạn, AR(1), tỷ lệ basis dương/âm, phần basis
+  thu được so với nhiễu chỉ số nếu giữ tới đáo hạn, chênh roll F2M − F1M. Không có lợi suất theo tín hiệu.
+- Kết quả: basis TB −1 đến −2 điểm, nửa đời ~2 phiên; chiến lược basis không phòng hộ có Sharpe giới hạn trên ~0,26,
+  thấp hơn mức cần để kiểm được (~0,92) ⇒ không đăng ký. Chi tiết: `research/basis_daily_2026-12.md`.
+- Rủi ro / giả định:
+  - chỉ số trước 05/2020 chỉ có một nguồn;
+  - giá trị hợp lý chưa tính bằng lãi suất và cổ tức thật (❓);
+  - API Entrade công khai, không có tài liệu, có thể đổi.
