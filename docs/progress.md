@@ -1,5 +1,15 @@
 # Tiến độ
 
+## 2026-12-03 — P1: lệnh thị trường / giới hạn theo mất cân bằng hàng chờ (`backtest/queue_policy.py`)
+
+- Luật chốt trước trong `research/log.md` (phép đo chi phí, `n_trials` giữ 12). Chính sách cố định: s·I ≥ 1/3 ⇒ lệnh thị
+  trường, còn lại ⇒ giới hạn 30 s rồi đuổi; so với luôn giới hạn 30 s, sign-flip theo ngày, ≥ 20 phiên, chỉ dữ liệu từ
+  28/11/2026, bỏ ngày đáo hạn. Mô phỏng khớp dùng lại `backtest.cost_audit`. Bảng mô tả theo 5 nhóm s·I (thiếu hụt, tỉ lệ
+  khớp, mid đi sau 10/30 s).
+- Test viết trước (+11), 7/7 đột biến bị bắt. Cả bộ: 1.965 test đạt.
+- Kết luận sớm nhất khi đủ 20 phiên sạch (~cuối 12/2026 – đầu 01/2027); hiện mới ~4 phiên (01/12 có hai đoạn treo
+  QuickEdit). CLI: `python -m backtest.queue_policy` (mặc định từ 28/11 tới hôm nay).
+
 ## 2026-12-03 — P3: dự báo biên độ ngày (`backtest/range_forecast.py`)
 
 - Luật chốt trước trong `research/log.md` (bài toán dự báo, `n_trials` giữ 12). So ADR10 với EWMA10 và HAR mức (OLS

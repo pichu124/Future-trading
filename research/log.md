@@ -790,3 +790,25 @@ dùng trong mọi chiến lược) không. Gợi ý từ arXiv 2611.38494 (tuy�
 - Dữ liệu: nến 1 phút SSI (`data/ssi/ohlc1m`, từ 07/2025) và/hoặc DNSE (`data/history/ohlc1m`). Dùng kết quả: nếu
   HAR TỐT HƠN thì CHỈ các chiến lược ĐĂNG KÝ SAU này được chọn HAR thay ADR10 (quyết trước khi chạy); không áp ngược
   vào #1–#11 đã thất bại.
+
+## 2026-12-03 — P1: chọn lệnh thị trường / lệnh giới hạn theo mất cân bằng hàng chờ — luật CHỐT TRƯỚC khi chạy
+
+Phép đo CHI PHÍ (mở rộng kiểm toán 28/11), không phải tín hiệu ⇒ `n_trials` giữ 12; áp các luật dùng kết quả của kiểm
+toán chi phí (đặc biệt luật 3: chỉ vào giả định của chiến lược nào DÙNG lệnh giới hạn thật trong paper). Gợi ý: arXiv
+1512.03492 (mất cân bằng hàng chờ dự báo hướng đổi mid kế tiếp), cảnh báo 2502.18625 (lệnh giới hạn khớp dễ = khớp tệ).
+
+- Mất cân bằng lúc ra quyết định t: I = (KL chờ mua − KL chờ bán) / tổng, ở giá tốt nhất; theo chiều lệnh s·I (mua: I,
+  bán: −I). s·I cao = hàng chờ phía mình dày ⇒ giá dễ chạy khỏi mình ⇒ lệnh giới hạn dễ lỡ và phải đuổi.
+- **Chính sách (cố định, không dò):** s·I ≥ 1/3 (hàng chờ phía mình ≥ 2 lần phía kia) ⇒ lệnh thị trường; còn lại ⇒ lệnh
+  giới hạn ở giá tốt nhất cùng phía, chờ 30 s rồi đuổi. Mô phỏng khớp y hệt `cost_audit` (xếp sau toàn bộ hàng chờ, độ trễ
+  `paper.latency_ms`). Ngưỡng 1/3 chọn theo lý do (gấp đôi), không nhìn dữ liệu; 30 s là mức GIỮA của kiểm toán 28/11 (đã
+  thấy số tổng của nó, không thấy số theo mất cân bằng) — ghi nhận trung thực.
+- **So với:** luôn lệnh giới hạn 30 s (rẻ hơn lệnh thị trường trong kiểm toán 28/11). Luôn lệnh thị trường chỉ mô tả.
+- **Dữ liệu:** recorder feed DNSE, CHỈ phiên từ 28/11/2026 (sau kiểm toán), bỏ ngày đáo hạn (bot không giao dịch ngày đó),
+  cùng thời điểm quyết định như kiểm toán (đầu phút 09:15 → trước 14:15, cả hai chiều).
+- **Kết luận:** CHÍNH SÁCH RẺ HƠN ⇔ ≥ 20 phiên VÀ TB theo ngày của (giới hạn 30 s − chính sách) > 0 VÀ p một phía
+  (sign-flip trên chênh lệch theo NGÀY) < 0,05. < 20 phiên ⇒ CHƯA ĐỦ; còn lại ⇒ GIỮ LỆNH GIỚI HẠN 30 s. Có phiên trước
+  28/11 trong khoảng chạy ⇒ không kết luận.
+- Mô tả kèm (không kết luận): theo 5 nhóm s·I — số quyết định, thiếu hụt lệnh thị trường / lệnh giới hạn, tỉ lệ khớp,
+  mid đi theo chiều lệnh sau 10 s và 30 s (bước giá). Con số vẫn là CẬN DƯỚI cho tín hiệu theo đà (quyết định đầu phút
+  không gắn tín hiệu).
