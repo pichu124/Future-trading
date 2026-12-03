@@ -875,3 +875,8 @@ UTC, thiếu phía 0, ask < bid 0):
   97–174 bps) ⇒ các tỉ lệ này còn có thể giảm tới ~một nửa. Không đổi công cụ; con số quy đổi chỉ là mô tả.
 - Đối chiếu VN30F (chi phí / RMS ~0,12 ở 30 phút, ~0,08 ở 60 phút): kể cả quy về giá 2026 và giả định biến động gấp đôi,
   vàng vẫn đắt hơn VN30F ở cùng kỳ (~0,27 / ~0,19). Kênh hợp pháp từ VN vẫn ❌ (MXV không niêm yết vàng).
+- **Quyết định (03/12/2026, người dùng đồng ý): DỪNG nhánh vàng.** Không đăng ký tín hiệu vàng nào, `n_trials` giữ 12;
+  OOS-A/OOS-B của vàng không mở. Lý do: chi phí / RMS ở kỳ trong ngày đắt hơn VN30F kể cả khi quy về giá 2026; không có kênh
+  hợp pháp từ VN; kỳ ≥ 4 giờ chỉ cho 1–2 lượt độc lập mỗi ngày ⇒ lực còn thấp hơn các phép đo VN30F đã trượt. Cùng với
+  BTC (dừng 01/12) ⇒ nghiên cứu thị trường khác tạm đóng. Mở lại chỉ khi có kênh hợp pháp + API (điều kiện trong
+  research/feasibility_other_markets.md), và phải đăng ký lại từ đầu với dữ liệu sau 01/12/2026.

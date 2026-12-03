@@ -1,5 +1,11 @@
 # Tiến độ
 
+## 2026-12-03 — Dừng nhánh vàng (người dùng đồng ý)
+
+- Kiểm toán IS vàng 2016–2020 (laptop): chi phí / ADR in ra 11–26 % là do phí cố định theo USD áp lên giá cũ (lỗi thiết kế,
+  ghi trong `research/log.md`); quy về giá 2026 ~2,7 % nhưng chi phí / RMS ở 30–60 phút vẫn ~2 lần VN30F. Không kênh hợp
+  pháp từ VN ⇒ dừng, `n_trials` giữ 12. Cùng BTC ⇒ nghiên cứu thị trường khác tạm đóng.
+
 ## 2026-12-03 — P2: đảo chiều sau phút cực mạnh — hiệu chuẩn trượt tiêu chí lực ⇒ KHÔNG đăng ký
 
 - Phần A (định nghĩa + tiêu chí đủ lực) ghi `research/log.md` TRƯỚC khi hiệu chuẩn; `strategy/signals.py:extreme_move`
