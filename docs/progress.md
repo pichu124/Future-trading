@@ -1,5 +1,10 @@
 # Tiến độ
 
+## 2026-12-03 — Tổng quan tài liệu sâu (5 hướng, chỉ đọc)
+
+- `research/literature_review_2026-12.md`: VN/hợp đồng nhiều nhà đầu tư cá nhân; hợp đồng ↔ chỉ số; khớp lệnh; 40 năm quant;
+  phương pháp. Không có giả thuyết đủ điều kiện; `n_trials` giữ 12. Đề xuất 5 luật phương pháp ghi `research/log.md`, chờ duyệt.
+
 ## 2026-12-03 — Dừng nhánh vàng (người dùng đồng ý)
 
 - Kiểm toán IS vàng 2016–2020 (laptop): chi phí / ADR in ra 11–26 % là do phí cố định theo USD áp lên giá cũ (lỗi thiết kế,

@@ -880,3 +880,19 @@ UTC, thiếu phía 0, ask < bid 0):
   hợp pháp từ VN; kỳ ≥ 4 giờ chỉ cho 1–2 lượt độc lập mỗi ngày ⇒ lực còn thấp hơn các phép đo VN30F đã trượt. Cùng với
   BTC (dừng 01/12) ⇒ nghiên cứu thị trường khác tạm đóng. Mở lại chỉ khi có kênh hợp pháp + API (điều kiện trong
   research/feasibility_other_markets.md), và phải đăng ký lại từ đầu với dữ liệu sau 01/12/2026.
+
+## 2026-12-03 — Tổng quan tài liệu sâu (5 hướng, chỉ đọc — không phải lần thử, `n_trials` giữ 12)
+
+Chi tiết: `research/literature_review_2026-12.md`. Không có giả thuyết nào đủ điều kiện đăng ký. Tài liệu dự đoán #12 khó
+ra tín hiệu (chỉ số đuổi theo hợp đồng) và P1 khó thấy khác biệt; cả hai GIỮ NGUYÊN đăng ký.
+
+**Đề xuất sửa phương pháp (CHƯA áp dụng, chờ người dùng; nếu duyệt chỉ áp từ lần đăng ký SAU, không áp ngược cho #12, P1):**
+1. Kết luận dương ("CÓ TÍN HIỆU" / "CÓ EDGE") chỉ còn hiệu lực khi p thô × `n_trials` HIỆN TẠI < 0,1, kiểm lại ở mỗi bước
+   chuyển (tín hiệu → chiến lược → paper → live) ⇒ quyết định cuối là Bonferroni trên mọi lần thử, FWER ≤ 0,1 (vá rò α
+   ~16 % do mỗi phép chỉ chia cho `n_trials` lúc thử).
+2. Một lần nhìn hiệu quả: bản đăng ký ghi trước điểm thông tin (số ngày/lệnh); kiểm định hiệu quả chạy đúng một lần khi
+   đạt; kéo dài cửa sổ chỉ khi THIẾU CỠ MẪU, không vì p; muốn nhìn K lần thì khai trước và dùng α/K. Dừng vì vô ích luôn được.
+3. Lần chạy ra quyết định dùng `mc_sims` ≥ 20.000; hiệu chuẩn trước đăng ký ≥ 2.000 bộ.
+4. Báo tự tương quan bậc 1 của điểm ngày; |ρ₁| > 2/√n ⇒ thêm sign-flip theo khối tuần, lấy p lớn hơn.
+5. Trước live: một phép kiểm định xác nhận riêng trên dữ liệu paper/forward, đăng ký trước, áp luật 2; lợi thế dùng cho
+   cổng lực / định cỡ được "cắt" theo Harvey–Liu (edge × z(p hiệu chỉnh)/z(p thô)).
