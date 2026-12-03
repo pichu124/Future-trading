@@ -812,3 +812,39 @@ toán chi phí (đặc biệt luật 3: chỉ vào giả định của chiến l
 - Mô tả kèm (không kết luận): theo 5 nhóm s·I — số quyết định, thiếu hụt lệnh thị trường / lệnh giới hạn, tỉ lệ khớp,
   mid đi theo chiều lệnh sau 10 s và 30 s (bước giá). Con số vẫn là CẬN DƯỚI cho tín hiệu theo đà (quyết định đầu phút
   không gắn tín hiệu).
+
+## 2026-12-03 — P2: đảo chiều sau phút biến động cực mạnh — phần A (định nghĩa + tiêu chí đủ lực), TRƯỚC hiệu chuẩn
+
+Người dùng chọn làm P2 (03/12/2026, biết trước khả năng thành công thấp). Theo "luật bổ sung cho các phép đo SAU #12":
+hiệu chuẩn trên bước ngẫu nhiên TRƯỚC; chỉ khi đủ lực mới đăng ký (thêm dòng bảng ⇒ `n_trials` = 13). Không đủ lực ⇒
+không đăng ký, `n_trials` giữ 12, không đo trên dữ liệu thật. Gợi ý: arXiv 1003.0168 (đảo chiều sau biến động giá lớn
+trong ngày, Thâm Quyến). Rủi ro biết trước: cùng họ với #5 đảo chiều về VWAP (đã trượt); "đảo chiều" dễ là nảy giá
+giữa giá mua / giá bán — vào ở giá MỞ nến kế tiếp loại phần nảy ở ranh giới nến tín hiệu, nhưng giá mở đó vẫn có thể
+lệch về phía chiều vừa chạy (≤ nửa spread ~0,1 điểm, thiên về có lợi cho tín hiệu) ⇒ ghi nhận, không sửa.
+
+- **Tín hiệu `extreme_move`** (`strategy/signals.py`, hàm thuần): X(t) = (đóng nến t − đóng nến t−1) / ADR10, cả hai nến
+  của HÔM NAY và liền phút (cách đúng 60 s ⇒ không vắt qua nghỉ trưa / phút thiếu); không có ⇒ None. ADR10 như #11
+  (`adr_before`, 10 phiên trước, back-adjust; thiếu ⇒ None). S(t) = X(t) nếu |X(t)| ≥ 0,12, còn lại 0 — chỉ phút cực mạnh
+  góp vào điểm ngày (giả thuyết nói về cực trị, không phải mọi phút).
+- **Ngưỡng 0,12 ADR10** suy từ số đã ghi trước, không từ lợi suất có điều kiện: độ lệch nến 1 phút ~1,34 điểm, ADR ~33
+  điểm (chi phí 0,87 / ADR ≈ 2,3–3,0 %) ⇒ 3 độ lệch chuẩn ≈ 4,0 điểm ≈ 0,12 ADR.
+- **Kỳ h = 15 nến** (đảo chiều ngắn hạn; kỳ 5 nến không thể trả phí — độ lệch lợi suất 5 nến 3,2 điểm). **Chiều −1.**
+  **Ngưỡng độ lớn |S| ≥ 0,12.** Luật chung, cửa sổ vào/ra, bỏ ngày đáo hạn, chi phí 0,87, kết luận: như #10–#12.
+- **Dữ liệu:** nến 1 phút SSI (chỉ dùng giá). **IS** = 22/07/2025 → 31/12/2025 (như #11). **OOS** = OOS-A 01/01/2026 →
+  24/03/2026 (#11 trượt IS nên chưa mở OOS-A). Trình tự 4 bước như #10–#12.
+- **Tiêu chí ĐỦ LỰC (chốt TRƯỚC khi chạy hiệu chuẩn):** `backtest.signal_calibration` với chính hàm, kỳ 15, chiều −1,
+  ngưỡng 0,12, `--n-trials 13`, `--days 103` (115 phiên IS − 2 thiếu − 10 phiên ADR), ≥ 500 bộ: (a) t trung bình trong
+  ±0,15 và lợi thế thô trung bình trong ±0,2 điểm (không lệch); (b) báo động giả sau × 13 ≤ 1,5 %; (c) lợi thế thô nhỏ
+  nhất bắt được ≤ 2,0 điểm/lượt. Trượt bất kỳ ⇒ không đăng ký. Lưu ý: bước ngẫu nhiên chuẩn có đuôi mỏng hơn thị trường
+  thật ⇒ ít phút cực mạnh hơn ⇒ hiệu chuẩn bi quan về lực.
+
+### P2 — phần B: kết quả hiệu chuẩn ⇒ KHÔNG ĐĂNG KÝ (03/12/2026, cloud, 1.000 bộ × 103 ngày, seed mặc định 2026)
+
+- (a) t trung bình 0,02 (độ lệch chuẩn 0,99); lợi thế thô trung bình −0,007 điểm ✅ không lệch.
+- (b) báo động giả p < 0,10: 9,8 % ± 1,9; sau × 13: 0,70 % ± 0,53 (danh nghĩa 0,77 %) ✅.
+- (c) độ lệch chuẩn lợi thế thô giữa các bộ 0,616 điểm ⇒ lợi thế thô nhỏ nhất bắt được ≈ **2,01** điểm/lượt > 2,0 ❌.
+- ⇒ Theo tiêu chí chốt ở phần A: **KHÔNG ĐĂNG KÝ P2**, `n_trials` giữ **12**, không chạy trên dữ liệu thật. Trượt sát nút;
+  KHÔNG chạy lại với seed khác / mô phỏng đuôi dày / số ngày khác để "qua" — đó là đổi tiêu chí sau khi thấy số. Kể cả
+  nếu qua, P2 chỉ bắt được lợi thế ≥ 2,3 lần chi phí 0,87. Muốn đo vẫn được, nhưng phải là quyết định riêng của người dùng
+  (như tiền lệ #10–#12 đăng ký dù lực thấp), ghi tại đây TRƯỚC khi chạy, và tính `n_trials` = 13.
+- `strategy/signals.py:extreme_move` giữ lại (có test) cho trường hợp đó; chưa đo trên dữ liệu thật nào.

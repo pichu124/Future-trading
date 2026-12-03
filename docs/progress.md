@@ -1,5 +1,13 @@
 # Tiến độ
 
+## 2026-12-03 — P2: đảo chiều sau phút cực mạnh — hiệu chuẩn trượt tiêu chí lực ⇒ KHÔNG đăng ký
+
+- Phần A (định nghĩa + tiêu chí đủ lực) ghi `research/log.md` TRƯỚC khi hiệu chuẩn; `strategy/signals.py:extreme_move`
+  (test viết trước, +4).
+- `backtest.signal_calibration` 1.000 bộ × 103 ngày, kỳ 15, chiều −1, ngưỡng 0,12, × 13: không lệch ✅, báo động giả
+  0,70 % ✅, lợi thế nhỏ nhất bắt được 2,01 điểm > 2,0 ❌ ⇒ không đăng ký, `n_trials` giữ 12, không chạy dữ liệu thật.
+- Cả bộ: 1.969 test đạt.
+
 ## 2026-12-03 — P1: lệnh thị trường / giới hạn theo mất cân bằng hàng chờ (`backtest/queue_policy.py`)
 
 - Luật chốt trước trong `research/log.md` (phép đo chi phí, `n_trials` giữ 12). Chính sách cố định: s·I ≥ 1/3 ⇒ lệnh thị

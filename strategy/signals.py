@@ -17,6 +17,8 @@ FLOW_BARS = 30      # #10: số nến gần nhất của hôm nay
 TREND_ADR_DAYS = 10  # #11: số phiên tính ADR
 BASIS_LOOKBACK = 30  # #12: số phút khớp được (có cả nến HĐ và nến chỉ số) gần nhất trước phút hiện tại
 BASIS_ADR_DAYS = 10  # #12: số phiên tính ADR
+EXTREME_ADR_DAYS = 10    # P2: số phiên tính ADR
+EXTREME_THRESHOLD = 0.12  # P2: |X| tối thiểu (đơn vị ADR10) để phút được tính là cực mạnh
 
 
 def volume_flow(bars_today: Sequence[Bar], history: Sequence[Bar]) -> Optional[float]:
@@ -50,6 +52,27 @@ def intraday_trend(bars_today: Sequence[Bar], history: Sequence[Bar]) -> Optiona
 
 
 intraday_trend.history_days = TREND_ADR_DAYS
+
+
+def extreme_move(bars_today: Sequence[Bar], history: Sequence[Bar]) -> Optional[float]:
+    """P2 — phút biến động cực mạnh: X = (đóng nến hiện tại − đóng nến liền trước) / ADR10; |X| < 0,12 ⇒ 0.
+
+    None khi hôm nay chưa có hai nến liền phút (cách đúng 60 s) ở cuối, hoặc thiếu ADR10. CHƯA đăng ký: trượt tiêu chí lực
+    03/12/2026 (research/log.md, "P2") ⇒ chưa được đo trên dữ liệu thật.
+    """
+    if len(bars_today) < 2:
+        return None
+    prev, cur = bars_today[-2], bars_today[-1]
+    if (cur.start - prev.start).total_seconds() != 60:
+        return None
+    adr = adr_before(history, cur.start.date(), EXTREME_ADR_DAYS)
+    if adr is None:
+        return None
+    x = (cur.close - prev.close) / adr
+    return x if abs(x) >= EXTREME_THRESHOLD - 1e-9 else 0.0
+
+
+extreme_move.history_days = EXTREME_ADR_DAYS
 
 
 def basis_deviation(bars_today: Sequence[Bar], history: Sequence[Bar], ref_today: Sequence[Bar]) -> Optional[float]:

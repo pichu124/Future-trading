@@ -9,7 +9,7 @@ from datetime import date, datetime, time, timedelta
 import pytest
 
 from core.models import Bar
-from strategy.signals import intraday_trend, volume_flow
+from strategy.signals import extreme_move, intraday_trend, volume_flow
 
 SYM = "VN30F2611"
 DAY = date(2026, 11, 9)
@@ -167,3 +167,28 @@ def test_basis_ignores_index_bars_of_other_days_and_needs_adr():
     assert basis_deviation(f, history(9), r) is None
     assert basis_deviation(f, history(), []) is None
     assert basis_deviation([], history(), r) is None
+
+
+# ------------------------------------------------------------ P2 ----
+def test_extreme_declares_history_days():
+    assert extreme_move.history_days == 10
+
+
+def test_extreme_is_close_to_close_move_in_adr_units_when_extreme():
+    today = [b(0, 1300.0, 1300.0), b(1, 1300.0, 1303.0)]                  # +3 điểm = 0,15 ADR (ADR 20)
+    assert extreme_move(today, history()) == pytest.approx(0.15)
+    today = [b(0, 1300.0, 1300.0), b(1, 1300.5, 1297.0)]                  # dùng đóng nến trước, không dùng mở
+    assert extreme_move(today, history()) == pytest.approx(-0.15)
+
+
+def test_extreme_is_zero_below_threshold_and_at_threshold_counts():
+    assert extreme_move([b(0, 1300.0, 1300.0), b(1, 1300.0, 1302.0)], history()) == 0.0          # 0,10
+    assert extreme_move([b(0, 1300.0, 1300.0), b(1, 1300.0, 1302.4)], history()) == pytest.approx(0.12)
+
+
+def test_extreme_needs_consecutive_minutes_of_today_and_adr():
+    assert extreme_move([b(0, 1300.0, 1305.0)], history()) is None                               # chỉ một nến
+    assert extreme_move([b(0, 1300.0, 1300.0), b(2, 1300.0, 1305.0)], history()) is None         # thiếu phút
+    y = b(149, 1300.0, 1300.0, day=DAY - timedelta(days=1))
+    assert extreme_move([y, b(0, 1300.0, 1305.0)], history()) is None                            # nến hôm qua
+    assert extreme_move([b(0, 1300.0, 1300.0), b(1, 1300.0, 1305.0)], history(9)) is None        # thiếu ADR
