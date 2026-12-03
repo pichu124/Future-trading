@@ -1,5 +1,14 @@
 # Tiến độ
 
+## 2026-12-03 — Mở rộng nghiên cứu: phái sinh ngoài intraday, vàng, dầu, tiền tệ (chỉ đọc)
+
+- `research/other_markets_2026-12.md`: kênh hợp pháp + 977 tóm tắt ⇒ 127 bài có nhãn (`research/papers_other_markets_2026-12.csv`).
+  Nguồn pháp lý ở `research/legal_channels_2026-12.md` (snippet, cần kiểm lại ❓).
+- Vàng và forex: không có kênh hợp pháp ⇒ chỉ đọc. Dầu qua MXV hợp pháp, chưa thấy API cho khách lẻ.
+- VN30F nhiều ngày: hợp pháp, có API. Nhưng một thị trường cần Sharpe ≥ 0,8–1,1 mới kiểm được với 9 năm dữ liệu.
+  Ứng viên duy nhất: carry / basis theo ngày.
+- Giữ qua đêm mâu thuẫn CLAUDE.md §1 ⇒ chờ người dùng quyết. `n_trials` giữ 12.
+
 ## 2026-12-03 — Tổng quan tài liệu vòng 2 (OpenAlex, chỉ đọc)
 
 - Mở OpenAlex và các kho bài mở cho môi trường. 5.517 bài ⇒ 1.067 tóm tắt intraday được đọc hết ⇒ 168 bài có nhãn ⇒ 14 bài đọc sâu.
