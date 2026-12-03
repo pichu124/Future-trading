@@ -16,7 +16,7 @@
   - mới: `tests/test_methodology_rules.py`, 2 test luật mới trong `tests/test_pooled_oos.py`;
   - sửa: test cũ gắn cấu hình rõ ràng.
 - Luật ghi tại `research/log.md`, mục "Luật phương pháp 03/12/2026 — CÓ HIỆU LỰC". `n_trials` giữ 12.
-- `pytest`:  test, tất cả qua.
+- `pytest`: 1981 test, tất cả qua.
 
 **Rủi ro / giả định còn lại:**
 - `power_gate` với 20.000 lần lật chậm hơn ~20 lần. Chấp nhận được, vì cổng lực phải mô phỏng đúng kiểm định thật.
