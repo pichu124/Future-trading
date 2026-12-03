@@ -31,8 +31,9 @@ def test_alpha_is_split_across_trials():
 
 def test_reachable_boundary_follows_smallest_possible_p():
     # mc_sims = 1000 ⇒ p nhỏ nhất 1/1001; cần p × n_trials < 0,1
-    assert reachable(100) is True        # 100/1001 = 0,0999 < 0,1
-    assert reachable(101) is False       # 101/1001 = 0,1009 ≥ 0,1
+    assert reachable(100, PowerRules(mc_sims=1000)) is True        # 100/1001 = 0,0999 < 0,1
+    assert reachable(101, PowerRules(mc_sims=1000)) is False       # 101/1001 = 0,1009 ≥ 0,1
+    assert reachable(2000) is True and reachable(2001) is False    # mặc định 20.000 (luật 3, 03/12/2026)
     assert reachable(101, PowerRules(mc_sims=5000)) is True
     assert reachable(100, PowerRules(mc_sims=999)) is False   # đúng bằng ngưỡng: p × n_trials = 0,1 KHÔNG < 0,1
 
@@ -164,7 +165,7 @@ def test_gate_fails_below_min_trades_even_with_huge_edge():
 
 
 def test_gate_fails_when_test_can_never_pass():
-    g = power_gate(edge=50.0, n_trades=500, n_trials=101, sd=10.0)
+    g = power_gate(edge=50.0, n_trades=500, n_trials=2001, sd=10.0)
     assert g["verdict"] == KHONG_DU and g["reachable"] is False
     assert any("mc_sims" in r for r in g["reasons"])
 

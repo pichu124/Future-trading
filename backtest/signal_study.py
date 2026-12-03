@@ -37,7 +37,7 @@ from typing import Callable, Iterable, Optional, Sequence
 import numpy as np
 
 from backtest.power import PowerRules, reachable
-from backtest.validation import DEFAULT, monte_carlo_pvalue, walk_forward_consistency
+from backtest.validation import DEFAULT, daily_pvalue, still_valid, walk_forward_consistency
 from core.models import Bar
 
 CHUA_DU = "CHƯA ĐỦ DỮ LIỆU — chưa kết luận được"
@@ -57,9 +57,12 @@ class StudyRules:
     wf_folds: int = DEFAULT.wf_folds
     wf_min_positive_frac: float = DEFAULT.wf_min_positive_frac
     quantiles: int = 5
+    dependence_check: bool = True                       # luật 4 (03/12/2026): |ρ₁| lớn ⇒ lấy p lớn hơn với lật dấu theo khối
 
 
 RULES = StudyRules()
+# Luật TRƯỚC 03/12/2026 — chỉ cho phép đo đã đăng ký trước ngày đó (#12): 1.000 lần lật dấu, không kiểm phụ thuộc.
+LEGACY_RULES = StudyRules(mc_sims=1000, dependence_check=False)
 
 
 @dataclass(frozen=True)
@@ -232,7 +235,7 @@ def quantile_table(obs: Sequence[Observation], q: int = RULES.quantiles) -> list
 
 # ------------------------------------------------------------ kết luận ----
 def study(obs: Sequence[Observation], expected_sign: int, n_trials: int, cost_points: float,
-          threshold: float = 0.0, rules: StudyRules = RULES) -> dict:
+          threshold: float = 0.0, rules: StudyRules = RULES, n_trials_now: Optional[int] = None) -> dict:
     """Báo cáo + kết luận cho một tín hiệu.
 
     `expected_sign`: +1 = tín hiệu cao ⇒ giá lên (thuận), −1 = tín hiệu cao ⇒ giá xuống (nghịch) — đăng ký TRƯỚC.
@@ -250,8 +253,11 @@ def study(obs: Sequence[Observation], expected_sign: int, n_trials: int, cost_po
     ics = daily_scores(adj, rules.min_obs_per_day)
     signed = np.asarray([expected_sign * v for _, v in ics], dtype=float)
     obs_days = len(_by_day(obs))
-    p = monte_carlo_pvalue(signed, rules.mc_sims) if len(signed) else None
+    dp = daily_pvalue(signed, rules.mc_sims, dependence_check=rules.dependence_check) if len(signed) else \
+        {"p": None, "p_plain": None, "rho1": None, "p_block": None, "block_used": False}
+    p = dp["p"]                                         # p dùng để kết luận (luật 4: lớn hơn của thường / theo khối)
     p_adj = None if p is None else min(1.0, p * n_trials)
+    n_now = n_trials if n_trials_now is None else n_trials_now
     wf = walk_forward_consistency([{"pnl": float(v), "entry_ts": d} for (d, _), v in zip(ics, signed)],
                                   rules.wf_folds)
     trig = triggered_edge(adj, threshold, expected_sign)
@@ -270,6 +276,10 @@ def study(obs: Sequence[Observation], expected_sign: int, n_trials: int, cost_po
         "ic_sd": sd,
         "ic_tstat": float(signed.mean() / sd * math.sqrt(len(signed))) if sd else None,
         "p": p, "p_adj": p_adj, "reachable": can_pass, "walk_forward": wf,
+        "p_used": p, "p_plain": dp["p_plain"], "rho1": dp["rho1"], "p_block": dp["p_block"],
+        "block_used": dp["block_used"], "dependence_check": rules.dependence_check, "mc_sims": rules.mc_sims,
+        "n_trials_now": n_now, "p_adj_now": None if p is None else min(1.0, p * n_now),
+        "valid_now": still_valid(p, n_now, rules.p_value_max),
         "trigger_days": len(trig),
         "triggers_per_day": (n_trig / obs_days) if obs_days else 0.0,
         "drift": drift, "gross_edge": gross, "net_edge": None if gross is None else gross - cost_points,
@@ -377,8 +387,17 @@ def render(r: dict, title: str = "", horizon: Optional[int] = None) -> str:
              f"(bỏ {r['days_skipped']} ngày thiếu quan sát)",
              f"Tương quan tín hiệu–lợi suất kỳ sau (điểm ngày, không định tâm trong ngày): trung bình "
              f"{_vn(r['mean_ic'], 4)}, độ lệch chuẩn theo ngày {_vn(r['ic_sd'], 4)}, t = {_vn(r['ic_tstat'], 2)}",
-             f"Kiểm định sign-flip trên điểm ngày (một phía): p {_vn(r['p'], 3)} × {r['n_trials']} cấu hình = "
-             f"{_vn(r['p_adj'], 3)}"]
+             f"Kiểm định sign-flip trên điểm ngày (một phía, {r.get('mc_sims', '—')} lần lật): p {_vn(r['p'], 3)} × "
+             f"{r['n_trials']} cấu hình = {_vn(r['p_adj'], 3)}"]
+    if r.get("rho1") is not None:
+        extra = (f"; lật theo khối 5 ngày p {_vn(r['p_block'], 3)}"
+                 + (" — DÙNG p lớn hơn" if r["block_used"] else " — chỉ mô tả (luật cũ)")) if r.get("p_block") is not None else ""
+        lines.append(f"Tự tương quan bậc 1 của điểm ngày ρ₁ = {_vn(r['rho1'], 3)} (ngưỡng ±{_vn(2 / math.sqrt(max(1, r['n_days'])), 3)})"
+                     + extra)
+    if r.get("n_trials_now") is not None and r["n_trials_now"] != r["n_trials"]:
+        lines.append(f"Luật 1 (03/12/2026): theo n_trials HIỆN TẠI {r['n_trials_now']}: p × {r['n_trials_now']} = "
+                     f"{_vn(r['p_adj_now'], 3)} ⇒ kết luận dương {'CÒN' if r['valid_now'] else 'KHÔNG còn'} hiệu lực "
+                     "ở bước chuyển giai đoạn")
     wf = r["walk_forward"]
     if wf:
         lines.append(f"Walk-forward: {wf['positive_frac']:.0%} trong {wf['n_folds']} đoạn đúng chiều")
@@ -413,6 +432,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     help="mặc định = số dòng cấu hình trong research/log.md (phép đo phải được đăng ký TRƯỚC khi chạy)")
     ap.add_argument("--ref-bars", nargs="+", help="nến 1 phút của chuỗi tham chiếu (vd data/ssi/index1m/VN30) cho tín hiệu "
                     "khai báo ref_series")
+    ap.add_argument("--legacy-rules", action="store_true",
+                    help="luật TRƯỚC 03/12/2026 (1.000 lần lật, không kiểm phụ thuộc) — CHỈ cho phép đo đăng ký trước ngày đó (#12)")
     ap.add_argument("--title", default="")
     args = ap.parse_args(argv)
 
@@ -437,7 +458,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             threshold = 0.0 if q is None else q
             note = (f"Ngưỡng = phân vị {args.threshold_quantile:.0%} của |tín hiệu| trên {len(obs)} quan sát "
                     f"(không dùng lợi suất). Đo OOS với: --threshold {threshold:.6f}")
-        report = study(obs, args.expected_sign, n_trials, round_trip_cost_points(settings), threshold)
+        report = study(obs, args.expected_sign, n_trials, round_trip_cost_points(settings), threshold,
+                       LEGACY_RULES if args.legacy_rules else RULES, n_trials_now=count_logged_trials())
     except (ValueError, ImportError, AttributeError, MissingSetting) as exc:
         print(f"❌ {exc}")
         return 2

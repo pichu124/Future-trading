@@ -886,7 +886,7 @@ UTC, thiếu phía 0, ask < bid 0):
 Chi tiết: `research/literature_review_2026-12.md`. Không có giả thuyết nào đủ điều kiện đăng ký. Tài liệu dự đoán #12 khó
 ra tín hiệu (chỉ số đuổi theo hợp đồng) và P1 khó thấy khác biệt; cả hai GIỮ NGUYÊN đăng ký.
 
-**Đề xuất sửa phương pháp (CHƯA áp dụng, chờ người dùng; nếu duyệt chỉ áp từ lần đăng ký SAU, không áp ngược cho #12, P1):**
+**Đề xuất sửa phương pháp (đã duyệt — xem mục "Luật phương pháp 03/12/2026 — CÓ HIỆU LỰC"; chỉ áp từ lần đăng ký SAU, không áp ngược cho #12, P1):**
 1. Kết luận dương ("CÓ TÍN HIỆU" / "CÓ EDGE") chỉ còn hiệu lực khi p thô × `n_trials` HIỆN TẠI < 0,1, kiểm lại ở mỗi bước
    chuyển (tín hiệu → chiến lược → paper → live) ⇒ quyết định cuối là Bonferroni trên mọi lần thử, FWER ≤ 0,1 (vá rò α
    ~16 % do mỗi phép chỉ chia cho `n_trials` lúc thử).
@@ -896,3 +896,28 @@ ra tín hiệu (chỉ số đuổi theo hợp đồng) và P1 khó thấy khác 
 4. Báo tự tương quan bậc 1 của điểm ngày; |ρ₁| > 2/√n ⇒ thêm sign-flip theo khối tuần, lấy p lớn hơn.
 5. Trước live: một phép kiểm định xác nhận riêng trên dữ liệu paper/forward, đăng ký trước, áp luật 2; lợi thế dùng cho
    cổng lực / định cỡ được "cắt" theo Harvey–Liu (edge × z(p hiệu chỉnh)/z(p thô)).
+
+### 03/12/2026 — Luật phương pháp 03/12/2026 — CÓ HIỆU LỰC (người dùng duyệt cả 5 luật)
+
+Không phải lần thử; `n_trials` giữ 12. Áp cho mọi lần đăng ký SAU 03/12/2026. **Không áp ngược:**
+- #12 chạy IS/OOS với `python -m backtest.signal_study … --legacy-rules` (luật cũ: 1.000 lần lật, không kiểm tự tương quan).
+  Luật 3/4 chỉ báo kèm để tham khảo, không đổi kết luận.
+- P1 giữ đúng luật đã chốt ngày 03/12 trong `backtest/queue_policy.py`.
+
+1. **Hiệu lực theo `n_trials` hiện tại.** Kết luận dương chỉ còn hiệu lực khi p thô × `n_trials` HIỆN TẠI < 0,1. Kiểm lại ở mỗi
+   bước chuyển giai đoạn: tín hiệu → chiến lược → paper → live. Bịt lỗ rò α cộng dồn ~16 %.
+   Code: `validation.still_valid`. `signal_study` và `pooled` in dòng "Luật 1 … CÒN/KHÔNG còn hiệu lực".
+2. **Kiểm hiệu quả đúng một lần, tại điểm thông tin khai trước.** Chỉ được kéo dài cửa sổ vì THIẾU MẪU, không bao giờ vì p.
+   Muốn nhìn K lần thì phải khai trước và dùng α/K cho mỗi lần. Dừng vì vô vọng (futility) luôn được phép.
+   Luật quy trình, kiểm khi duyệt đăng ký.
+3. **Độ chính xác Monte Carlo.**
+   - Lần chạy ra quyết định: `mc_sims` ≥ 20.000 (`Thresholds.mc_sims` = 20.000).
+   - Hiệu chuẩn trước đăng ký: ≥ 2.000 bộ (`CALIBRATION_RULES`).
+4. **Phụ thuộc chuỗi.** Luôn báo ρ₁ của chuỗi theo ngày.
+   - Nếu |ρ₁| > 2/√n: chạy thêm sign-flip theo khối 5 ngày và lấy p LỚN hơn (`validation.daily_pvalue`).
+   - Giai đoạn chiến lược: p tính trên P&L gộp theo NGÀY vào lệnh (`validate_trades`, `pooled_verdict`), không tính theo từng lệnh.
+5. **Trước live.**
+   - Bắt buộc một kiểm định xác nhận riêng, đăng ký trước, trên dữ liệu paper/forward (áp luật 2).
+   - Lợi thế lấy từ một phép thử trước, khi dùng cho cổng lực hay định cỡ vị thế, phải cắt theo Harvey–Liu:
+     edge × z(1 − p hiệu chỉnh) / z(1 − p thô) (`validation.haircut_edge`).
+   - Người đăng ký tự truyền edge đã cắt vào `power_gate`.

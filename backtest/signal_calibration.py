@@ -27,7 +27,11 @@ from typing import Optional, Sequence
 
 import numpy as np
 
-from backtest.signal_study import RULES, StudyRules, forward_observations, signal_quantile, study
+from backtest.signal_study import StudyRules, forward_observations, signal_quantile, study
+
+# Hiệu chuẩn chạy hàng nghìn bộ ⇒ 2.000 lần lật mỗi bộ (đủ phân giải ở α/n_trials); lần chạy ra quyết định dùng
+# 20.000 (luật 3, 03/12/2026). Kiểm phụ thuộc (luật 4) bật như lần đo thật.
+CALIBRATION_RULES = StudyRules(mc_sims=2000)
 from core.models import Bar
 
 
@@ -112,7 +116,7 @@ def signal_rows(fn, rng: np.random.Generator, spec: SimSpec) -> list[tuple[Bar, 
 
 def calibrate(fn, n_sims: int, spec: SimSpec, horizon: int, expected_sign: int, n_trials: int,
               threshold: Optional[float] = None, threshold_quantile: Optional[float] = None,
-              rules: StudyRules = RULES, seed: int = 0, entry_from: time = time(9, 15),
+              rules: StudyRules = CALIBRATION_RULES, seed: int = 0, entry_from: time = time(9, 15),
               entry_until: time = time(14, 15), exit_by: time = time(14, 25)) -> dict:
     """Chạy `n_sims` bộ dữ liệu giả qua `study` (chi phí 0) ⇒ tỉ lệ báo động giả, độ lệch, độ phân tán lợi thế thô."""
     if threshold is not None and threshold_quantile is not None:

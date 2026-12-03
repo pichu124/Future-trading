@@ -99,4 +99,4 @@ giây (HFT, đặt máy cạnh sàn).
 - **Sai số Monte Carlo của p:** với `mc_sims` = 1.000, sai số chuẩn tại 0,0083 là ~0,003 (~35 % tương đối).
 - **Giữ:** Bonferroni (FWER) thay vì FDR; sign-flip trên điểm ngày; cổng lực; IS → OOS đúng một lần; giai đoạn đo tín hiệu.
   Không thêm Deflated Sharpe / PBO (không có quét tham số).
-- **Năm luật đề xuất:** xem `research/log.md`, mục 03/12/2026 "Tổng quan tài liệu sâu". CHƯA áp dụng — chờ người dùng quyết.
+- **Năm luật đề xuất:** xem `research/log.md`, mục 03/12/2026 "Tổng quan tài liệu sâu". Đã duyệt, CÓ HIỆU LỰC từ 03/12/2026 (mục "Luật phương pháp 03/12/2026").

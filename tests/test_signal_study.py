@@ -275,14 +275,17 @@ def test_study_needs_enough_trigger_days_for_the_money_question():
 def test_study_fails_when_signal_lives_in_one_period_only():
     early = planted(n_days=15, per_day=400, rho=0.3, seed=5)
     late = planted(n_days=45, per_day=400, rho=-0.03, seed=6, start=date(2026, 3, 1))
-    r = study(early + late, expected_sign=1, n_trials=1, cost_points=0.0, rules=FAST)
+    r = study(early + late, expected_sign=1, n_trials=1, cost_points=0.0,
+              rules=StudyRules(mc_sims=400, dependence_check=False))
     assert r["p_adj"] < 0.10                                                # tổng thể vẫn "có ý nghĩa"
     assert r["walk_forward"]["positive_frac"] < 0.5
     assert r["verdict"] == KHONG and any("đoạn" in x for x in r["reasons"])
+    r4 = study(early + late, expected_sign=1, n_trials=1, cost_points=0.0, rules=FAST)   # luật 4 bật
+    assert r4["block_used"] and r4["p"] >= r["p"]                           # điểm ngày tự tương quan ⇒ p theo khối
 
 
 def test_study_unreachable_test_is_reported():
-    r = study(planted(rho=0.5), expected_sign=1, n_trials=101, cost_points=0.0)
+    r = study(planted(rho=0.5), expected_sign=1, n_trials=101, cost_points=0.0, rules=StudyRules(mc_sims=1000))
     assert r["verdict"] == KHONG and any("mc_sims" in x for x in r["reasons"])
 
 

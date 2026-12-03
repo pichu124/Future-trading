@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from statistics import NormalDist
 from typing import Mapping, Optional, Sequence
 
 import numpy as np
@@ -21,7 +22,7 @@ import numpy as np
 
 @dataclass(frozen=True)
 class Thresholds:
-    mc_sims: int = 1000
+    mc_sims: int = 20_000              # luật 3 (03/12/2026): lần chạy ra quyết định ≥ 20.000 lần lật dấu
     p_value_max: float = 0.10          # p ≥ ngưỡng ⇒ không hơn ăn may
     boot_sims: int = 1000
     boot_ci: float = 0.90
@@ -92,6 +93,74 @@ def walk_forward_consistency(trades: Sequence[Mapping], n_folds: int = DEFAULT.w
             "fold_pnls": [round(f, 4) for f in fold_pnls]}
 
 
+# ------------------------------------------- luật phương pháp 03/12/2026 (research/log.md) ----
+
+def still_valid(p_raw: Optional[float], n_trials_now: int, p_max: float = DEFAULT.p_value_max) -> bool:
+    """Luật 1: kết luận dương chỉ còn hiệu lực khi p thô × `n_trials` HIỆN TẠI < ngưỡng (kiểm lại ở mỗi bước chuyển)."""
+    return p_raw is not None and p_raw * max(1, n_trials_now) < p_max
+
+
+def lag1_autocorr(x: Sequence[float]) -> Optional[float]:
+    """Tự tương quan bậc 1 (định tâm theo trung bình mẫu). < 3 phần tử hoặc không biến thiên ⇒ None."""
+    a = np.asarray(x, dtype=float)
+    if len(a) < 3:
+        return None
+    c = a - a.mean()
+    den = float(c @ c)
+    return None if den == 0 else float(c[1:] @ c[:-1] / den)
+
+
+def block_sign_flip_pvalue(x: Sequence[float], block: int = 5, n_sim: int = DEFAULT.mc_sims,
+                           seed: int = 42) -> Optional[float]:
+    """p một phía cho TB > 0, lật dấu NGUYÊN KHỐI `block` phần tử liền nhau (giữ phụ thuộc trong khối)."""
+    a = np.asarray(x, dtype=float)
+    if len(a) < 3:
+        return None
+    n_blocks = -(-len(a) // block)
+    rng = np.random.default_rng(seed)
+    signs = np.repeat(rng.choice((-1.0, 1.0), size=(n_sim, n_blocks)), block, axis=1)[:, :len(a)]
+    sims = (signs * a).mean(axis=1)
+    return float((np.sum(sims >= a.mean() - 1e-12) + 1) / (n_sim + 1))
+
+
+def daily_pvalue(x: Sequence[float], n_sim: int = DEFAULT.mc_sims, block: int = 5, seed: int = 42,
+                 dependence_check: bool = True) -> dict:
+    """Luật 4: p sign-flip trên chuỗi theo NGÀY (thứ tự thời gian); |ρ₁| > 2/√n ⇒ thêm lật dấu theo khối, lấy p lớn hơn."""
+    p_plain = monte_carlo_pvalue(x, n_sim, seed)
+    rho = lag1_autocorr(x)
+    n = len(x)
+    flagged = rho is not None and n > 0 and abs(rho) > 2 / math.sqrt(n)
+    p_block = block_sign_flip_pvalue(x, block, n_sim, seed) if flagged else None
+    use = dependence_check and flagged and p_block is not None and p_plain is not None
+    return {"p_plain": p_plain, "rho1": rho, "p_block": p_block, "block_used": bool(use),
+            "p": max(p_plain, p_block) if use else p_plain}
+
+
+def haircut_edge(edge: float, p_raw: Optional[float], n_trials: int) -> float:
+    """Luật 5 (Harvey–Liu): edge × z(1 − p hiệu chỉnh) / z(1 − p thô); p hiệu chỉnh ≥ 0,5 ⇒ 0."""
+    if p_raw is None or p_raw >= 0.5:
+        return 0.0
+    if n_trials <= 1:
+        return float(edge)
+    p_adj = min(1.0, p_raw * n_trials)
+    if p_adj >= 0.5:
+        return 0.0
+    z = NormalDist().inv_cdf
+    return float(edge * z(1 - p_adj) / z(1 - p_raw))
+
+
+def _daily_pnls(trades: Sequence[Mapping]) -> list[float]:
+    """P&L gộp theo NGÀY vào lệnh, theo thứ tự thời gian; lệnh không có `entry_ts` kiểu ngày giờ ⇒ một "ngày" riêng."""
+    by: dict = {}
+    for i, t in enumerate(trades):
+        ts = t.get("entry_ts")
+        key = ts.date() if hasattr(ts, "date") and callable(ts.date) else ("_", ts if ts is not None else i)
+        by.setdefault(key, []).append(float(t["pnl"]))
+    def order(k):
+        return (0, k, 0) if not isinstance(k, tuple) else (1, str(type(k[1])), k[1])
+    return [sum(by[k]) for k in sorted(by, key=order)]
+
+
 def validate_trades(trades: Sequence[Mapping], th: Thresholds = DEFAULT) -> dict:
     """Chạy cả ba kiểm định → dict báo cáo.
 
@@ -99,7 +168,9 @@ def validate_trades(trades: Sequence[Mapping], th: Thresholds = DEFAULT) -> dict
     CI chỉ để tham khảo (mẫu nhỏ cho CI rộng). Luôn trả dict, kể cả khi 0 lệnh.
     """
     pnls = np.asarray([t["pnl"] for t in trades], dtype=float)
-    p = monte_carlo_pvalue(pnls, th.mc_sims)
+    daily = _daily_pnls(trades)
+    dp = daily_pvalue(daily, th.mc_sims)                 # luật 4: p trên P&L gộp theo ngày
+    p = dp["p"]
     ci = bootstrap_sharpe_ci(pnls, th.boot_sims, ci=th.boot_ci)
     wf = walk_forward_consistency(trades, th.wf_folds)
     reasons: list[str] = []
@@ -114,6 +185,9 @@ def validate_trades(trades: Sequence[Mapping], th: Thresholds = DEFAULT) -> dict
         reasons.append(f"chỉ {wf['positive_frac']:.0%} đoạn thời gian dương — hiệu năng dồn cục, không bền")
     return {
         "n_trades": int(len(pnls)),
+        "n_days": len(daily),
+        "rho1_daily": dp["rho1"],
+        "p_block": dp["p_block"],
         "sharpe_per_trade": _sharpe(pnls),
         "p_value_sharpe": p,
         "sharpe_ci": list(ci) if ci else None,

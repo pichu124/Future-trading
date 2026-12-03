@@ -1,9 +1,32 @@
 # Tiến độ
 
+## 2026-12-03 — Áp 5 luật phương pháp (người dùng duyệt)
+
+- `backtest/validation.py`:
+  - `mc_sims` mặc định 20.000;
+  - thêm `still_valid` (luật 1), `lag1_autocorr`, `block_sign_flip_pvalue`, `daily_pvalue` (luật 4), `haircut_edge` (luật 5);
+  - `validate_trades` tính p trên P&L theo ngày, báo thêm `n_days`, `rho1_daily`, `p_block`.
+- `backtest/signal_study.py`:
+  - p theo luật 4, báo ρ₁ / p khối;
+  - dòng luật 1 theo `n_trials` hiện tại;
+  - cờ `--legacy-rules` cho #12.
+- `backtest/signal_calibration.py`: `CALIBRATION_RULES` (2.000 lần lật).
+- `backtest/pooled.py`: p trên P&L theo ngày, kèm dòng luật 1.
+- Test:
+  - mới: `tests/test_methodology_rules.py`, 2 test luật mới trong `tests/test_pooled_oos.py`;
+  - sửa: test cũ gắn cấu hình rõ ràng.
+- Luật ghi tại `research/log.md`, mục "Luật phương pháp 03/12/2026 — CÓ HIỆU LỰC". `n_trials` giữ 12.
+- `pytest`:  test, tất cả qua.
+
+**Rủi ro / giả định còn lại:**
+- `power_gate` với 20.000 lần lật chậm hơn ~20 lần. Chấp nhận được, vì cổng lực phải mô phỏng đúng kiểm định thật.
+- Khối 5 ngày là lựa chọn cố định, không tối ưu. Với chuỗi ngắn (< 10 ngày), p khối thô vì chỉ có 2^(n/5) cách lật.
+- Luật 2 và luật 5 (kiểm định xác nhận trước live) là luật quy trình. Code không tự chặn được; kiểm khi duyệt đăng ký.
+
 ## 2026-12-03 — Tổng quan tài liệu sâu (5 hướng, chỉ đọc)
 
 - `research/literature_review_2026-12.md`: VN/hợp đồng nhiều nhà đầu tư cá nhân; hợp đồng ↔ chỉ số; khớp lệnh; 40 năm quant;
-  phương pháp. Không có giả thuyết đủ điều kiện; `n_trials` giữ 12. Đề xuất 5 luật phương pháp ghi `research/log.md`, chờ duyệt.
+  phương pháp. Không có giả thuyết đủ điều kiện; `n_trials` giữ 12. Đề xuất 5 luật phương pháp ghi `research/log.md` (đã duyệt, xem mục trên).
 
 ## 2026-12-03 — Dừng nhánh vàng (người dùng đồng ý)
 

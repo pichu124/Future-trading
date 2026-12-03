@@ -120,3 +120,22 @@ def test_cli_requires_exactly_one_source(capsys):
     from backtest.pooled import main
     with pytest.raises(SystemExit):
         main(["--strategy", "tests.test_pooled_oos:_NeverTrades", "--window", "2026-01-01:"])
+
+
+# ------------------------------------------------- luật phương pháp 03/12/2026 ----
+
+def test_p_is_computed_on_daily_pnl_rule_4():
+    pnls = [900_000, 800_000, -300_000, 700_000, 600_000, -200_000, 1_000_000]
+    one = series(date(2026, 4, 1), 20, pnls) + series(date(2026, 9, 2), 20, pnls)
+    two = one + [tr(t.entry_ts.date(), t.pnl_vnd) for t in one]                     # 2 lệnh/ngày, cùng ngày
+    r = pooled_verdict(two, two, [W1, W2], n_trials=5)
+    assert r["n_trades"] == 80 and r["n_days"] == 40                                   # p trên 40 điểm ngày
+    assert "rho1" in r and "block_used" in r
+
+
+def test_rule_1_reports_validity_under_current_trial_count():
+    pnls = [900_000, 800_000, -300_000, 700_000, 600_000, -200_000, 1_000_000]
+    base = series(date(2026, 4, 1), 20, pnls) + series(date(2026, 9, 2), 20, pnls)
+    r = pooled_verdict(base, base, [W1, W2], n_trials=5, n_trials_now=10 ** 6)
+    assert r["verdict"] == CO_EDGE and r["valid_now"] is False                         # kết luận cũ, nay hết hiệu lực
+    assert pooled_verdict(base, base, [W1, W2], n_trials=5)["valid_now"] is True
