@@ -10,7 +10,7 @@ Luật được kiểm:
 - chốt TRADING_MODE=live + cờ --live + `api_verified` + trading token trước MỌI lệnh thay đổi;
 - `--dry-run` chỉ log payload, không gọi API thay đổi;
 - idempotent theo client_order_id; sửa lệnh = huỷ-đặt (orderId mới) vẫn cùng client id;
-- stop do bot giữ (DNSE không có lệnh stop qua API) ⇒ chạm giá thì gửi MTL.
+- stop do bot giữ ⇒ chạm giá thì gửi MTL (DNSE CÓ lệnh STOP/OCO qua API — tài liệu 03/12/2026; chuyển sang là module riêng).
 """
 import asyncio
 import base64
@@ -62,6 +62,9 @@ class FakeTransport:
         self.place_creates_on_failure = False      # timeout/5xx nhưng lệnh VẪN tới sàn
         self.cancel_status = "Cancelled"
         self.token_key = "tradingToken"          # SDK 2.4.1; trang Xác thực ghi "trading-token"
+        self.paginate = False                     # tài liệu 03/12/2026: sổ lệnh có pageIndex/pageSize
+        self.total_records = None                 # totalRecords server báo (None ⇒ đếm thật)
+        self.modify_in_place = False              # phái sinh: sửa giữ nguyên orderId (❓)
 
     def add_order(self, **kw) -> dict:
         self.next_id += 1
@@ -112,7 +115,13 @@ class FakeTransport:
         if path == f"/accounts/{ACC}/orders" and method == "POST":
             return ok(self._create_from(b))
         if path == f"/accounts/{ACC}/orders" and method == "GET":
-            return ok({"orders": list(self.orders.values())})
+            items = list(self.orders.values())
+            if not self.paginate:
+                return ok({"orders": items})
+            size, idx = int(params.get("pageSize", 10)), int(params.get("pageIndex", 0))   # mặc định: 1 trang 10
+            total = len(items) if self.total_records is None else self.total_records
+            return ok({"orders": items[idx * size:(idx + 1) * size], "pageIndex": idx, "pageSize": size,
+                       "totalPages": -(-total // size), "totalRecords": total})
         if path.startswith(f"/accounts/{ACC}/orders/"):
             oid = path.rsplit("/", 1)[1]
             it = self.orders.get(oid)
@@ -125,6 +134,10 @@ class FakeTransport:
                 it["canceledQuantity"] = it["leaveQuantity"]
                 it["leaveQuantity"] = 0
                 return 204, {}, ""
+            if method == "PUT" and self.modify_in_place:
+                it.update({k: v for k, v in b.items() if k in ("price", "quantity")})
+                it["leaveQuantity"] = it["quantity"] - it["fillQuantity"]
+                return ok(it)
             if method == "PUT":
                 it["orderStatus"], it["canceledQuantity"], it["leaveQuantity"] = "Cancelled", it["leaveQuantity"], 0
                 new = self.add_order(symbol=it["symbol"], side=it["side"], orderType=it["orderType"],
@@ -703,10 +716,9 @@ class TestCancelModify:
         o = run(b.place(order(qty=2)))
         tr.fill(o.broker_order_id, 1, 1350.0)
         run(b.sync())
-        m = run(b.modify("E1", price=1351.0, qty=2))
+        m = run(b.modify("E1", price=1351.0))
         put = [x for x in tr.calls if x["method"] == "PUT"][0]
-        # huỷ-đặt tạo lệnh MỚI ⇒ gửi phần CÒN LẠI (tổng 2 − đã khớp 1), gửi tổng sẽ khớp quá số (❓ §1.5)
-        assert put["json"] == {"price": 1351.0, "quantity": 1} and put["headers"]["trading-token"] == TOKEN
+        assert put["json"] == {"price": 1351.0} and put["headers"]["trading-token"] == TOKEN
         assert m.client_order_id == "E1" and m.broker_order_id != o.broker_order_id and m.price == 1351.0
         assert m.status is OrderStatus.PARTIALLY_FILLED and m.filled_qty == 1     # leg mới PENDING, tổng đã khớp 1
         tr.fill(m.broker_order_id, 1, 1351.0)
@@ -933,7 +945,7 @@ class TestContracts:
         got = run(fetch_vn30_futures(http, D, cal))
         assert got == rows(VN30F1M="41I1GB000")
         url, p = calls[0]
-        assert url.endswith("/instruments") and p["marketId"] == "DVX" and p["securityGroupId"] == "FU"
+        assert url.endswith("/market/instruments") and p["marketId"] == "DVX" and p["securityGroupId"] == "FU"
         assert {"41I1GA000", "41I1GB000", "41I1GC000", "41I1H3000", "41I1H6000"} <= set(p["symbol"].split(","))
 
     def test_fetch_errors(self, cal):
@@ -946,3 +958,117 @@ class TestContracts:
             return 200, {}, json.dumps({"items": []})
         with pytest.raises(BrokerError, match="data"):
             run(fetch_vn30_futures(DnseHttp(KEY, SECRET, transport=shape), D, cal))
+
+
+# --------------------------------------------------------------------------- tài liệu chính thức 03/12/2026 ----
+# developers.dnse.com.vn (đặc tả giải mã từ trang: place/replace/cancel/get-orders/get-positions/get-instruments,
+# hướng dẫn trading_order) — docs/broker_notes.md §1.2c.
+
+DOC_NORMAL_STATUSES = ["pending", "pendingNew", "new", "partiallyFilled", "filled", "pendingReplace", "pendingCancel",
+                       "canceled", "rejected", "expired", "doneForDay"]
+
+
+@pytest.mark.parametrize("raw", DOC_NORMAL_STATUSES + [x[0].upper() + x[1:] for x in DOC_NORMAL_STATUSES])
+def test_every_documented_status_is_known(raw):
+    from brokers.dnse import KNOWN_STATUS_WORDS, _norm_status
+    assert _norm_status(raw) in KNOWN_STATUS_WORDS
+
+
+def test_done_for_day_is_terminal():
+    assert map_order_status("DoneForDay", 2, 0, 0, 0) is OrderStatus.CANCELLED
+    assert map_order_status("DoneForDay", 2, 1, 0, 0) is OrderStatus.CANCELLED
+
+
+class TestOrderBookPaging:
+    def test_reads_every_page(self):
+        b, tr, *_ = make()
+        tr.paginate = True
+        for _ in range(250):
+            tr.add_order(orderStatus="Filled", fillQuantity=1, leaveQuantity=0)
+        run(b.sync())
+        gets = [c for c in tr.calls if c["method"] == "GET" and c["path"] == f"/accounts/{ACC}/orders"]
+        assert [int(c["params"]["pageIndex"]) for c in gets] == [0, 1, 2]
+        assert all(int(c["params"]["pageSize"]) == 100 for c in gets)
+        assert all(c["params"]["orderCategory"] == "NORMAL" for c in gets)
+        assert len(b._seen_ids) == 250
+
+    def test_new_order_on_a_later_page_resolves_uncertain_placement(self):
+        """Lệnh "không rõ" nằm ở trang 2 vẫn phải được thấy — trước đây chỉ đọc trang đầu ⇒ coi nhầm là bị từ chối."""
+        b, tr, clock, *_ = make()
+        tr.paginate = True
+        for _ in range(120):
+            tr.add_order(orderStatus="Filled", fillQuantity=1, leaveQuantity=0)
+        run(b.sync())
+        tr.place_creates_on_failure = True
+        tr.fail_next = [DnseTransportError("timeout")]
+        o = run(b.place(order(cid="U1")))
+        assert o.status is not OrderStatus.REJECTED
+        run(b.sync())
+        assert b.order("U1").broker_order_id is not None and b.order("U1").status is OrderStatus.PENDING
+
+    def test_server_reports_more_records_than_readable_raises(self):
+        b, tr, *_ = make()
+        tr.paginate = True
+        tr.add_order()
+        tr.total_records = 500
+        with pytest.raises(BrokerError, match="sổ lệnh"):
+            run(b.sync())
+
+    def test_server_ignoring_page_index_does_not_loop_forever(self):
+        b, tr, *_ = make()
+        for _ in range(100):                                  # đúng 100 = pageSize, server trả lại y nguyên
+            tr.add_order(orderStatus="Filled", fillQuantity=1, leaveQuantity=0)
+        run(b.sync())
+        gets = [c for c in tr.calls if c["method"] == "GET" and c["path"] == f"/accounts/{ACC}/orders"]
+        assert len(gets) == 2 and len(b._seen_ids) == 100
+
+
+class TestModifyPerDocs:
+    def test_derivative_cannot_change_price_and_quantity_together(self):
+        b, tr, *_ = make()
+        run(b.place(order(qty=2)))
+        tr.calls.clear()
+        with pytest.raises(BrokerError, match="giá HOẶC khối lượng"):
+            run(b.modify("E1", price=1351.0, qty=3))
+        assert not [c for c in tr.calls if c["method"] == "PUT"]
+
+    def test_quantity_change_on_unfilled_order_sends_new_total(self):
+        b, tr, *_ = make()
+        run(b.place(order(qty=2)))
+        run(b.modify("E1", qty=3))
+        put = [c for c in tr.calls if c["method"] == "PUT"][0]
+        assert put["json"] == {"quantity": 3}
+
+    def test_quantity_change_on_partially_filled_order_is_refused(self):
+        """Tài liệu: KL mới phải > KL đã khớp ⇒ KL là TỔNG; nhưng orderId đổi (huỷ-đặt) hay giữ nguyên với phái sinh
+        chưa kiểm ⇒ không sửa KL lệnh đã khớp một phần (huỷ rồi đặt lệnh mới)."""
+        b, tr, *_ = make()
+        o = run(b.place(order(qty=3)))
+        tr.fill(o.broker_order_id, 1, 1350.0)
+        run(b.sync())
+        tr.calls.clear()
+        with pytest.raises(BrokerError, match="khớp một phần"):
+            run(b.modify("E1", qty=2))
+        assert not [c for c in tr.calls if c["method"] == "PUT"]
+
+    def test_modify_keeping_same_order_id_does_not_duplicate_leg(self):
+        b, tr, clock, fills, updates, _ = make()
+        tr.modify_in_place = True
+        o = run(b.place(order(qty=2)))
+        tr.fill(o.broker_order_id, 1, 1350.0)
+        run(b.sync())
+        m = run(b.modify("E1", price=1351.0))
+        assert m.broker_order_id == o.broker_order_id and len(b._tracks["E1"].legs) == 1
+        assert m.status is OrderStatus.PARTIALLY_FILLED and m.filled_qty == 1
+        tr.fill(o.broker_order_id, 2, 1350.5)
+        run(b.sync())
+        assert b.order("E1").status is OrderStatus.FILLED and b.order("E1").filled_qty == 2
+        assert [f.qty for f in fills] == [1, 1]
+
+
+def test_pending_close_position_still_counts_as_exposure():
+    """Tài liệu get-positions: status OPEN | PENDING_CLOSE | CLOSED. Chờ đóng vẫn là rủi ro tới khi khớp."""
+    b, tr, *_ = make()
+    tr.deals = [{"id": 1, "symbol": KRX, "side": "NB", "status": "PENDING_CLOSE", "openQuantity": 1,
+                 "costPrice": 1350.0}]
+    assert run(b.positions())[SYM].qty == 1

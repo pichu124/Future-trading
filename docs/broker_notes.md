@@ -82,6 +82,26 @@ Trang hướng dẫn: hdsd.dnse.com.vn → "DNSE LightSpeed API V2"; đăng ký 
 - Đóng vị thế: `POST /positions/{positionId}/close?marketType=…`, đảo: `/positions/{id}/reverse` (SDK 2.4.1).
 - Rate limit (header ví dụ trang place-order): `x-ratelimit-limit`, `x-ratelimit-remaining`, `x-ratelimit-reset`.
 
+### 1.2c Tài liệu chính thức developers.dnse.com.vn — đọc lại 03/12/2026
+Nguồn: trang API (đặc tả OpenAPI nhúng trong trang, giải mã từ bundle — `place-order`, `replace-order`, `cancel-order`,
+`get-orders`, `get-order-detail`, `get-executions`, `get-positions`, `get-instruments`, `get-session`,
+`2-fa-verification`) + hướng dẫn `guide/trading-api/trading_order` + changelog tới 01/12/2026. Ký hiệu như đầu file.
+
+| Mục | Tài liệu nói | Hệ quả / còn phải gọi thật |
+|---|---|---|
+| Danh sách HĐTL | **`GET /market/instruments`** (không phải `/instruments`); `symbol` nay **tuỳ chọn**; `marketId=DVX`, `securityGroupId=FU`, `limit`, `page` → `{data:[{symbol, marketId, securityGroupId, symbolType, listedDate, …}], total, page, pageSize}` ✅ | **ĐÃ SỬA** `fetch_vn30_futures` (đường cũ sẽ 404 ⇒ live từ chối khởi động). Trên dây ❓ — probe chỉ đọc gọi |
+| Phiên giao dịch | `GET /market/trading-session?boardId=G1&tscProdGrpId=FIO` → `tradingSessions[{tradingSessionId (10 ATO, 40 liên tục, 30 ATC, 80 halt, 99 đóng), eventId, time}]` ✅ | chưa dùng; probe đọc để đối chiếu lịch phiên |
+| Sổ lệnh | `GET …/orders` có **`pageIndex` (từ 0) + `pageSize` bắt buộc**, `orderCategory` NORMAL/STOP/OCO, tuỳ chọn `daily`; response kèm `pageIndex, pageSize, totalPages, totalRecords` ✅ | **ĐÃ SỬA** `sync` đọc hết các trang (trước chỉ gửi marketType/orderCategory ⇒ server trả 1 trang mặc định: lệnh mới ở trang sau sẽ bị coi nhầm "không tới sàn" khi đối soát lệnh không rõ). `totalRecords` > số đọc được ⇒ lỗi. pageIndex 0-based trên dây ❓ |
+| `orderStatus` lệnh thường | `pending, pendingNew, new, partiallyFilled, filled, pendingReplace, pendingCancel, canceled, rejected, expired, doneForDay` (hướng dẫn: chữ thường đầu; ví dụ response: `Pending`, `PendingCancel`, `Filled`) ✅ — khớp Sandbox (`Pending/New/Filled`) | chuẩn hoá không phân biệt hoa thường; **sửa lỗi gõ** `donefordday` ⇒ `DoneForDay` giờ là kết thúc (trước bị coi là còn sống) |
+| `averagePrice` | có trong sổ lệnh, chi tiết lệnh, huỷ lệnh, `GET /accounts/{acc}/executions/{orderId}` (kèm `lastPrice/lastQuantity`, `reports[]` từng lần khớp) ✅ — Sandbox thiếu field này | probe production đọc `executions` sau khi huỷ để thấy field thật |
+| Sửa lệnh phái sinh | **mỗi lần chỉ giá HOẶC khối lượng**; KL mới phải **> KL đã khớp** ⇒ KL là **TỔNG**; chỉ LO, trạng thái New/PartiallyFilled, trong phiên liên tục. Cơ sở = huỷ-đặt; phái sinh không nói có đổi orderId ❓ (ví dụ response chỉ có `id`) | **ĐÃ SỬA** adapter: gửi cả giá + KL ⇒ lỗi; sửa KL lệnh đã khớp một phần ⇒ từ chối (huỷ rồi đặt mới — tránh khớp quá số nếu server huỷ-đặt); orderId giữ nguyên ⇒ không thêm leg. Bot hiện không gọi `modify` |
+| Huỷ lệnh | NORMAL: trạng thái PendingNew/New/PartiallyFilled, **trong phiên liên tục**; **huỷ lúc nghỉ trưa ⇒ `PendingCancel`, gửi lên Sở khi vào phiên chiều** ✅; phải đọc lại trạng thái để xác nhận | khớp cách adapter làm (chỉ báo CANCELLED khi sàn báo). Đặt LO lúc nghỉ trưa: tài liệu không nói ❓ |
+| Vị thế | `side` **`NB`/`NS`**; `status` **`OPEN` / `PENDING_CLOSE` / `CLOSED`**; `openQuantity`, `overNightQuantity`, `costPrice`, `breakEvenPrice`, `accumulateQuantity`, `closedQuantity` ✅ | adapter đã nhận NB/NS; **`PENDING_CLOSE` nay tính là còn rủi ro** (trước: báo lỗi) |
+| Trading token | hiệu lực **8 tiếng** ✅✅ (trang Xác thực OTP + SDK 2.4.1) | `trading_token_ttl_seconds: 28800` đúng |
+| **Lệnh STOP** (cơ sở + phái sinh) | `orderCategory=STOP`; body thêm `stopPrice`, `conditionOperator` (`>=`/`<=`), **`durationType=GTD` (chỉ GTD) + `durationDateTime` ISO 8601** ⇒ lệnh sống **qua nhiều phiên tới thời điểm hết hạn** (ví dụ GTD vài ngày–3 tuần) ✅ (tài liệu); `orderType` LO hoặc MTL (MTL `price=0`). Kích hoạt ⇒ hệ thống sinh lệnh NORMAL gửi Sở; chi tiết STOP có `externalOrderId` (0 trước kích hoạt). Trạng thái: `new, activated, cancelled/Canceled, cancelledByRightsEvent, rejected, failed, expired`. Không sửa được; huỷ khi `New`, **không cần trong phiên**. Từ 01/12/2026 WebSocket Order Event có cả STOP/OCO | **trả lời ❓ "có lệnh điều kiện qua API cho phái sinh không": CÓ.** Giữ qua đêm: tài liệu nói CÓ (GTD) — kiểm trên dây bằng `--stop-test` / `--stop-check`. Kích hoạt theo giá nào (khớp cuối?) và độ trễ ❓ |
+| Lệnh OCO (chỉ phái sinh) | chốt lời LO `price` + cắt lỗ `stopPrice`/`stopOrderPrice`; **chỉ `durationType=DAY`** ⇒ **không sống qua đêm** ✅; mỗi lúc chỉ 1 LO trên Sở | dùng được cho intraday; nhiều ngày phải đặt lại mỗi phiên (CLAUDE.md §5b) |
+| Header thời gian | tài liệu ghi `X-Aux-Date` | adapter gửi `date` và production đã nhận (09/11/2026) — giữ |
+
 ### 1.3 REST — endpoint dùng cho bot (đều ký HMAC)
 | Việc | Method + path | Tham số chính |
 |---|---|---|
@@ -95,7 +115,7 @@ Trang hướng dẫn: hdsd.dnse.com.vn → "DNSE LightSpeed API V2"; đăng ký 
 | Chi tiết / sổ lệnh / lịch sử | `GET …/orders/{orderId}`, `GET …/orders`, `GET …/orders/history` | `marketType`, `orderCategory` / `from`,`to` |
 | Vị thế | `GET /accounts/{accountNo}/positions` | `marketType=DERIVATIVE`, `pageSize` |
 | **Đóng vị thế** | `POST /accounts/positions/{positionId}/close` + `trading-token` | `marketType=DERIVATIVE` (hiện chỉ hỗ trợ phái sinh) |
-| Danh sách HĐTL | `GET /instruments` | **`symbol` bắt buộc** (danh sách phân cách dấu phẩy), `marketId=DVX`, `securityGroupId=FU`, `limit`, `page` → `{"data": [{symbol, marketId, securityGroupId, symbolType (VN30F1M/F2M/F1Q/F2Q), listedDate, shortName, name, indexName}], "total"}` ✅ (đặc tả `docs/dnseopenapi-en.yaml` trong repo `dnse-tech/dnse-py`, đọc 08/11/2026; trên dây ❓) — `brokers/dnse.py` `verify_contracts` đối chiếu `symbolType` với lịch đáo hạn của bot |
+| Danh sách HĐTL | `GET /market/instruments` (03/12/2026; bản cũ `/instruments`) | `symbol` (tuỳ chọn từ 03/12/2026; bản cũ: bắt buộc) (danh sách phân cách dấu phẩy), `marketId=DVX`, `securityGroupId=FU`, `limit`, `page` → `{"data": [{symbol, marketId, securityGroupId, symbolType (VN30F1M/F2M/F1Q/F2Q), listedDate, shortName, name, indexName}], "total"}` ✅ (đặc tả `docs/dnseopenapi-en.yaml` trong repo `dnse-tech/dnse-py`, đọc 08/11/2026; trên dây ❓) — `brokers/dnse.py` `verify_contracts` đối chiếu `symbolType` với lịch đáo hạn của bot |
 | Trần/sàn/tham chiếu | `GET /price/{symbol}/secdef` | `boardId=G1` |
 | **Lịch sử khớp lệnh (tick)** | `GET /price/{symbol}/trades` | `boardId=G1`, `from`, `to` (timestamp), `limit` |
 | Khớp gần nhất | `GET /price/{symbol}/trades/latest` | `boardId=G1` |
@@ -252,11 +272,11 @@ Còn ❓ trên dây — downloader **tự kiểm, không đoán** (sai ⇒ báo 
 **Adapter `brokers/dnse.py` quyết định gì khi tài liệu chưa nói (❓ — kiểm bằng `scripts/dnse_trading_probe.py`):**
 | ❓ | Adapter đang làm | Cách chốt |
 |---|---|---|
-| Giá trị `orderStatus` (SDK không liệt kê) | suy từ `fillQuantity/leaveQuantity/canceledQuantity` trước, chuỗi sau; chuỗi lạ ⇒ coi còn sống + log cảnh báo | probe `--uat --order-test` in danh sách chuỗi thấy được |
-| `quantity` khi sửa lệnh là tổng hay phần còn lại | gửi **phần còn lại** (lệnh mới là lệnh riêng — gửi tổng có thể khớp quá số) | probe `--with-modify` trên lệnh đã khớp một phần (UAT) |
-| `side` của deal (`BUY/SELL` hay `NB/NS`) | nhận cả hai; giá trị lạ ⇒ lỗi, không đoán | probe đọc `/positions` |
-| deal `status` khác `OPEN` mà còn `openQuantity` | lỗi, không đoán | như trên |
-| Thời hạn trading token | `trading_token_ttl_seconds` (null ⇒ không chạy live) | hỏi DNSE / đo bằng probe |
+| Giá trị `orderStatus` | ✅ tài liệu 03/12/2026 (§1.2c) + Sandbox; vẫn suy từ khối lượng trước, chuỗi sau | probe `--prod-order-test` in chuỗi production thấy được |
+| `quantity` khi sửa lệnh | ✅ tài liệu: TỔNG (phải > đã khớp); orderId đổi/giữ ❓ ⇒ chỉ sửa KL lệnh CHƯA khớp, không sửa cả giá + KL | `--prod-order-test --with-modify` cho biết orderId đổi hay giữ (sửa giá) |
+| `side` của deal | ✅ tài liệu: `NB`/`NS` (vẫn nhận BUY/SELL) | probe đọc `/positions` khi có vị thế |
+| deal `status` | ✅ tài liệu: OPEN / PENDING_CLOSE (tính là còn rủi ro) / CLOSED; CLOSED mà còn `openQuantity` ⇒ lỗi | như trên |
+| Thời hạn trading token | ✅✅ 8 giờ (`trading_token_ttl_seconds: 28800`) | — |
 | Hạn mức rate limit cho đọc sổ lệnh mỗi giây | `poll_seconds: 1` | header `x-ratelimit-*` probe ghi lại |
 | Sổ lệnh trả cả lệnh đã xong trong ngày? | lệnh đang theo dõi mà vắng ⇒ đọc riêng theo id | probe |
 | Đơn vị `price` phái sinh (điểm) | gửi điểm, bước 0,1 | probe đọc secdef + đặt UAT |
@@ -427,17 +447,20 @@ CLAUDE.md: chỉ bật sau khi DNSE + SSI ổn định ⇒ adapter có sẵn nh�
 5. Sửa lệnh DNSE trả orderId mới ⇒ broker adapter phải cập nhật ánh xạ `client_order_id → broker_order_id` sau mỗi lần sửa.
 6. Dữ liệu backtest thật: DNSE `/price/{symbol}/trades` (tick) và `/price/ohlc` (1 phút), SSI OHLC 1 phút lịch sử ⇒ thêm bước P1.6 tải lịch sử, tốt hơn nhiều so với dữ liệu snapshot import từ dashboard.
 7. Refresh token SSI chỉ dùng MỘT lần ⇒ `SsiTokenManager` (P4.2) bỏ refresh token khỏi bộ nhớ TRƯỚC khi gửi; lỗi mạng giữa chừng ⇒ coi như đã dùng, xin OTP. Token chỉ ở bộ nhớ (không ghi đĩa) ⇒ khởi động lại cần OTP, đổi lại không bao giờ có token cũ trên đĩa để bị gửi lại.
-8. Nghỉ trưa (11:30–13:00) / ATO / ATC: bot KHÔNG gửi MTL đóng và KHÔNG huỷ stop/chốt lời — hoãn tới phiên liên tục kế tiếp (`core/execution.py`, 10/11/2026). ❓ Sở có nhận lệnh LO / lệnh huỷ trong giờ nghỉ trưa không (nếu nhận LO thì có thể xếp hàng đóng sẵn cho 13:00) — chưa xác minh, hiện KHÔNG dựa vào; kiểm bằng UAT trước khi đổi.
+8. Nghỉ trưa (11:30–13:00) / ATO / ATC: bot KHÔNG gửi MTL đóng và KHÔNG huỷ stop/chốt lời — hoãn tới phiên liên tục kế tiếp (`core/execution.py`, 10/11/2026). ✅ (tài liệu DNSE 03/12/2026) lệnh **huỷ** gửi lúc nghỉ trưa được ghi `PendingCancel` và gửi lên Sở khi vào phiên chiều. ❓ Đặt LO lúc nghỉ trưa — tài liệu không nói; hiện KHÔNG dựa vào.
 9. ✅ (11/11/2026, laptop) MỘT cặp khoá mở HAI kết nối feed cùng lúc được: recorder + runner paper chạy song song từ 10:06, recorder vẫn 3.000–5.500 msg/phút, không ngắt; runner feed khoẻ. (Câu hỏi gốc: DNSE có cho MỘT cặp khoá API mở HAI kết nối feed cùng lúc không (recorder + runner paper cùng chạy trên laptop).
    Chưa xác minh — kiểm ngày đầu chạy paper: cả hai log có tick liên tục, không bị ngắt/từ chối. Không được ⇒
    cho runner tự ghi tick (một kết nối) thay vì chạy recorder riêng.)
 
 ## 4. Việc cần người dùng xác nhận khi đăng ký API
-- [ ] DNSE: base URL production, thời hạn trading token, hạn mức rate limit, có kênh sổ lệnh nhiều bước giá không.
+- [ ] DNSE: hạn mức rate limit (header thấy: nhóm /accounts 100.000, /price 10.000 — đơn vị thời gian ❓), có kênh sổ lệnh nhiều bước giá không. (Base URL production ✅ 09/11; token 8 giờ ✅✅.)
 - [ ] DNSE/SSI: lịch sử tick/OHLC của hợp đồng đã đáo hạn lùi được bao xa.
 - [ ] SSI: mã hợp đồng nhận khi đặt lệnh (KRX hay VN30FYYMM), đơn vị giá phái sinh.
 - [ ] Biểu phí phái sinh hiện hành (môi giới, sở, VSDC) để điền `fees.*`.
-- [ ] ❓ DNSE/SSI có lệnh điều kiện (stop / stop-limit) cho phái sinh qua API không? Danh sách
+- [x] DNSE: CÓ lệnh STOP (GTD, nhiều phiên) và OCO (DAY) cho phái sinh qua API (tài liệu 03/12/2026, §1.2c); giữ qua
+  đêm kiểm trên dây bằng `dnse_trading_probe.py --stop-test` → `--stop-check`. Chuyển stop sang phía DNSE = module riêng
+  (cần người dùng đồng ý). SSI: chưa kiểm.
+- [ ] (cũ) ❓ DNSE/SSI có lệnh điều kiện (stop / stop-limit) cho phái sinh qua API không? Danh sách
   `orderType` ở §1.3 và §2.3 **không có** stop ⇒ hiện giả định bot phải tự giữ stop (theo dõi giá
   rồi gửi MTL). **DNSE (P4.1):** adapter giữ `OrderType.STOP` ở bot (`broker_order_id = "local:…"`,
   trạng thái PENDING ⇒ risk coi là stop đã xác nhận), tick chạm giá ⇒ gửi MTL cùng client id; phòng

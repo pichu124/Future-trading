@@ -1489,3 +1489,28 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
   - chỉ số trước 05/2020 chỉ có một nguồn;
   - giá trị hợp lý chưa tính bằng lãi suất và cổ tức thật (❓);
   - API Entrade công khai, không có tài liệu, có thể đổi.
+
+## 2026-12-03 — DNSE: đối chiếu tài liệu chính thức mới + thăm dò production (đặt-huỷ lệnh không khớp được, lệnh STOP qua đêm)
+
+- Đọc lại developers.dnse.com.vn (đặc tả OpenAPI nhúng trong trang + hướng dẫn đặt lệnh + changelog tới 01/12/2026),
+  ghi `docs/broker_notes.md` §1.2c. Trả lời ❓ lớn: **DNSE CÓ lệnh STOP cho phái sinh qua API, hiệu lực GTD nhiều phiên**
+  (theo tài liệu); OCO chỉ DAY. Token 8 giờ ✅✅. Huỷ lúc nghỉ trưa ⇒ `PendingCancel`, gửi Sở lúc 13:00.
+- **Sửa adapter `brokers/dnse.py` theo tài liệu** (test viết trước, mỗi test đều đỏ trước khi sửa):
+  - danh sách hợp đồng `GET /market/instruments` (đường cũ `/instruments` sẽ 404 ⇒ live từ chối khởi động);
+  - sổ lệnh đọc hết các trang `pageIndex`/`pageSize` (trước chỉ trang mặc định ⇒ lệnh mới ở trang sau bị coi nhầm
+    "không tới sàn" khi đối soát lệnh không rõ — nguy cơ lệnh mồ côi); `totalRecords` > số đọc ⇒ lỗi;
+  - `DoneForDay` là trạng thái kết thúc (lỗi gõ `donefordday` cũ);
+  - sửa lệnh phái sinh: không gửi cả giá + KL; không sửa KL lệnh đã khớp một phần; orderId giữ nguyên ⇒ không thêm leg;
+  - vị thế `PENDING_CLOSE` tính là còn rủi ro (trước báo lỗi).
+- `scripts/dnse_trading_probe.py`:
+  - chỉ đọc thêm: `/market/instruments`, `/market/trading-session`, sổ lệnh STOP/OCO, phân trang;
+  - `--prod-order-test` (tiền thật): 1 HĐ LO mua GIÁ SÀN → [sửa +0,1] → huỷ ngay → đọc `executions`; chỉ chạy khi
+    TRADING_MODE=live + `--live` + phiên liên tục còn ≥ 10 phút + gõ câu xác nhận; lỗi giữa chừng vẫn cố huỷ;
+  - `--stop-test` / `--stop-check`: STOP mua kích hoạt ở GIÁ TRẦN, LO ở GIÁ SÀN (kích hoạt cũng không khớp), GTD tới
+    14:30 phiên sau ⇒ sáng hôm sau đọc trạng thái (còn `New` = sống qua đêm) rồi huỷ.
+  - Công cụ kiểm tay, KHÔNG qua risk_manager (1 HĐ, giá không khớp được, huỷ ngay).
+- `python -m pytest -q`: 2074 passed.
+- Rủi ro / giả định còn lại: chưa gọi thật ⇒ `api_verified` vẫn `false`. Chờ laptop chạy: chuỗi `orderStatus` production,
+  orderId khi sửa, `averagePrice` trên dây, pageIndex 0-based, `/market/instruments` trên dây, STOP qua đêm. Đặt LO lúc
+  nghỉ trưa ❓. Hạn mức rate limit theo thời gian ❓. SSI: chưa kiểm lệnh điều kiện. Chuyển stop sang phía DNSE = module
+  riêng, cần người dùng đồng ý.
