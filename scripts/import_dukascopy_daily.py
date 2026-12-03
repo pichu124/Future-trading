@@ -7,7 +7,9 @@
   giây từ 00:00 UTC ngày 01/01, open, close, low, high (số nguyên ÷ hệ số), volume float). Kiểm 03/12/2026: file có MỌI
   ngày lịch (cuối tuần là nến phẳng volume 0) ⇒ bỏ thứ Bảy, Chủ nhật và ngày cả hai phía volume 0 (đăng ký #13).
 - Máy chủ hay trả trang HTML "503" ⇒ coi là lỗi, thử lại có nghỉ; hết lượt thì KHÔNG ghi gì cho năm đó và báo.
-- Raw lưu `<out>/raw_day/<SYM>/<YYYY>_<SIDE>.bi5` (năm hiện tại luôn tải lại vì còn đang chạy).
+- Năm hiện tại chưa có file năm (404) ⇒ ghép từ nến GIỜ theo tháng (`<YYYY>/<MM từ 0>/…_candles_hour_1.bi5`) và nến PHÚT
+  từng ngày cho tháng chưa có file giờ (`<YYYY>/<MM từ 0>/<DD>/…_candles_min_1.bi5`); chỉ lấy ngày UTC đã đóng.
+- Raw lưu `<out>/raw_day/<SYM>/…` (file năm của năm nay và năm trước luôn tải lại; file rỗng gần đây không lưu).
 - Kết quả: `<out>/daily/<SYM>.parquet` — date, open/high/low/close (giá giữa), bid_open, ask_open, bid_close, ask_close,
   spread_open, spread_close, lp_volume. Kèm báo cáo ngày nhảy giá > 8 σ (CFD dầu có thể nhảy ở ngày roll) — chỉ báo,
   không tự sửa (đăng ký #13).
@@ -20,7 +22,7 @@ import struct
 import sys
 import time
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
@@ -65,6 +67,16 @@ def year_url(code: str, year: int, side: str) -> str:
     return f"{BASE}/{code}/{year:04d}/{side}_candles_day_1.bi5"
 
 
+def month_url(code: str, year: int, month0: int, side: str) -> str:
+    """Nến GIỜ một tháng; tháng đánh số từ 0 (00 = tháng 1)."""
+    return f"{BASE}/{code}/{year:04d}/{month0:02d}/{side}_candles_hour_1.bi5"
+
+
+def day_url(code: str, year: int, month0: int, day: int, side: str) -> str:
+    """Nến PHÚT một ngày; tháng từ 0, ngày từ 1."""
+    return f"{BASE}/{code}/{year:04d}/{month0:02d}/{day:02d}/{side}_candles_min_1.bi5"
+
+
 def http_fetch(url: str, timeout: float = 60.0) -> bytes:
     """GET một lần. 404 ⇒ b"" (năm chưa có dữ liệu). Lỗi mạng ⇒ OSError."""
     import requests
@@ -84,42 +96,64 @@ def http_fetch(url: str, timeout: float = 60.0) -> bytes:
 OHLC_TOL = 0.005      # open/close lệch ra ngoài [low, high] ≤ 0,5 % giá ⇒ nới high/low và đếm; lớn hơn ⇒ bỏ ngày, đếm
 
 
-def decode_year(blob: bytes, year: int, symbol: str, stats: Optional[dict] = None) -> list[tuple]:
-    """⇒ [(date, open, high, low, close, volume)]. File rỗng ⇒ []. Trang lỗi / sai hệ số ⇒ DataError.
-
-    Dữ liệu thật có nến lệch nhỏ (kiểm 03/12/2026: AUDUSD 2003 có close thấp hơn low 1 pip) ⇒ nới high/low cho bao
-    open/close, đếm vào `stats["ohlc_widened"]`. Lệch lớn (AUDUSD 2003: open cao hơn high 1,4 %) ⇒ không biết giá nào
-    đúng ⇒ BỎ ngày đó (P&L dồn sang phiên sau theo đóng→đóng), đếm vào `stats["ohlc_dropped"]` và in ra."""
+def _decode(blob: bytes, base: date, symbol: str, stats: Optional[dict], label: str) -> list[tuple]:
+    """Giải nén + kiểm từng bản ghi ⇒ [(giây từ `base`, open, high, low, close, volume)]."""
     if not blob:
         return []
     inst = UNIVERSE[symbol]
     try:
         raw = lzma.decompress(blob)
     except lzma.LZMAError as e:
-        raise DataError(f"{symbol} {year}: không giải nén được ({e}) — máy chủ trả trang lỗi?") from e
+        raise DataError(f"{symbol} {label}: không giải nén được ({e}) — máy chủ trả trang lỗi?") from e
     if len(raw) % RECORD.size:
-        raise DataError(f"{symbol} {year}: {len(raw)} byte không chia hết {RECORD.size}")
+        raise DataError(f"{symbol} {label}: {len(raw)} byte không chia hết {RECORD.size}")
     lo_ok, hi_ok = inst.sane
-    d0 = date(year, 1, 1)
     out = []
     for sec, o_i, c_i, l_i, h_i, v in RECORD.iter_unpack(raw):
-        if sec % 86400:
-            raise DataError(f"{symbol} {year}: mốc {sec}s không tròn ngày — định dạng khác giả định")
         o, c, low, high = o_i / inst.divisor, c_i / inst.divisor, l_i / inst.divisor, h_i / inst.divisor
         if v > 0 and not (lo_ok <= low and high <= hi_ok):
-            raise DataError(f"{symbol} {year}: giá {low}–{high} ngoài [{lo_ok}, {hi_ok}] — sai hệ số chia?")
+            raise DataError(f"{symbol} {label}: giá {low}–{high} ngoài [{lo_ok}, {hi_ok}] — sai hệ số chia?")
         if not (low <= min(o, c) and max(o, c) <= high):
             gap = max(low - min(o, c), max(o, c) - high)
             if low > high or gap > OHLC_TOL * max(abs(c), 1e-12):
-                if stats is not None:                                   # nến hỏng nặng ⇒ BỎ ngày đó, đếm, báo
+                if stats is not None:                                   # nến hỏng nặng ⇒ BỎ, đếm, báo
                     stats["ohlc_dropped"] = stats.get("ohlc_dropped", 0) + 1
-                    stats.setdefault("dropped_days", []).append(d0 + timedelta(days=sec // 86400))
+                    stats.setdefault("dropped_days", []).append(base + timedelta(days=sec // 86400))
                 continue
             low, high = min(low, o, c), max(high, o, c)
             if stats is not None:
                 stats["ohlc_widened"] = stats.get("ohlc_widened", 0) + 1
-        out.append((d0 + timedelta(days=sec // 86400), o, high, low, c, float(v)))
+        out.append((sec, o, high, low, c, float(v)))
     return out
+
+
+def decode_year(blob: bytes, year: int, symbol: str, stats: Optional[dict] = None) -> list[tuple]:
+    """⇒ [(date, open, high, low, close, volume)]. File rỗng ⇒ []. Trang lỗi / sai hệ số ⇒ DataError.
+
+    Dữ liệu thật có nến lệch nhỏ (kiểm 03/12/2026: AUDUSD 2003 có close thấp hơn low 1 pip) ⇒ nới high/low cho bao
+    open/close, đếm vào `stats["ohlc_widened"]`. Lệch lớn (AUDUSD 2003: open cao hơn high 1,4 %) ⇒ không biết giá nào
+    đúng ⇒ BỎ ngày đó (P&L dồn sang phiên sau theo đóng→đóng), đếm vào `stats["ohlc_dropped"]` và in ra."""
+    d0 = date(year, 1, 1)
+    out = []
+    for sec, o, high, low, c, v in _decode(blob, d0, symbol, stats, str(year)):
+        if sec % 86400:
+            raise DataError(f"{symbol} {year}: mốc {sec}s không tròn ngày — định dạng khác giả định")
+        out.append((d0 + timedelta(days=sec // 86400), o, high, low, c, v))
+    return out
+
+
+def decode_intraday(blob: bytes, start: date, symbol: str, stats: Optional[dict] = None) -> list[tuple]:
+    """Nến giờ (giây từ đầu tháng) hoặc phút (giây từ đầu ngày) ⇒ gộp theo NGÀY UTC như file năm:
+    open đầu, high max, low min, close cuối, volume cộng. Kiểm 03/12/2026: khớp file năm 2025 (EURUSD 06/2025)."""
+    days: dict[date, list] = {}
+    for sec, o, high, low, c, v in sorted(_decode(blob, start, symbol, stats, str(start))):
+        d = start + timedelta(days=sec // 86400)
+        a = days.get(d)
+        if a is None:
+            days[d] = [o, high, low, c, v]
+        else:
+            a[1], a[2], a[3], a[4] = max(a[1], high), min(a[2], low), c, a[4] + v
+    return [(d, *days[d]) for d in sorted(days)]
 
 
 def merge_sides(bid: Sequence[tuple], ask: Sequence[tuple], symbol: str,
@@ -164,37 +198,71 @@ def jump_report(df: pd.DataFrame, k_sigma: float = 8.0) -> list[dict]:
 
 # -------------------------------------------------------------------- download ----
 
-def fetch_year(symbol: str, year: int, side: str, raw: Path, fetch: Callable[[str], bytes],
-               sleep: Callable[[float], None], tries: int = 5, refresh: bool = False,
-               stats: Optional[dict] = None) -> list[tuple]:
+def fetch_cached(url: str, path: Path, decode: Callable[[bytes], list], fetch: Callable[[str], bytes],
+                 sleep: Callable[[float], None], tries: int = 5, refresh: bool = False,
+                 cache_empty: bool = True) -> list[tuple]:
+    """Đọc cache nếu có; không thì tải (thử lại khi lỗi mạng / trang lỗi), giải mã, rồi mới ghi cache.
+    `cache_empty=False`: kết quả rỗng (404) không ghi — dữ liệu gần đây có thể chưa được công bố."""
     from utils.atomic_io import write_bytes_atomic
-    path = raw / symbol / f"{year:04d}_{side}.bi5"
     if path.exists() and not refresh:
-        return decode_year(path.read_bytes(), year, symbol, stats)
+        return decode(path.read_bytes())
     last: Exception | None = None
     for k in range(tries):
         try:
-            b = fetch(year_url(UNIVERSE[symbol].code, year, side))
-            rows = decode_year(b, year, symbol, stats)
-            write_bytes_atomic(b, path)
+            b = fetch(url)
+            rows = decode(b)
+            if b or cache_empty:
+                write_bytes_atomic(b, path)
             return rows
         except (OSError, DataError) as e:
             last = e
             if isinstance(e, DataError) and "giải nén" not in str(e):
                 raise                                          # dữ liệu sai thật (không phải máy chủ bận) ⇒ dừng
             sleep(3 * (k + 1))
-    raise OSError(f"{symbol} {year} {side}: hết {tries} lượt — {last}")
+    raise OSError(f"{url}: hết {tries} lượt — {last}")
+
+
+def fetch_year(symbol: str, year: int, side: str, raw: Path, fetch: Callable[[str], bytes],
+               sleep: Callable[[float], None], tries: int = 5, refresh: bool = False,
+               stats: Optional[dict] = None) -> list[tuple]:
+    return fetch_cached(year_url(UNIVERSE[symbol].code, year, side), raw / symbol / f"{year:04d}_{side}.bi5",
+                        lambda b: decode_year(b, year, symbol, stats), fetch, sleep, tries, refresh)
+
+
+def fetch_recent_year(symbol: str, year: int, side: str, raw: Path, fetch: Callable[[str], bytes],
+                      sleep: Callable[[float], None], today: date, stats: Optional[dict] = None) -> list[tuple]:
+    """Năm chưa có file năm: tháng đã đóng ⇒ nến giờ; tháng chưa có file giờ ⇒ nến phút từng ngày đã đóng (< today)."""
+    code, rows = UNIVERSE[symbol].code, []
+    for m0 in range(12):
+        first = date(year, m0 + 1, 1)
+        if first >= today:
+            break
+        nxt = date(year + (m0 == 11), 1 if m0 == 11 else m0 + 2, 1)
+        got = fetch_cached(month_url(code, year, m0, side), raw / symbol / f"{year:04d}_{m0 + 1:02d}_{side}_hour.bi5",
+                           lambda b: decode_intraday(b, first, symbol, stats), fetch, sleep,
+                           refresh=False, cache_empty=False) if nxt <= today else []
+        if not got:
+            d = first
+            while d < min(nxt, today):
+                got += fetch_cached(day_url(code, year, m0, d.day, side),
+                                    raw / symbol / f"{d.isoformat()}_{side}_min.bi5",
+                                    lambda b, d=d: decode_intraday(b, d, symbol, stats), fetch, sleep,
+                                    cache_empty=False)
+                d += timedelta(days=1)
+        rows += got
+    return rows
 
 
 def main(argv: Optional[Sequence[str]] = None, fetch: Callable[[str], bytes] = http_fetch,
-         sleep: Callable[[float], None] = time.sleep) -> int:
+         sleep: Callable[[float], None] = time.sleep, today: Optional[date] = None) -> int:
     from utils.atomic_io import write_dataframe_atomic
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--symbols", nargs="*", default=list(UNIVERSE))
     ap.add_argument("--from-year", type=int, default=None)
-    ap.add_argument("--to-year", type=int, default=date.today().year)
+    ap.add_argument("--to-year", type=int, default=None)
     ap.add_argument("--out", default=None, help="mặc định data/ext/dukascopy")
     a = ap.parse_args(argv)
+    today = today or datetime.now(timezone.utc).date()                 # ngày UTC: hôm nay chưa đóng ⇒ không lấy
     out = Path(a.out) if a.out else Path(__file__).resolve().parent.parent / "data" / "ext" / "dukascopy"
     raw = out / "raw_day"
     status = 0
@@ -203,10 +271,16 @@ def main(argv: Optional[Sequence[str]] = None, fetch: Callable[[str], bytes] = h
             print(f"❌ {sym}: ngoài rổ đăng ký #13")
             return 2
         frames, stats, failed = [], {}, []
-        for y in range(a.from_year or UNIVERSE[sym].first_year, a.to_year + 1):
+        for y in range(a.from_year or UNIVERSE[sym].first_year, (a.to_year or today.year) + 1):
             try:
-                sides = [fetch_year(sym, y, s, raw, fetch, sleep, refresh=(y == date.today().year), stats=stats)
-                         for s in SIDES]
+                sides = []
+                for side in SIDES:
+                    cached = raw / sym / f"{y:04d}_{side}.bi5"
+                    fresh = y >= today.year - 1 and (not cached.exists() or cached.stat().st_size == 0)
+                    rows = fetch_year(sym, y, side, raw, fetch, sleep, refresh=fresh, stats=stats)
+                    if not rows and y >= today.year - 1:               # năm hiện tại (hoặc vừa qua, chưa công bố)
+                        rows = fetch_recent_year(sym, y, side, raw, fetch, sleep, today, stats)
+                    sides.append(rows)
             except OSError as e:
                 failed.append(str(e))
                 continue

@@ -114,3 +114,45 @@ def test_tiny_ohlc_inconsistency_is_widened_and_counted():
     rows = D.decode_year(blob([(0, 0.5911, 0.5874, 0.5875, 0.5931, 1.0)]), 2020, "AUDUSD", stats)
     assert rows[0][3] == pytest.approx(0.5874) and rows[0][4] == pytest.approx(0.5874)
     assert stats["ohlc_widened"] == 1
+
+
+# ---- năm hiện tại: chưa có file năm ⇒ ghép từ nến GIỜ theo tháng (tháng đánh số từ 0) + nến PHÚT cho tháng đang chạy.
+# Kiểm 03/12/2026: EURUSD/2026/BID_candles_day_1 404; …/2026/10/BID_candles_hour_1 (tháng 11) 200;
+# …/2026/11/BID_candles_hour_1 (tháng 12) 404; …/2026/11/01/BID_candles_min_1 (01/12) 200. Gộp nến giờ 06/2025 theo
+# ngày UTC khớp đúng open/close/volume của file năm 2025.
+
+def test_month_and_day_urls_are_zero_based_months():
+    assert D.month_url("EURUSD", 2026, 10, "BID") == \
+        "https://datafeed.dukascopy.com/datafeed/EURUSD/2026/10/BID_candles_hour_1.bi5"
+    assert D.day_url("EURUSD", 2026, 11, 1, "ASK") == \
+        "https://datafeed.dukascopy.com/datafeed/EURUSD/2026/11/01/ASK_candles_min_1.bi5"
+
+
+def test_aggregate_days_from_hour_records():
+    b = lzma.compress(b"".join(REC.pack(h * 3600, 110000 + h, 110001 + h, 109990 + h, 110020 + h, 1.0)
+                               for h in range(48)), format=lzma.FORMAT_ALONE)
+    rows = D.decode_intraday(b, date(2026, 1, 1), "EURUSD")
+    assert [r[0] for r in rows] == [date(2026, 1, 1), date(2026, 1, 2)]
+    d1 = rows[0]
+    assert d1[1:] == pytest.approx((1.1, 1.10043, 1.0999, 1.10024, 24.0))              # o, h, l, c, vol
+
+
+def test_current_year_built_from_hour_months_and_minute_days(tmp_path):
+    def fetch(url):
+        add = 0.0002 if "/ASK_" in url else 0.0
+        p = round((1.1 + add) * 100000)
+        if url.endswith("_candles_day_1.bi5"):
+            return b""                                                                  # 404: chưa có file năm
+        if url.endswith("_candles_hour_1.bi5"):
+            m0 = int(url.split("/")[-2])
+            if m0 >= 2:
+                return b""                                                              # tháng 3 chưa đóng
+            n = 31 if m0 == 0 else 28
+            return lzma.compress(b"".join(REC.pack(h * 3600, p, p, p - 100, p + 100, 1.0) for h in range(24 * n)),
+                                 format=lzma.FORMAT_ALONE)
+        return lzma.compress(b"".join(REC.pack(m * 60, p, p, p - 50, p + 50, 1.0) for m in range(1440)),
+                             format=lzma.FORMAT_ALONE)
+    assert D.main(["--symbols", "EURUSD", "--from-year", "2026", "--to-year", "2026", "--out", str(tmp_path)],
+                  fetch=fetch, today=date(2026, 3, 4)) == 0
+    df = pd.read_parquet(tmp_path / "daily" / "EURUSD.parquet")
+    assert len(df) == 22 + 20 + 2 and df["date"].max() == date(2026, 3, 3)            # hôm nay (04/03) chưa đóng
