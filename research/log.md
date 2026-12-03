@@ -848,3 +848,15 @@ lệch về phía chiều vừa chạy (≤ nửa spread ~0,1 điểm, thiên v�
   nếu qua, P2 chỉ bắt được lợi thế ≥ 2,3 lần chi phí 0,87. Muốn đo vẫn được, nhưng phải là quyết định riêng của người dùng
   (như tiền lệ #10–#12 đăng ký dù lực thấp), ghi tại đây TRƯỚC khi chạy, và tính `n_trials` = 13.
 - `strategy/signals.py:extreme_move` giữ lại (có test) cho trường hợp đó; chưa đo trên dữ liệu thật nào.
+
+### Kết quả P3 (03/12/2026, laptop `D:\Future-trading`, nến SSI `data\ssi\ohlc1m`) ⇒ GIỮ ADR10
+
+- 319 phiên có biên độ; 237 ngày đánh giá (19/11/2025 → 11/11/2026; trước đó dùng làm lịch sử cho HAR ≥ 60 cặp).
+- QLIKE TB: ADR10 0,0917 · EWMA10 0,0922 (p 0,61, mô tả) · HAR 0,0966 (p một phía 0,82). Sai số bình phương: 181,5 /
+  180,6 / 191,6. ⇒ **GIỮ ADR10** theo luật chốt trước (HAR còn TỆ hơn, không chỉ "không tốt hơn có ý nghĩa").
+- Hệ số HAR toàn mẫu (chỉ để hiểu): b0 11,79; R(t) 0,03; TB5 0,53; TB22 0,07 ⇒ biên độ có độ bền vừa phải (tổng ~0,63),
+  nằm ở tuần gần nhất chứ không ở ngày hôm qua; trung bình 10 phiên đã nắm gần hết phần này.
+- Mô tả (không kết luận): tercile dự báo HAR xếp đúng thứ tự biên độ thực (24,9 / 30,0 / 34,9 điểm) nhưng bị nén so với
+  dự báo (nhóm cao dự báo 35,5–50,7, thực 34,9 ⇒ biên độ quay về trung bình mạnh hơn mô hình nghĩ); chi phí / biên độ
+  3,48 % / 2,89 % / 2,48 %. Lớp biên độ low/normal/high: Brier HAR 0,6643 vs tần suất nền 0,6679 ⇒ gần như không có kỹ năng.
+- Dùng kết quả: các chiến lược đăng ký sau tiếp tục dùng ADR10. Không có bộ lọc ngày nào được rút ra từ bảng tercile.

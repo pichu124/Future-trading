@@ -26,7 +26,8 @@
 - Test viết trước (+14). Phát hiện khi test: với chuỗi iid HAR VẪN thắng ADR10 vì hồi quy dài hạn ước lượng mức trung
   bình ổn hơn TB 10 phiên ⇒ "HAR thắng" chưa chắc nhờ độ bền biên độ; báo cáo in hệ số R(t)/TB5/TB22 để phân biệt.
   Luật kết luận không đổi. Cả bộ: 1.954 test đạt.
-- Chưa chạy trên dữ liệu thật (máy cloud không có nến) — chạy trên laptop/desktop.
+- Kết quả laptop 03/12/2026 (nến SSI, 237 ngày đánh giá): QLIKE ADR10 0,0917 · EWMA 0,0922 · HAR 0,0966 (p 0,82) ⇒
+  **GIỮ ADR10**. Chi tiết `research/log.md`.
 
 ## 2026-12-03 — Quét arXiv tuần + chẩn đoán tương quan agent cho regime shadow
 
