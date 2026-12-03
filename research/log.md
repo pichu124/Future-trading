@@ -773,3 +773,20 @@ với `single` ⇒ rủi ro y hệt. Thêm vào `scripts/score_regime_calls.py` 
 người dự báo hiệu dụng 2/(1+ρ), khoảng cách debate–single, khoảng cách debate–climatology, thiên lệch TB từng lớp.
 Thêm ngày 03/12/2026, TRƯỚC khi có cửa sổ kết luận 60 phiên; luật kết luận đăng ký 16/11/2026 KHÔNG đổi (vẫn: Brier
 debate < cả climatology lẫn markov và p sign-flip < ngưỡng). Chẩn đoán không được dùng để cứu một kết luận âm.
+
+## 2026-12-03 — P3: dự báo biên độ ngày (HAR / EWMA so với ADR10) — luật CHỐT TRƯỚC khi chạy trên dữ liệu thật
+
+Bài toán DỰ BÁO thuần (không phải tín hiệu giao dịch ⇒ `n_trials` không đổi, 12). Câu hỏi: có dự báo nào đoán biên độ
+(đỉnh − đáy, phiên 09:00–14:45, HĐ bot giao dịch ngày đó) của ngày mai tốt hơn ADR10 (TB 10 phiên trước — thước đo đang
+dùng trong mọi chiến lược) không. Gợi ý từ arXiv 2611.38494 (tuyến tính thắng XGBoost) và quét tài liệu 03/12/2026.
+
+- Ứng viên (cố định, không dò tham số): ADR10; EWMA span 10 (α = 2/11); HAR mức: R(t+1) = b0 + b1·R(t) + b5·TB5(t) +
+  b22·TB22(t), OLS cửa sổ MỞ RỘNG ước lượng lại mỗi ngày chỉ trên các cặp đã biết, cần ≥ 60 cặp.
+- Mất mát chính: QLIKE = y/f − ln(y/f) − 1 (phụ: sai số bình phương). Ngày đánh giá: mọi ngày cả ba dự báo cùng có.
+- Kết luận: **HAR TỐT HƠN ADR10** ⇔ n ≥ 100 ngày VÀ QLIKE TB của HAR < ADR10 VÀ Diebold–Mariano một phía (HAC, độ trễ 5)
+  p < 0,05. n < 100 ⇒ CHƯA ĐỦ; còn lại ⇒ GIỮ ADR10. EWMA và các bảng khác chỉ mô tả.
+- Mô tả thêm (không kết luận): biên độ thực tế + chi phí/biên độ theo tercile dự báo HAR; xác suất lớp biên độ
+  low/normal/high (ngưỡng 0,8 / 1,2 × ADR10) suy từ HAR + phân phối phần dư quá khứ, Brier so với tần suất nền.
+- Dữ liệu: nến 1 phút SSI (`data/ssi/ohlc1m`, từ 07/2025) và/hoặc DNSE (`data/history/ohlc1m`). Dùng kết quả: nếu
+  HAR TỐT HƠN thì CHỈ các chiến lược ĐĂNG KÝ SAU này được chọn HAR thay ADR10 (quyết trước khi chạy); không áp ngược
+  vào #1–#11 đã thất bại.
