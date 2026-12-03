@@ -100,3 +100,34 @@ giây (HFT, đặt máy cạnh sàn).
 - **Giữ:** Bonferroni (FWER) thay vì FDR; sign-flip trên điểm ngày; cổng lực; IS → OOS đúng một lần; giai đoạn đo tín hiệu.
   Không thêm Deflated Sharpe / PBO (không có quét tham số).
 - **Năm luật đề xuất:** xem `research/log.md`, mục 03/12/2026 "Tổng quan tài liệu sâu". Đã duyệt, CÓ HIỆU LỰC từ 03/12/2026 (mục "Luật phương pháp 03/12/2026").
+
+## Vòng 2 (03/12/2026) — rà có hệ thống qua OpenAlex (chỉ đọc; `n_trials` giữ 12)
+
+**Vì sao vòng 1 chỉ có ~45 bài:** khi đó mạng chỉ cho vào arXiv. Vòng 2 mở thêm OpenAlex (có tóm tắt cả bài tạp chí / SSRN)
+và một số kho bài mở.
+
+**Quy trình:**
+- 40 truy vấn ⇒ **5.517 bài**, trong đó 4.684 có tóm tắt.
+- Lọc từ khoá intraday / vi cấu trúc ⇒ **1.067 bài**, phân bố: 1980s 6, 1990s 44, 2000s 140, 2010s 437, 2020s 440.
+- 4 agent đọc hết 1.067 tóm tắt ⇒ 168 bài có nhãn: A 95 (hiệu ứng có thể giao dịch), B 62 (phản bác / chết sau phí),
+  C 11 (phương pháp). Không bài A nào nêu độ lớn ≥ 2 điểm/lượt ngay trong tóm tắt.
+- 14 bài mạnh nhất được đọc toàn văn (✔) hoặc chỉ tóm tắt (tt), vì ScienceDirect, doi.org, SSRN vẫn chặn.
+- Danh mục: `research/papers_intraday_2026-12.csv`.
+
+| Bài | Kết luận | Lý do chính |
+|---|---|---|
+| Hiệu ứng đáo hạn VN30F (IJFS 2022) ✔ | LOẠI | 35 kỳ, dữ liệu ngày. −0,13 % chỉ có ý nghĩa trong EGARCH; OLS −0,045 % (t −0,43); so với thứ Năm thường vốn đã −8 bp. Giá thanh toán khi đó = một giá ATC, nay là trung bình 30 phút cắt cực trị ⇒ cơ chế cũ không còn |
+| EURO STOXX 50 ngày đáo hạn (tt) | LOẠI | Không có độ lớn; ~12 sự kiện/năm; trái luật không giao dịch ngày đáo hạn |
+| Cushing–Madhavan, chi phí lệnh đóng cửa (tt) | LOẠI | VN không công bố mất cân bằng ATC |
+| Ấn Độ, đấu giá đóng cửa (tt) | LOẠI | 25 ngày; theo từng mã; ở mức chỉ số trùng #7 |
+| Drift burst (Christensen–Oomen–Renò) ✔ | LOẠI | ES: hồi +8 bp (≈ 1,4 điểm) sau burst âm, −5,4 bp sau burst dương, mid-quote, không phí. Cùng bản chất P2 (đã trượt lực). Nhóm con 13–17 bp được chọn sau khi xem |
+| Osler, stop-loss ở số tròn ✔ | LOẠI làm tín hiệu | Chênh 0,3–1,3 bp ≈ 0,06–0,2 điểm; nhóm "xuyên" xác định bằng giá tương lai. Chỉ dùng cho đặt stop: không đặt ngay sau mức x0/x5 |
+| Nam châm biên giá (Thái), BM&F (Brazil), Das 2026 ✔/tt | LOẠI | 12 tháng gần nhất VN30 chỉ 1 ngày dao động ≥ 5 % (09/03/2026, đáy −6,87 %) ⇒ không đủ sự kiện |
+| Độ rộng tăng/giảm đầu phiên (Zhang–Lin–Zhang) (tt) | THEO DÕI, ưu tiên thấp | TQ: mua–bán 14,45 bp/ngày ≈ 2,6 điểm trước phí, không phí, không trên HĐ. Cần tự ghi độ rộng VN30 theo phút ~6 tháng; 30 mã ⇒ thô |
+| S&P 500 đêm trước → futures Nikkei (tt) | THEO DÕI, ưu tiên thấp | Phần 30 phút đầu ở VN ≈ #6 (lấp gap). Phần "theo S&P ở 30 phút cuối" là biến mới, kiểm được trên nến 1 phút sẵn có. Chưa có độ lớn |
+| T+1 Trung Quốc (Qiao–Dam) (tt) | LOẠI | Hiệu ứng ở giá mở cổ phiếu; phần còn lại thuộc basis (#8/#12) |
+| Feedback trading, nhà đầu tư cá nhân trên phái sinh (tt) | LOẠI | Không có tín hiệu; chỉ xác nhận nhà đầu tư cá nhân lỗ vì spread / thời điểm |
+
+**Kết luận vòng 2:** vẫn không có giả thuyết đủ điều kiện. Ứng viên duy nhất kiểm được ngay là "S&P 500 đêm trước → VN30F
+14:00–14:25", nhưng chưa có độ lớn. Nếu muốn thử thì là lần thử #13: phải đăng ký trước, qua cổng lực, và theo
+luật 03/12/2026. Chưa đề xuất đăng ký.

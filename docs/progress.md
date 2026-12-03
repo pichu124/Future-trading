@@ -1,5 +1,11 @@
 # Tiến độ
 
+## 2026-12-03 — Tổng quan tài liệu vòng 2 (OpenAlex, chỉ đọc)
+
+- Mở OpenAlex và các kho bài mở cho môi trường. 5.517 bài ⇒ 1.067 tóm tắt intraday được đọc hết ⇒ 168 bài có nhãn ⇒ 14 bài đọc sâu.
+- Danh mục: `research/papers_intraday_2026-12.csv`. Tổng hợp: `research/literature_review_2026-12.md`, mục "Vòng 2".
+- Không có giả thuyết đủ điều kiện; `n_trials` giữ 12. Hai mục theo dõi ưu tiên thấp: độ rộng đầu phiên; S&P đêm trước → 30 phút cuối.
+
 ## 2026-12-03 — Áp 5 luật phương pháp (người dùng duyệt)
 
 - `backtest/validation.py`:
