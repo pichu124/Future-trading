@@ -993,3 +993,20 @@ Ghi TRƯỚC khi tải bất kỳ dữ liệu nào cho mục này. Áp luật ph
 2. `backtest/tsmom.py`: tín hiệu, định cỡ, P&L, báo cáo mô tả, bảng lệnh;
 3. chạy phần lịch sử (mô tả);
 4. bắt đầu paper từ cuối 12/2026.
+
+**Ghi chú thực hiện 03/12/2026 (viết TRƯỚC khi chạy lịch sử; không đổi tham số nào):**
+- Dữ liệu (kiểm 03/12): hệ số chia FX 100.000, USDJPY / XAUUSD / dầu 1.000. File năm có mọi ngày lịch; Chủ nhật FX có
+  volume (nến mở tối Chủ nhật) ⇒ bỏ theo đăng ký; đóng→đóng thứ Sáu→thứ Hai vẫn chứa phần đó nên không mất biến động.
+- Nến lỗi: open/close lệch khỏi [low, high] ≤ 0,5 % ⇒ nới high/low, đếm. Lệch lớn hơn (AUDUSD 2003: open cao hơn high
+  1,4 %) ⇒ bỏ ngày đó, đếm, in ra. Sai hệ số chia hoặc máy chủ trả trang lỗi ⇒ dừng, không ghi.
+- Diễn giải:
+  - "12 tháng + 60 phiên" = có phiên s (≤ t − 12 tháng) và ≥ 60 lợi suất ngày tới t;
+  - thị trường không có giá trong 7 ngày lịch trước t ⇒ không đủ điều kiện (đích 0);
+  - N_hoạt_động = số thị trường đủ điều kiện;
+  - P&L theo đơn vị nắm giữ cố định giữa hai lần cân lại (danh nghĩa trôi theo giá); cặp USDxxx: đơn vị là USD,
+    P&L theo xxx chia cho giá đóng cửa cùng ngày;
+  - ngày khớp = old·(mở − đóng trước) + new·(đóng − mở) − Δ·(giá khớp − mở);
+  - phí qua đêm tính trên danh nghĩa gộp lúc đóng phiên trước × ngày lịch / 365;
+  - vốn cho định cỡ = vốn lúc đóng phiên tín hiệu.
+- Lịch sử: tín hiệu đầu tiên là cuối 12/2003, báo cáo các phiên 02/01/2004 → 30/11/2026, vốn khởi điểm 100.000 USD
+  (lãi kép theo tháng như paper).

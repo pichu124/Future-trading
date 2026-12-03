@@ -1,0 +1,116 @@
+"""Nhập nến NGÀY BID/ASK Dukascopy cho #13 (`scripts/import_dukascopy_daily.py`) — viết TRƯỚC khi implement.
+
+Định dạng file năm `<SYM>/<YYYY>/{BID,ASK}_candles_day_1.bi5` (LZMA, bản ghi 24 byte big-endian):
+giây tính từ 00:00 UTC ngày 01/01 của năm, open, close, low, high (số nguyên ÷ hệ số), volume (float).
+Kiểm 03/12/2026 trên LIGHTCMDUSD 2020: 366 bản ghi (mọi ngày lịch, kể cả cuối tuần), bước 86.400 giây.
+"""
+from __future__ import annotations
+
+import lzma
+import struct
+from datetime import date
+
+import pandas as pd
+import pytest
+
+from scripts import import_dukascopy_daily as D
+
+REC = struct.Struct(">IIIIIf")
+
+
+def blob(rows, divisor=100000):
+    """rows: (ngày trong năm 0-based, open, close, low, high, volume) theo giá thật."""
+    raw = b"".join(REC.pack(k * 86400, round(o * divisor), round(c * divisor), round(lo * divisor),
+                            round(hi * divisor), v) for k, o, c, lo, hi, v in rows)
+    return lzma.compress(raw, format=lzma.FORMAT_ALONE)
+
+
+def test_universe_is_the_registered_ten():
+    assert set(D.UNIVERSE) == {"XAUUSD", "BRENTCMDUSD", "LIGHTCMDUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD",
+                               "USDCAD", "USDCHF", "NZDUSD"}
+    assert D.UNIVERSE["USDJPY"].divisor == 1000 and D.UNIVERSE["EURUSD"].divisor == 100000
+    assert D.UNIVERSE["XAUUSD"].divisor == 1000 and D.UNIVERSE["LIGHTCMDUSD"].divisor == 1000
+
+
+def test_year_url():
+    assert D.year_url("EURUSD", 2020, "ASK") == \
+        "https://datafeed.dukascopy.com/datafeed/EURUSD/2020/ASK_candles_day_1.bi5"
+
+
+def test_decode_year_dates_from_seconds_since_new_year():
+    b = blob([(0, 1.1, 1.2, 1.0, 1.3, 5.0), (31, 1.2, 1.1, 1.05, 1.25, 7.0)])
+    rows = D.decode_year(b, 2020, "EURUSD")
+    assert [r[0] for r in rows] == [date(2020, 1, 1), date(2020, 2, 1)]
+    assert rows[0][1:5] == pytest.approx((1.1, 1.3, 1.0, 1.2))                         # open, high, low, close
+
+
+def test_decode_rejects_bad_divisor_and_drops_broken_bars():
+    with pytest.raises(D.DataError):
+        D.decode_year(blob([(0, 1.1, 1.2, 1.0, 1.3, 1.0)], divisor=1000), 2020, "EURUSD")   # 0,0011 ngoài khoảng
+    stats = {}                                                                          # low > open 13 % ⇒ bỏ ngày
+    assert D.decode_year(blob([(0, 1.1, 1.2, 1.25, 1.3, 1.0), (1, 1.1, 1.2, 1.0, 1.3, 1.0)]), 2020, "EURUSD",
+                         stats)[0][0] == date(2020, 1, 2)
+    assert stats["ohlc_dropped"] == 1 and stats["dropped_days"] == [date(2020, 1, 1)]
+
+
+def test_decode_non_lzma_server_page_is_an_error():
+    with pytest.raises(D.DataError):
+        D.decode_year(b"<html><body><h1>503 Service Unavailable</h1></body></html>", 2020, "EURUSD")
+
+
+def test_merge_drops_weekends_and_empty_days_and_keeps_bid_ask():
+    # 2020-01-03 thứ Sáu (k=2), 01-04 thứ Bảy (k=3), 01-05 Chủ nhật (k=4), 01-06 thứ Hai (k=5), 01-07 không báo giá
+    bid = D.decode_year(blob([(2, 1.10, 1.11, 1.09, 1.12, 9), (3, 1.11, 1.11, 1.11, 1.11, 0),
+                              (4, 1.11, 1.12, 1.10, 1.12, 2), (5, 1.12, 1.13, 1.11, 1.14, 9),
+                              (6, 1.13, 1.13, 1.13, 1.13, 0)]), 2020, "EURUSD")
+    ask = D.decode_year(blob([(2, 1.1002, 1.1102, 1.0902, 1.1202, 9), (3, 1.1102, 1.1102, 1.1102, 1.1102, 0),
+                              (4, 1.1102, 1.1202, 1.1002, 1.1202, 2), (5, 1.1202, 1.1302, 1.1102, 1.1402, 9),
+                              (6, 1.1302, 1.1302, 1.1302, 1.1302, 0)]), 2020, "EURUSD")
+    df = D.merge_sides(bid, ask, "EURUSD")
+    assert list(df["date"]) == [date(2020, 1, 3), date(2020, 1, 6)]
+    r = df.iloc[0]
+    assert r["bid_open"] == pytest.approx(1.10) and r["ask_open"] == pytest.approx(1.1002)
+    assert r["close"] == pytest.approx((1.11 + 1.1102) / 2) and r["spread_close"] == pytest.approx(0.0002)
+
+
+def test_merge_counts_crossed_quotes():
+    bid = D.decode_year(blob([(2, 1.10, 1.11, 1.09, 1.12, 9)]), 2020, "EURUSD")
+    ask = D.decode_year(blob([(2, 1.0999, 1.1099, 1.0899, 1.1199, 9)]), 2020, "EURUSD")
+    stats = {}
+    assert D.merge_sides(bid, ask, "EURUSD", stats).empty and stats["crossed"] == 1
+
+
+def test_jump_report_flags_large_moves():
+    closes = [100.0 * (1.001 ** k) for k in range(200)]
+    closes[150] *= 1.30                                                                 # nhảy 30 % một ngày
+    df = pd.DataFrame({"date": pd.bdate_range("2020-01-01", periods=200).date, "close": closes})
+    jumps = D.jump_report(df, k_sigma=8.0)
+    assert [j["date"] for j in jumps][:1] == [df["date"].iloc[150]]
+
+
+def test_cli_downloads_imports_and_writes_one_file_per_symbol(tmp_path, capsys):
+    def fake_fetch(url):
+        side = "ASK" if "/ASK_" in url else "BID"
+        add = 0.0002 if side == "ASK" else 0.0
+        return blob([(k, 1.1 + add, 1.1 + add, 1.1 + add - 0.01, 1.1 + add + 0.01, 3.0) for k in range(366)])
+    assert D.main(["--symbols", "EURUSD", "--from-year", "2020", "--to-year", "2020", "--out", str(tmp_path)],
+                  fetch=fake_fetch) == 0
+    df = pd.read_parquet(tmp_path / "daily" / "EURUSD.parquet")
+    assert len(df) == 262 and df["date"].min() == date(2020, 1, 1)                     # 262 ngày thứ Hai–Sáu năm 2020
+    assert "EURUSD" in capsys.readouterr().out
+
+
+def test_cli_reports_server_failures_without_writing_garbage(tmp_path, capsys):
+    def busy(url):
+        return b"<html>503 Service Unavailable</html>"
+    assert D.main(["--symbols", "EURUSD", "--from-year", "2020", "--to-year", "2020", "--out", str(tmp_path)],
+                  fetch=busy, sleep=lambda s: None) == 1
+    assert not (tmp_path / "daily" / "EURUSD.parquet").exists()
+
+
+def test_tiny_ohlc_inconsistency_is_widened_and_counted():
+    # dữ liệu thật AUDUSD 2003: close thấp hơn low 1 pip ⇒ nới low, đếm, không dừng cả năm
+    stats = {}
+    rows = D.decode_year(blob([(0, 0.5911, 0.5874, 0.5875, 0.5931, 1.0)]), 2020, "AUDUSD", stats)
+    assert rows[0][3] == pytest.approx(0.5874) and rows[0][4] == pytest.approx(0.5874)
+    assert stats["ohlc_widened"] == 1
