@@ -94,7 +94,7 @@ def test_cli_downloads_imports_and_writes_one_file_per_symbol(tmp_path, capsys):
         add = 0.0002 if side == "ASK" else 0.0
         return blob([(k, 1.1 + add, 1.1 + add, 1.1 + add - 0.01, 1.1 + add + 0.01, 3.0) for k in range(366)])
     assert D.main(["--symbols", "EURUSD", "--from-year", "2020", "--to-year", "2020", "--out", str(tmp_path)],
-                  fetch=fake_fetch) == 0
+                  fetch=fake_fetch, sleep=lambda s: None) == 0
     df = pd.read_parquet(tmp_path / "daily" / "EURUSD.parquet")
     assert len(df) == 262 and df["date"].min() == date(2020, 1, 1)                     # 262 ngày thứ Hai–Sáu năm 2020
     assert "EURUSD" in capsys.readouterr().out
@@ -153,6 +153,66 @@ def test_current_year_built_from_hour_months_and_minute_days(tmp_path):
         return lzma.compress(b"".join(REC.pack(m * 60, p, p, p - 50, p + 50, 1.0) for m in range(1440)),
                              format=lzma.FORMAT_ALONE)
     assert D.main(["--symbols", "EURUSD", "--from-year", "2026", "--to-year", "2026", "--out", str(tmp_path)],
-                  fetch=fetch, today=date(2026, 3, 4)) == 0
+                  fetch=fetch, sleep=lambda s: None, today=date(2026, 3, 4)) == 0
     df = pd.read_parquet(tmp_path / "daily" / "EURUSD.parquet")
     assert len(df) == 22 + 20 + 2 and df["date"].max() == date(2026, 3, 3)            # hôm nay (04/03) chưa đóng
+
+
+# ------------------------------------------------- tải từ tốn (04/12: máy chủ chặn khi tải dồn dập) ----
+
+def _eur_blob(url):
+    add = 0.0002 if "/ASK_" in url else 0.0
+    return blob([(k, 1.1 + add, 1.1 + add, 1.09 + add, 1.11 + add, 3.0) for k in range(366)])
+
+
+def test_network_requests_are_paced_but_cache_hits_are_not(tmp_path):
+    sleeps, calls = [], []
+    args = ["--symbols", "EURUSD", "--from-year", "2020", "--to-year", "2020", "--out", str(tmp_path),
+            "--pause", "0.5"]
+    assert D.main(args, fetch=lambda u: calls.append(u) or _eur_blob(u), sleep=sleeps.append,
+                  today=date(2026, 12, 4)) == 0
+    assert len(calls) == 2 and sleeps == [0.5, 0.5]                     # nghỉ trước MỖI request mạng
+    sleeps.clear(), calls.clear()
+    assert D.main(args, fetch=lambda u: calls.append(u) or _eur_blob(u), sleep=sleeps.append,
+                  today=date(2026, 12, 4)) == 0
+    assert calls == [] and sleeps == []                                 # năm cũ đã cache ⇒ không gọi mạng, không nghỉ
+
+
+def test_default_pause_is_at_least_one_second(tmp_path):
+    sleeps = []
+    D.main(["--symbols", "EURUSD", "--from-year", "2020", "--to-year", "2020", "--out", str(tmp_path)],
+           fetch=_eur_blob, sleep=sleeps.append, today=date(2026, 12, 4))
+    assert sleeps and min(sleeps) >= 1.0
+
+
+def test_retry_backoff_is_long_and_not_after_last_try(tmp_path):
+    sleeps = []
+
+    def down(url):
+        raise OSError("connect timeout")
+    with pytest.raises(OSError, match="hết 5 lượt"):
+        D.fetch_cached("u", tmp_path / "x.bi5", lambda b: [], down, sleeps.append)
+    assert sleeps == list(D.BACKOFF_S) == [5, 15, 30, 60]
+    assert not (tmp_path / "x.bi5").exists()
+
+
+def test_http_fetch_reuses_one_session_with_short_connect_timeout(monkeypatch):
+    seen = []
+
+    class Resp:
+        status_code, content = 200, b"ok"
+
+    class FakeSession:
+        def __init__(self):
+            seen.append("new")
+            self.headers = {}
+
+        def get(self, url, timeout):
+            seen.append(timeout)
+            return Resp()
+    import requests
+    monkeypatch.setattr(requests, "Session", FakeSession)
+    monkeypatch.setattr(D, "_SESSION", None)
+    assert D.http_fetch("u1") == b"ok" and D.http_fetch("u2") == b"ok"
+    assert seen.count("new") == 1                                       # giữ kết nối (keep-alive), không bắt tay lại
+    assert seen[1] == (D.CONNECT_TIMEOUT_S, D.READ_TIMEOUT_S) and D.CONNECT_TIMEOUT_S <= 15

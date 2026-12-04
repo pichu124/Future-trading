@@ -7,6 +7,9 @@
   giây từ 00:00 UTC ngày 01/01, open, close, low, high (số nguyên ÷ hệ số), volume float). Kiểm 03/12/2026: file có MỌI
   ngày lịch (cuối tuần là nến phẳng volume 0) ⇒ bỏ thứ Bảy, Chủ nhật và ngày cả hai phía volume 0 (đăng ký #13).
 - Máy chủ hay trả trang HTML "503" ⇒ coi là lỗi, thử lại có nghỉ; hết lượt thì KHÔNG ghi gì cho năm đó và báo.
+- Tải TỪ TỐN (04/12/2026: tải dồn dập ⇒ máy chủ timeout lúc kết nối / reset): nghỉ `--pause` giây (mặc định 1,5) trước
+  mỗi request mạng (file đã cache không tính), giữ một kết nối (keep-alive), thử lại nghỉ 5/15/30/60 giây.
+  Năm tải xong đã nằm trong cache ⇒ chạy lại cùng lệnh chỉ tải phần còn thiếu.
 - Năm hiện tại chưa có file năm (404) ⇒ ghép từ nến GIỜ theo tháng (`<YYYY>/<MM từ 0>/…_candles_hour_1.bi5`) và nến PHÚT
   từng ngày cho tháng chưa có file giờ (`<YYYY>/<MM từ 0>/<DD>/…_candles_min_1.bi5`); chỉ lấy ngày UTC đã đóng.
 - Raw lưu `<out>/raw_day/<SYM>/…` (file năm của năm nay và năm trước luôn tải lại; file rỗng gần đây không lưu).
@@ -35,6 +38,11 @@ BASE = "https://datafeed.dukascopy.com/datafeed"
 USER_AGENT = "Mozilla/5.0 (compatible; research-downloader)"   # chung chung, không thông tin cá nhân
 RECORD = struct.Struct(">IIIIIf")
 SIDES = ("BID", "ASK")
+PAUSE_S = 1.5                     # nghỉ trước mỗi request mạng
+BACKOFF_S = (5, 15, 30, 60)       # nghỉ giữa các lượt thử lại (5 lượt)
+CONNECT_TIMEOUT_S = 10.0          # bị chặn thì SYN không ai trả lời — bỏ sớm rồi nghỉ, đừng treo 60 giây
+READ_TIMEOUT_S = 60.0
+_SESSION = None
 
 
 class DataError(ValueError):
@@ -77,11 +85,15 @@ def day_url(code: str, year: int, month0: int, day: int, side: str) -> str:
     return f"{BASE}/{code}/{year:04d}/{month0:02d}/{day:02d}/{side}_candles_min_1.bi5"
 
 
-def http_fetch(url: str, timeout: float = 60.0) -> bytes:
-    """GET một lần. 404 ⇒ b"" (năm chưa có dữ liệu). Lỗi mạng ⇒ OSError."""
+def http_fetch(url: str) -> bytes:
+    """GET một lần qua một Session dùng chung (keep-alive). 404 ⇒ b"" (năm chưa có dữ liệu). Lỗi mạng ⇒ OSError."""
+    global _SESSION
     import requests
+    if _SESSION is None:
+        _SESSION = requests.Session()
+        _SESSION.headers["User-Agent"] = USER_AGENT
     try:
-        r = requests.get(url, timeout=timeout, headers={"User-Agent": USER_AGENT})
+        r = _SESSION.get(url, timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S))
     except requests.RequestException as e:
         raise OSError(f"{url}: {e}") from e
     if r.status_code == 404:
@@ -199,7 +211,7 @@ def jump_report(df: pd.DataFrame, k_sigma: float = 8.0) -> list[dict]:
 # -------------------------------------------------------------------- download ----
 
 def fetch_cached(url: str, path: Path, decode: Callable[[bytes], list], fetch: Callable[[str], bytes],
-                 sleep: Callable[[float], None], tries: int = 5, refresh: bool = False,
+                 sleep: Callable[[float], None], tries: int = len(BACKOFF_S) + 1, refresh: bool = False,
                  cache_empty: bool = True) -> list[tuple]:
     """Đọc cache nếu có; không thì tải (thử lại khi lỗi mạng / trang lỗi), giải mã, rồi mới ghi cache.
     `cache_empty=False`: kết quả rỗng (404) không ghi — dữ liệu gần đây có thể chưa được công bố."""
@@ -218,7 +230,8 @@ def fetch_cached(url: str, path: Path, decode: Callable[[bytes], list], fetch: C
             last = e
             if isinstance(e, DataError) and "giải nén" not in str(e):
                 raise                                          # dữ liệu sai thật (không phải máy chủ bận) ⇒ dừng
-            sleep(3 * (k + 1))
+            if k + 1 < tries:
+                sleep(BACKOFF_S[min(k, len(BACKOFF_S) - 1)])
     raise OSError(f"{url}: hết {tries} lượt — {last}")
 
 
@@ -261,7 +274,12 @@ def main(argv: Optional[Sequence[str]] = None, fetch: Callable[[str], bytes] = h
     ap.add_argument("--from-year", type=int, default=None)
     ap.add_argument("--to-year", type=int, default=None)
     ap.add_argument("--out", default=None, help="mặc định data/ext/dukascopy")
+    ap.add_argument("--pause", type=float, default=PAUSE_S, help=f"giây nghỉ trước mỗi request mạng (mặc định {PAUSE_S})")
     a = ap.parse_args(argv)
+    def paced(url: str) -> bytes:                                      # chỉ request mạng thật bị nghỉ; cache thì không
+        if a.pause > 0:
+            sleep(a.pause)
+        return fetch(url)
     today = today or datetime.now(timezone.utc).date()                 # ngày UTC: hôm nay chưa đóng ⇒ không lấy
     out = Path(a.out) if a.out else Path(__file__).resolve().parent.parent / "data" / "ext" / "dukascopy"
     raw = out / "raw_day"
@@ -277,9 +295,9 @@ def main(argv: Optional[Sequence[str]] = None, fetch: Callable[[str], bytes] = h
                 for side in SIDES:
                     cached = raw / sym / f"{y:04d}_{side}.bi5"
                     fresh = y >= today.year - 1 and (not cached.exists() or cached.stat().st_size == 0)
-                    rows = fetch_year(sym, y, side, raw, fetch, sleep, refresh=fresh, stats=stats)
+                    rows = fetch_year(sym, y, side, raw, paced, sleep, refresh=fresh, stats=stats)
                     if not rows and y >= today.year - 1:               # năm hiện tại (hoặc vừa qua, chưa công bố)
-                        rows = fetch_recent_year(sym, y, side, raw, fetch, sleep, today, stats)
+                        rows = fetch_recent_year(sym, y, side, raw, paced, sleep, today, stats)
                     sides.append(rows)
             except OSError as e:
                 failed.append(str(e))
