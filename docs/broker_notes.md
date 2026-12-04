@@ -453,6 +453,17 @@ CLAUDE.md: chỉ bật sau khi DNSE + SSI ổn định ⇒ adapter có sẵn nh�
    cho runner tự ghi tick (một kết nối) thay vì chạy recorder riêng.)
 
 ## 4. Việc cần người dùng xác nhận khi đăng ký API
+- [ ] **HOÃN theo người dùng (04/12/2026) — kiểm DNSE bằng tiền thật, chỉ chạy khi người dùng tự quyết.** Bước chỉ đọc
+  (`& $PY scripts\dnse_trading_probe.py`) làm trước được. Hai bước sau dùng tài khoản thật (giá không khớp được, huỷ ngay):
+  1. Trong phiên liên tục (9:15–11:15 hoặc 13:05–14:15): `$env:TRADING_MODE = "live"` rồi
+     `& $PY scripts\dnse_trading_probe.py --prod-order-test --live --with-modify`, gõ `TOI DONG Y DAT LENH THAT` + OTP email.
+     Mua 1 HĐ LO ở GIÁ SÀN → sửa +0,1 → huỷ ngay; lỗi giữa chừng vẫn cố huỷ, không huỷ được ⇒ in cảnh báo để huỷ tay.
+  2. Cùng cửa sổ: `& $PY scripts\dnse_trading_probe.py --stop-test --live` (STOP kích hoạt ở GIÁ TRẦN, LO ở GIÁ SÀN).
+     Sáng phiên sau trước 14:30, có `TRADING_MODE=live`: `& $PY scripts\dnse_trading_probe.py --stop-check --live`
+     (còn `New` = giữ qua đêm; script tự huỷ).
+  3. Xong: `Remove-Item Env:TRADING_MODE`; gửi lại các thư mục `data\probe\dnse_trading_<giờ>`.
+  Chưa chạy ⇒ `api_verified` giữ `false`, live DNSE vẫn bị chặn; các ❓ phụ thuộc (chuỗi `orderStatus` production,
+  orderId khi sửa, `averagePrice`, STOP qua đêm) còn mở.
 - [ ] DNSE: hạn mức rate limit (header thấy: nhóm /accounts 100.000, /price 10.000 — đơn vị thời gian ❓), có kênh sổ lệnh nhiều bước giá không. (Base URL production ✅ 09/11; token 8 giờ ✅✅.)
 - [ ] DNSE/SSI: lịch sử tick/OHLC của hợp đồng đã đáo hạn lùi được bao xa.
 - [ ] SSI: mã hợp đồng nhận khi đặt lệnh (KRX hay VN30FYYMM), đơn vị giá phái sinh.

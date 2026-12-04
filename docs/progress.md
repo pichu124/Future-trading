@@ -1526,3 +1526,9 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
 - `python -m pytest -q`: 2078 passed.
 - Rủi ro / giả định còn lại: chưa biết ngưỡng chặn thật của Dukascopy; nếu vẫn lỗi thì tăng `--pause` (3–5) hoặc chạy
   từng mã. Năm hiện tại tải nến phút từng ngày ⇒ lần đầu chậm (~vài trăm request).
+
+## 04/12/2026 — Hoãn kiểm DNSE bằng tiền thật
+
+- Người dùng chưa muốn chạy `--prod-order-test` / `--stop-test` / `--stop-check` trên tiền thật. Đã lưu đủ các bước vào
+  `docs/broker_notes.md` §4 (mục "HOÃN theo người dùng"). `api_verified` giữ `false` ⇒ live DNSE vẫn bị chặn; không ảnh
+  hưởng backtest/paper.
