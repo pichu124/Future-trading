@@ -1514,3 +1514,15 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
   orderId khi sửa, `averagePrice` trên dây, pageIndex 0-based, `/market/instruments` trên dây, STOP qua đêm. Đặt LO lúc
   nghỉ trưa ❓. Hạn mức rate limit theo thời gian ❓. SSI: chưa kiểm lệnh điều kiện. Chuyển stop sang phía DNSE = module
   riêng, cần người dùng đồng ý.
+
+## 04/12/2026 — #13 importer Dukascopy: tải từ tốn
+
+- Laptop chạy `scripts/import_dukascopy_daily.py`: cả 10 mã đều có năm lỗi (timeout lúc kết nối 60 s, `ConnectionResetError
+  10054`) ⇒ máy chủ chặn khi tải dồn dập (tuần tự nhưng không nghỉ, mỗi request một kết nối mới, thử lại chỉ 3–12 s).
+  Năm tải được đã cache; mã có năm lỗi không ghi parquet (đúng thiết kế).
+- Sửa (test viết trước, 4 test đỏ trước khi sửa): nghỉ `--pause` (mặc định 1,5 s) trước mỗi request MẠNG (cache hit không
+  nghỉ); một `requests.Session` dùng chung (keep-alive); timeout kết nối 10 s / đọc 60 s; thử lại nghỉ 5/15/30/60 s,
+  không nghỉ sau lượt cuối.
+- `python -m pytest -q`: 2078 passed.
+- Rủi ro / giả định còn lại: chưa biết ngưỡng chặn thật của Dukascopy; nếu vẫn lỗi thì tăng `--pause` (3–5) hoặc chạy
+  từng mã. Năm hiện tại tải nến phút từng ngày ⇒ lần đầu chậm (~vài trăm request).
