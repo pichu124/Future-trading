@@ -1046,3 +1046,12 @@ Ghi TRƯỚC khi tải bất kỳ dữ liệu nào cho mục này. Áp luật ph
 - Kết luận cấu trúc: mua F1M không phòng hộ để hưởng basis có Sharpe giới hạn trên ≈ 0,26 kể cả biết trước dấu basis,
   trong khi cần ≥ 0,92 để kiểm được ⇒ **không đăng ký**.
 - Cơ chế còn lại cần chân ETF (tăng cường chỉ số cho người đã nắm VN30) ⇒ chờ người dùng quyết phạm vi.
+
+## 2026-12-05 — Regime shadow: thêm hai chỉ số MÔ TẢ cho cửa sổ kết luận (không đổi luật kết luận)
+
+Theo arXiv 2612.04972 (quét 05/12): LLM dự báo chỉ số ghi trước thì ngoại suy lợi suất phiên vừa qua (thực tế hơi đảo
+chiều) và khoảng tin cậy 80 % chỉ phủ 57–67 %. Nhận định 04/12 nghiêng giảm ngay sau phiên giảm 03/12 — đúng kiểu cần
+đo. Chốt hôm nay, TRƯỚC khi có cửa sổ 60 phiên và chưa ai xem các số này: (1) "bám phiên trước" — TB xác suất gán cho lớp
+của phiên D-1 so với tỷ lệ thực tế D0 = D-1; (2) bảng hiệu chỉnh 4 nhóm xác suất. Chỉ tính trên đúng cửa sổ kết luận,
+chỉ in khi cửa sổ đủ phiên (`scripts/score_regime_calls.py`, định nghĩa ở `research/regime_shadow.md` §3). Luật kết luận
+16/11/2026 KHÔNG đổi; không cộng `n_trials` (vẫn 13); không dùng để cứu một kết luận âm.

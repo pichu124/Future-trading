@@ -325,3 +325,81 @@ def test_render_shows_diagnostics_but_verdict_rules_unchanged(cal, schedule):
     out = render(rep)
     assert "Chẩn đoán" in out and "chỉ mô tả" in out
     assert rep["verdict"] == "CHƯA ĐỦ"                                          # chẩn đoán không đụng kết luận
+
+
+# ---------------- chỉ số MÔ TẢ chốt 05/12/2026 (arXiv 2612.04972: LLM ngoại suy phiên trước, quá tự tin) ----
+# Chỉ tính trên CỬA SỔ KẾT LUẬN (đủ min_days phiên) và chỉ in khi cửa sổ đó tồn tại. Không đổi kết luận.
+
+def _prow(debate, single, clim, outcome, prev, q="direction"):
+    from scripts.score_regime_calls import brier as _b
+    probs = {"debate": debate, "single": single, "climatology": clim, "markov": clim}
+    return {q: {"outcome": outcome, "prev": prev, "probs": probs,
+                "brier": {w: _b(p, outcome) for w, p in probs.items()}}}
+
+
+def test_persistence_measures_mass_on_previous_session_class_vs_reality():
+    from scripts.score_regime_calls import persistence
+    eq = {"up": 1 / 3, "flat": 1 / 3, "down": 1 / 3}
+    rows = [_prow({"up": 0.7, "flat": 0.1, "down": 0.2}, eq, {"up": 0.4, "flat": 0.2, "down": 0.4}, "down", "up"),
+            _prow({"up": 0.1, "flat": 0.2, "down": 0.7}, eq, {"up": 0.4, "flat": 0.2, "down": 0.4}, "down", "down"),
+            _prow({"up": 0.5, "flat": 0.2, "down": 0.3}, eq, {"up": 0.4, "flat": 0.2, "down": 0.4}, "up", None)]
+    p = persistence(rows, "direction")
+    assert p["n"] == 2                                         # ngày không có nhãn D-1 bị bỏ
+    assert p["debate"] == pytest.approx(0.7)                   # TB xác suất gán cho lớp của phiên D-1
+    assert p["single"] == pytest.approx(1 / 3)
+    assert p["climatology"] == pytest.approx(0.4)
+    assert p["realized"] == pytest.approx(0.5)                 # 1/2 ngày D0 cùng lớp với D-1
+    assert p["gap_debate"] == pytest.approx(0.2)               # > 0 ⇒ bám phiên trước nhiều hơn thực tế
+
+
+def test_persistence_without_any_previous_label_is_empty():
+    from scripts.score_regime_calls import persistence
+    eq = {"up": 1 / 3, "flat": 1 / 3, "down": 1 / 3}
+    p = persistence([_prow(eq, eq, eq, "up", None)], "direction")
+    assert p["n"] == 0 and p["debate"] is None and p["gap_debate"] is None
+
+
+def test_calibration_bins_pool_every_class_of_every_question():
+    from scripts.score_regime_calls import CAL_BINS, calibration
+    assert CAL_BINS == (0.0, 0.25, 0.40, 0.55, 1.0)
+    rows = [{"day_type": {"outcome": "trend", "prev": None,
+                          "probs": {"debate": {"trend": 0.6, "range": 0.4}}}},
+            {"day_type": {"outcome": "range", "prev": None,
+                          "probs": {"debate": {"trend": 0.25, "range": 0.75}}}}]
+    cal = calibration(rows, "debate", questions=("day_type",))
+    by = {(b["lo"], b["hi"]): b for b in cal}
+    assert by[(0.0, 0.25)]["n"] == 0 and by[(0.0, 0.25)]["mean_p"] is None
+    assert by[(0.25, 0.40)]["n"] == 1 and by[(0.25, 0.40)]["freq"] == 0.0     # 0,25 rơi vào nhóm [0,25; 0,40)
+    assert by[(0.40, 0.55)]["n"] == 1 and by[(0.40, 0.55)]["freq"] == 0.0     # range 0,4 ở ngày trend
+    assert by[(0.55, 1.0)]["n"] == 2 and by[(0.55, 1.0)]["mean_p"] == pytest.approx(0.675)
+    assert by[(0.55, 1.0)]["freq"] == pytest.approx(1.0)
+
+
+def test_calibration_puts_probability_one_in_last_bin():
+    from scripts.score_regime_calls import calibration
+    rows = [{"day_type": {"outcome": "trend", "prev": None, "probs": {"debate": {"trend": 1.0, "range": 0.0}}}}]
+    last = calibration(rows, "debate", questions=("day_type",))[-1]
+    assert last["n"] == 1 and last["freq"] == 1.0
+
+
+def test_window_descriptive_only_with_full_verdict_window(cal, schedule):
+    ds, truth, labels, _ = _world(cal, schedule, RULES.min_days - 1)
+    rep = score([call(d, 0.9 if truth[d] else 0.1) for d in ds], labels, RULES, cal)
+    assert rep["window_descriptive"] is None
+    assert "Bám phiên trước" not in render(rep)
+
+
+def test_window_descriptive_uses_verdict_window_and_previous_trading_day(cal, schedule):
+    ds, truth, labels, _ = _world(cal, schedule, RULES.min_days + 5)
+    rep = score([call(d, 0.9 if truth[d] else 0.1) for d in ds], labels, RULES, cal)
+    assert rep["verdict"] == "CÓ GIÁ TRỊ"                                     # kết luận không đổi
+    wd = rep["window_descriptive"]
+    per = wd["persistence"]["day_type"]
+    window = [d for d in ds[:RULES.min_days] if cal.previous_trading_day(d) in labels]   # D-1 phải có nhãn
+    assert per["n"] == len(window) == RULES.min_days - 1      # chỉ cửa sổ kết luận; ngày đầu: D-1 chưa đủ lịch sử ADR
+    same = sum(truth[d] == truth[cal.previous_trading_day(d)] for d in window) / len(window)
+    assert per["realized"] == pytest.approx(same)
+    assert {b["n"] for b in wd["calibration"]["debate"]} and sum(b["n"] for b in wd["calibration"]["debate"]) \
+        == RULES.min_days * sum(len(c) for c in QUESTIONS.values())
+    out = render(rep)
+    assert "Bám phiên trước" in out and "Hiệu chỉnh" in out

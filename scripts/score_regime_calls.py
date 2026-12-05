@@ -14,6 +14,8 @@ CHỈ NGHIÊN CỨU. Luật ĐĂNG KÝ TRƯỚC 16/11/2026 (research/log.md, "Nh
 - Kết luận: chỉ câu hỏi chính, trên ĐÚNG `min_days` phiên chấm được đầu tiên (chạy lại bao nhiêu lần cũng ra một kết
   quả ⇒ không "ngó rồi dừng lúc đẹp"). CÓ GIÁ TRỊ ⇔ Brier tranh luận < CẢ HAI baseline và p sign-flip một phía của
   (Brier baseline tốt hơn − Brier tranh luận) < `p_threshold`.
+- Chỉ số MÔ TẢ chốt 05/12/2026 (arXiv 2612.04972), CHỈ trên cửa sổ kết luận và chỉ in khi cửa sổ đó đủ phiên:
+  "bám phiên trước" (`persistence`) và "hiệu chỉnh" (`calibration`). Không dùng trong kết luận.
 """
 from __future__ import annotations
 
@@ -34,6 +36,7 @@ from scripts.regime_call import FORECASTERS, QUESTIONS, load_calls   # noqa: E40
 
 BASELINES = ("climatology", "markov")
 SIGN_FLIP_SIMS = 10_000
+CAL_BINS = (0.0, 0.25, 0.40, 0.55, 1.0)      # nhóm xác suất của bảng hiệu chỉnh: [lo, hi), nhóm cuối gồm cả 1,0
 
 
 @dataclass(frozen=True)
@@ -203,6 +206,38 @@ def diagnostics(rows: Sequence[dict], q: str) -> dict:
     return out
 
 
+def persistence(rows: Sequence[dict], q: str) -> dict:
+    """Bám phiên trước (CHỈ MÔ TẢ, chốt 05/12/2026 theo arXiv 2612.04972 — LLM ngoại suy phiên vừa qua).
+    Trên các ngày có nhãn phiên giao dịch liền trước (`prev`): TB xác suất mỗi người dự báo gán cho ĐÚNG lớp của phiên
+    D-1, so với `realized` = tỷ lệ ngày D0 cùng lớp với D-1. `gap_debate` = debate − realized: > 0 ⇒ bám phiên trước
+    nhiều hơn thực tế (ngoại suy); `climatology` cho biết mức "bám" chỉ do lớp đó vốn hay gặp."""
+    use = [r[q] for r in rows if r[q].get("prev") is not None]
+    n = len(use)
+    out: dict = {"n": n}
+    for who in ("debate", "single", "climatology"):
+        out[who] = sum(x["probs"][who].get(x["prev"], 0.0) for x in use) / n if n else None
+    out["realized"] = sum(x["outcome"] == x["prev"] for x in use) / n if n else None
+    out["gap_debate"] = out["debate"] - out["realized"] if n else None
+    return out
+
+
+def calibration(rows: Sequence[dict], who: str, questions: Sequence[str] = tuple(QUESTIONS),
+                bins: Sequence[float] = CAL_BINS) -> list[dict]:
+    """Bảng hiệu chỉnh (CHỈ MÔ TẢ, chốt 05/12/2026): gộp MỌI lớp của mọi câu hỏi, mỗi cặp (xác suất gán, lớp đó có
+    xảy ra không) vào nhóm [lo, hi) (nhóm cuối gồm cả 1,0). Mỗi nhóm: n, TB xác suất, tần suất thực tế. Ít mẫu ⇒ chỉ
+    tham khảo."""
+    acc = [[] for _ in range(len(bins) - 1)]
+    for r in rows:
+        for q in questions:
+            x = r[q]
+            for c, p in x["probs"][who].items():
+                k = next(i for i in range(len(bins) - 1) if p < bins[i + 1] or i == len(bins) - 2)
+                acc[k].append((p, 1.0 if x["outcome"] == c else 0.0))
+    return [{"lo": bins[i], "hi": bins[i + 1], "n": len(a),
+             "mean_p": sum(p for p, _ in a) / len(a) if a else None,
+             "freq": sum(o for _, o in a) / len(a) if a else None} for i, a in enumerate(acc)]
+
+
 def score(calls: Sequence[Mapping], labels: Mapping[date, Mapping[str, str]], rules: Rules,
           calendar: TradingCalendar) -> dict:
     calls = sorted(calls, key=lambda c: c["trade_date"])
@@ -220,7 +255,8 @@ def score(calls: Sequence[Mapping], labels: Mapping[date, Mapping[str, str]], ru
             past = [labels[x][q] for x in past_days]
             probs = {**{f: dict(c[f][q]) for f in FORECASTERS},
                      **{b: baseline_probs(past, classes, b) for b in BASELINES}}
-            row[q] = {"outcome": outcome, "probs": probs,
+            prev_day = calendar.previous_trading_day(d)
+            row[q] = {"outcome": outcome, "prev": labels[prev_day][q] if prev_day in labels else None, "probs": probs,
                       "brier": {who: brier(p, outcome) for who, p in probs.items()}}
         rows.append(row)
 
@@ -240,13 +276,15 @@ def score(calls: Sequence[Mapping], labels: Mapping[date, Mapping[str, str]], ru
            "p_threshold": rules.p_threshold,
            "all": {q: _summary(rows, q) for q in QUESTIONS} if rows else {},
            "diagnostics": {q: diagnostics(rows, q) for q in QUESTIONS} if rows else {},
-           "verdict_window": None, "verdict": "CHƯA ĐỦ", "reasons": []}
+           "verdict_window": None, "window_descriptive": None, "verdict": "CHƯA ĐỦ", "reasons": []}
     if len(eligible) < rules.min_days:
         rep["reasons"].append(f"mới chấm được {len(eligible)}/{rules.min_days} phiên"
                               + (f" từ mốc {rules.verdict_from}" if rules.verdict_from else ""))
         return rep
     window = eligible[:rules.min_days]
     rep["verdict_window"] = {q: _summary(window, q) for q in QUESTIONS}
+    rep["window_descriptive"] = {"persistence": {q: persistence(window, q) for q in QUESTIONS},
+                                 "calibration": {who: calibration(window, who) for who in FORECASTERS}}
     w = rep["verdict_window"][rules.primary_question]
     for b in BASELINES:
         if not w["brier"]["debate"] < w["brier"][b]:
@@ -306,6 +344,22 @@ def render(rep: dict) -> str:
             bias = ", ".join(f"{c} {v:+.2f}" for c, v in dg.get("bias", {}).items())
             lines.append(f"  {q:<10} {f(dg['error_corr']):>22} {f(dg['effective_voters']):>23} "
                          f"{f(dg.get('tv_single_debate')):>12} {f(dg.get('tv_debate_climatology')):>16}  {bias}")
+    wd = rep.get("window_descriptive")
+    if wd:
+        f = lambda x: "—" if x is None else f"{x:.2f}"                  # noqa: E731
+        lines.append("Bám phiên trước — cửa sổ kết luận (chỉ mô tả, chốt 05/12/2026, arXiv 2612.04972; "
+                     "TB xác suất gán cho lớp của phiên D-1):")
+        lines.append("  câu hỏi      n   tranh luận  một agent  climatology  thực tế D0 = D-1  chênh tranh luận")
+        for q in QUESTIONS:
+            p = wd["persistence"][q]
+            gap = "—" if p["gap_debate"] is None else f"{p['gap_debate']:+.2f}"
+            lines.append(f"  {q:<10} {p['n']:>3}   {f(p['debate']):>10}  {f(p['single']):>9}  {f(p['climatology']):>11}"
+                         f"  {f(p['realized']):>16}  {gap:>16}")
+        lines.append("Hiệu chỉnh — cửa sổ kết luận, gộp mọi lớp mọi câu hỏi (ít mẫu ⇒ chỉ tham khảo):")
+        for who in FORECASTERS:
+            cells = ", ".join(f"[{b['lo']:.2f}–{b['hi']:.2f}) n={b['n']} p̄={f(b['mean_p'])} thực tế={f(b['freq'])}"
+                              for b in wd["calibration"][who])
+            lines.append(f"  {who}: {cells}")
     lines.append(f"KẾT LUẬN: {rep['verdict']}" + (" — " + "; ".join(rep["reasons"]) if rep["reasons"] else ""))
     return "\n".join(lines)
 

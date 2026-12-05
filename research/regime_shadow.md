@@ -210,6 +210,19 @@ code) và trỏ `--bars` bằng đường dẫn tuyệt đối tới kho nến.
 Bảng in Brier (thấp hơn = tốt hơn) của `debate`, `single` và hai baseline `climatology`, `markov` cho từng câu hỏi.
 Trước 60 phiên chấm được, kết luận luôn là **CHƯA ĐỦ**; các con số trước đó chỉ để theo dõi.
 
+### Chỉ số mô tả của cửa sổ kết luận (chốt 05/12/2026, TRƯỚC khi có cửa sổ 60 phiên và trước khi xem các số này)
+
+Theo arXiv 2612.04972 (LLM dự báo Nasdaq-100 ghi trước: ngoại suy phiên vừa qua, khoảng tin cậy quá hẹp). Hai chỉ số dưới
+**chỉ tính trên đúng cửa sổ kết luận** và **chỉ in khi cửa sổ đó đã đủ phiên**; không bao giờ dùng để đổi hay cứu kết luận,
+không cộng `n_trials`, không đụng gói dữ liệu hay các nhận định đã ghi.
+
+- **Bám phiên trước** (mỗi câu hỏi): trên các ngày mà phiên giao dịch liền trước có nhãn thực tế, TB xác suất `debate` /
+  `single` / `climatology` gán cho ĐÚNG lớp của phiên D-1, so với tỷ lệ thực tế ngày D0 cùng lớp với D-1.
+  Chênh `debate − thực tế` > 0 ⇒ bám phiên trước nhiều hơn thực tế (ngoại suy). Dùng khối xác suất thay vì lớp có xác
+  suất cao nhất vì hay hoà (vd. up = down = 0,37).
+- **Hiệu chỉnh** (`debate`, `single`): gộp mọi lớp của cả ba câu hỏi; nhóm xác suất [0; 0,25) · [0,25; 0,40) ·
+  [0,40; 0,55) · [0,55; 1]; mỗi nhóm in n, TB xác suất, tần suất thực tế. 60 phiên ⇒ ít mẫu mỗi nhóm, chỉ tham khảo.
+
 ## 4. Thử đường ống
 
 `python scripts/regime_call.py --payload x.json --dry-run` bỏ chốt giờ và ghi vào `research/regime_calls/dryrun/`. Bản

@@ -1532,3 +1532,12 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
 - Người dùng chưa muốn chạy `--prod-order-test` / `--stop-test` / `--stop-check` trên tiền thật. Đã lưu đủ các bước vào
   `docs/broker_notes.md` §4 (mục "HOÃN theo người dùng"). `api_verified` giữ `false` ⇒ live DNSE vẫn bị chặn; không ảnh
   hưởng backtest/paper.
+
+## 05/12/2026 — Regime shadow: chỉ số mô tả cho cửa sổ kết luận
+
+- `scripts/score_regime_calls.py`: thêm `persistence` (bám phiên trước: TB xác suất gán cho lớp phiên D-1 so với tỷ lệ
+  thực tế D0 = D-1) và `calibration` (4 nhóm xác suất, gộp mọi lớp mọi câu hỏi). Chỉ tính trên cửa sổ kết luận, chỉ in
+  khi cửa sổ đủ `min_days` phiên. Mỗi dòng chấm có thêm `prev` (nhãn phiên giao dịch liền trước, nếu có).
+- Định nghĩa chốt trước trong `research/regime_shadow.md` §3 + `research/log.md` (05/12/2026). Kết luận, baseline,
+  `n_trials`, gói dữ liệu và các nhận định đã ghi không đổi.
+- Test viết trước (6 test đỏ trước khi sửa). `python -m pytest -q`: 2084 passed.
