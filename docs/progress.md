@@ -1541,3 +1541,14 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
 - Định nghĩa chốt trước trong `research/regime_shadow.md` §3 + `research/log.md` (05/12/2026). Kết luận, baseline,
   `n_trials`, gói dữ liệu và các nhận định đã ghi không đổi.
 - Test viết trước (6 test đỏ trước khi sửa). `python -m pytest -q`: 2084 passed.
+
+## 09/12/2026 — Sàng lọc ý tưởng VN30F nhiều ngày (chỉ đọc + tính lực)
+
+- `research/multiday_ideas_2026-12.md`: cổng lực cho lần thử #14 (z ≈ 2,45): cần Sharpe ≥ 0,85 với 8,3 năm HĐTL, 0,64 với
+  VN30 từ 2012, 0,48 với VN-Index từ 2000 (giả lập HĐTL). Phí lật chiều hằng ngày ăn ~0,32 Sharpe; giữ qua đêm thuần ~12 %/năm.
+- 10 ý tưởng: ứng viên 1 = dòng tiền khối ngoại → 1–5 phiên sau; ứng viên 2 = đảo chiều qua đêm sau phiên bán tháo
+  (nhiễm một phần do đã xem #7); theo dõi = chu kỳ T+2 / giải chấp, quyền chọn VN30; loại 6 ý còn lại.
+- Không tính lợi suất theo tín hiệu nào; không phải lần thử, `n_trials` giữ 13. Không đổi code.
+- Rủi ro / giả định còn lại: tài liệu Hàn Quốc về khối ngoại không thống nhất; chưa biết lịch sử dữ liệu khối ngoại cổ phiếu
+  (nguồn, năm bắt đầu, giờ công bố) ❓; năm VN chuyển sang T+2 ❓. Bước tiếp chờ người dùng chọn: kiểm dữ liệu cho ứng viên 1
+  và đếm sự kiện cho ứng viên 2, rồi đăng ký tối đa một ứng viên.

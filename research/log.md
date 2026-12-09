@@ -1055,3 +1055,10 @@ chiều) và khoảng tin cậy 80 % chỉ phủ 57–67 %. Nhận định 04/12
 của phiên D-1 so với tỷ lệ thực tế D0 = D-1; (2) bảng hiệu chỉnh 4 nhóm xác suất. Chỉ tính trên đúng cửa sổ kết luận,
 chỉ in khi cửa sổ đủ phiên (`scripts/score_regime_calls.py`, định nghĩa ở `research/regime_shadow.md` §3). Luật kết luận
 16/11/2026 KHÔNG đổi; không cộng `n_trials` (vẫn 13); không dùng để cứu một kết luận âm.
+
+## 2026-12-09 — Sàng lọc ý tưởng VN30F nhiều ngày (chỉ đọc, không phải lần thử, `n_trials` giữ 13)
+
+Chi tiết: `research/multiday_ideas_2026-12.md`. Không tính lợi suất theo tín hiệu nào. Cổng lực #14: Sharpe ≥ 0,85 (HĐTL 8,3 năm)
+/ 0,64 (VN30 từ 2012) / 0,48 (VN-Index từ 2000). Ứng viên 1: dòng tiền khối ngoại → lợi suất 1–5 phiên sau. Ứng viên 2: đảo chiều
+qua đêm sau phiên bán tháo (Boyarchenko–Larsen–Whelan 2023; đã mất ở Mỹ 2021–25; nhiễm một phần do đã xem #7). Chưa đăng ký gì;
+bước kế là kiểm cấu trúc dữ liệu (không xem lợi suất), rồi người dùng chọn tối đa một ứng viên.
