@@ -1,0 +1,97 @@
+"""Nến 1 phút VN30F1M từ Entrade theo tháng (lần thử #15 — research/log.md 09/12/2026).
+
+Nguồn: `services.entrade.com.vn/chart-api/v2/ohlcs/derivative`, `resolution=1` (API công khai, không có tài liệu, có thể đổi).
+Nến có nhãn giờ VN 09:00 → 14:45 (nến 14:45 = ATC). Có tháng thủng (vd 06/2023 rỗng) ⇒ ghi file rỗng làm dấu, báo cáo.
+Tháng đã có file thì bỏ qua, trừ tháng chưa trọn (tháng hiện tại).
+
+    python scripts/import_entrade_1m.py                     # 08/2018 → nay ⇒ data/ext/entrade_1m/VN30F1M/YYYY-MM.parquet
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from datetime import date, datetime
+from pathlib import Path
+from typing import Callable, Optional, Sequence
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scripts.import_basis_daily import ENTRADE, VN, http_json      # noqa: E402
+
+OUT = Path(__file__).resolve().parent.parent / "data" / "ext" / "entrade_1m"
+COLUMNS = ["ts", "open", "high", "low", "close", "volume"]
+
+
+def months(start: date, end: date) -> list[tuple[int, int]]:
+    out, y, m = [], start.year, start.month
+    while (y, m) <= (end.year, end.month):
+        out.append((y, m))
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def parse(j: dict) -> pd.DataFrame:
+    t = j.get("t") or []
+    if not t:
+        return pd.DataFrame({c: pd.Series(dtype="float64") for c in COLUMNS[1:]}).assign(
+            ts=pd.Series(dtype="datetime64[ns, UTC+07:00]"))[COLUMNS]
+    df = pd.DataFrame({"ts": pd.to_datetime(t, unit="s", utc=True).tz_convert(VN),
+                       "open": j["o"], "high": j["h"], "low": j["l"], "close": j["c"], "volume": j["v"]})
+    return df.drop_duplicates("ts", keep="last").sort_values("ts").reset_index(drop=True)
+
+
+def fetch_month(symbol: str, y: int, m: int, get: Callable = http_json) -> pd.DataFrame:
+    a = int(datetime(y, m, 1, tzinfo=VN).timestamp())
+    ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
+    b = int(datetime(ny, nm, 1, tzinfo=VN).timestamp()) - 1
+    return parse(get(f"{ENTRADE}/derivative", {"symbol": symbol, "resolution": "1", "from": a, "to": b}))
+
+
+def run(symbol: str, start: date, end: date, out: Path, get: Callable = http_json, pause: float = 1.0,
+        today: Optional[date] = None) -> dict[tuple[int, int], int]:
+    from utils.atomic_io import write_dataframe_atomic
+    today = today or datetime.now(VN).date()
+    d = Path(out) / symbol
+    rep: dict[tuple[int, int], int] = {}
+    for y, m in months(start, end):
+        path = d / f"{y:04d}-{m:02d}.parquet"
+        complete = (y, m) < (today.year, today.month)
+        if path.exists() and complete:
+            continue
+        df = fetch_month(symbol, y, m, get)
+        write_dataframe_atomic(df, path)
+        rep[(y, m)] = int(df["ts"].dt.date.nunique()) if len(df) else 0
+        if pause:
+            time.sleep(pause)
+    return rep
+
+
+def load(symbol: str = "VN30F1M", out: Path = OUT) -> pd.DataFrame:
+    files = sorted((Path(out) / symbol).glob("*.parquet"))
+    parts = [pd.read_parquet(f) for f in files]
+    parts = [p for p in parts if len(p)]
+    if not parts:
+        return parse({"t": []})
+    return pd.concat(parts, ignore_index=True).drop_duplicates("ts").sort_values("ts").reset_index(drop=True)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--symbol", default="VN30F1M")
+    ap.add_argument("--start", default="2018-08-01")
+    ap.add_argument("--out", default=str(OUT))
+    ap.add_argument("--pause", type=float, default=1.0)
+    a = ap.parse_args(argv)
+    rep = run(a.symbol, date.fromisoformat(a.start), datetime.now(VN).date(), Path(a.out), pause=a.pause)
+    for (y, m), n in rep.items():
+        print(f"{y}-{m:02d}: {n} ngày" + ("  ⚠️ rỗng" if n == 0 else ""))
+    df = load(a.symbol, Path(a.out))
+    print(f"{a.symbol}: {df['ts'].dt.date.nunique()} ngày có nến 1 phút" if len(df) else "❌ không có dữ liệu")
+    return 0 if len(df) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

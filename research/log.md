@@ -89,8 +89,8 @@ Thứ tự làm: #3 → #4 → #5, mỗi chiến lược một module (test trư
 | 2026-11-27 | Đo tín hiệu: xu hướng trong ngày (`strategy/signals.py:intraday_trend`) — cấu hình #11 | T = (đóng nến hiện tại − mở nến đầu tiên hôm nay) / ADR10; kỳ 60 nến; chiều THUẬN (+1); ngưỡng độ lớn = phân vị 85% của \|T\| trên quan sát IS | nến SSI (`data/ssi/ohlc1m`): IS 22/07→31/12/2025 · OOS-A 01/01→24/03/2026 — **IS chạy 28/11/2026** (desktop) | IS: 89 ngày, 14.329 quan sát; tương quan −0,0206 (t −0,32, ngược chiều); lợi thế thô 0,27 điểm − chi phí 0,87 = −0,59 | p 0,632 / p_adj 1,000 | **KHÔNG CÓ TÍN HIỆU** — dừng, KHÔNG mở OOS (OOS-A vẫn sạch). Đăng ký trước 27/11/2026 |
 | 2026-11-27 | Đo tín hiệu: basis lệch khỏi mức quen (`strategy/signals.py:basis_deviation`) — cấu hình #12 | D = (basis − trung bình basis 30 phút khớp được gần nhất trước đó, hôm nay) / ADR10, basis = đóng HĐ − đóng VN30 cùng phút; kỳ 30 nến; chiều NGHỊCH (−1); ngưỡng độ lớn \|D\| ≥ 0,10 | nến SSI HĐ + chỉ số VN30: IS 15/10→31/12/2026 · OOS 04/01→31/03/2027 | CHƯA CHẠY (chờ đủ dữ liệu) | — | đăng ký trước 27/11/2026 |
 | 2026-12-03 | Theo xu hướng đa thị trường (`backtest/tsmom.py`) — cấu hình #13, KIỂM ĐỊNH XÁC NHẬN TRÊN PAPER | dấu lợi suất 12 tháng; mỗi thị trường nhắm 40 %/năm ÷ N (biến động EWMA, khối tâm 60 ngày); tái cân bằng cuối tháng, khớp giá mở phiên kế ± nửa spread; 10 thị trường (XAU, Brent, WTI, 7 cặp FX chính) | lịch sử 2004→11/2026 CHỈ MÔ TẢ · kiểm định = dữ liệu paper từ 01/2027, nhìn 2 lần (31/12/2028, 31/12/2031), α/2 mỗi lần | CHƯA CHẠY | — | đăng ký trước 03/12/2026; xem mục "#13 — theo xu hướng đa thị trường" |
-| 2026-12-09 | Dòng tiền khối ngoại cổ phiếu VN30 → phiên sau (`backtest/foreign_flow.py`) — cấu hình #14, NHIỀU NGÀY | vị thế = dấu(Σ mua/bán ròng khối ngoại rổ VN30 5 phiên t−4..t), THUẬN; giữ ATC t+1 → ATC t+2, tính lại mỗi ngày | CafeF 02/2012 → 30/11/2026 (thủng 02/2019–07/2021), một lần nhìn | CHƯA CHẠY | — | đăng ký trước 09/12/2026; xem mục #14/#15 |
-| 2026-12-09 | Đảo chiều qua đêm sau phiên bán tháo (`backtest/selloff_overnight.py`) — cấu hình #15, NHIỀU NGÀY | giá 14:29 − đóng t−1 ≤ −1,0·ADR10 ⇒ MUA ATC t, bán ATO t+1; bỏ ngày đáo hạn | Entrade 1 phút VN30F1M 08/2018 → 30/11/2026, một lần nhìn | CHƯA CHẠY | — | đăng ký trước 09/12/2026; xem mục #14/#15 |
+| 2026-12-09 | Dòng tiền khối ngoại cổ phiếu VN30 → phiên sau (`backtest/foreign_flow.py`) — cấu hình #14, NHIỀU NGÀY | vị thế = dấu(Σ mua/bán ròng khối ngoại rổ VN30 5 phiên t−4..t), THUẬN; giữ ATC t+1 → ATC t+2, tính lại mỗi ngày | CafeF 02/2012 → 30/11/2026 (thủng 02/2019–07/2021), một lần nhìn — **chạy 09/12/2026** | 3.044 khoảng, TB +3,74 bp/khoảng sau phí, Sharpe năm 0,50 (nửa đầu 1,06, nửa sau 0,07) | p 0,039 / ×15 = 0,59 | **KHÔNG CÓ TÍN HIỆU**; `research/foreign_flow_2026-12.txt` |
+| 2026-12-09 | Đảo chiều qua đêm sau phiên bán tháo (`backtest/selloff_overnight.py`) — cấu hình #15, NHIỀU NGÀY | giá 14:29 − đóng t−1 ≤ −1,0·ADR10 ⇒ MUA ATC t, bán ATO t+1; bỏ ngày đáo hạn | Entrade 1 phút VN30F1M 08/2018 → 30/11/2026, một lần nhìn — **chạy 09/12/2026** | 159 sự kiện, TB −1,11 điểm/lần sau phí (gộp −0,24), PF 0,73 | p 0,86 / ×15 = 1,0 | **KHÔNG CÓ TÍN HIỆU**; `research/selloff_overnight_2026-12.txt` |
 
 ### Kết quả #3–#5 và kế hoạch (10/11/2026)
 
@@ -1124,3 +1124,24 @@ Chỉ backtest. Không paper/live cho tới khi có kết luận dương + kiể
 
 **Thứ tự (mỗi bước một module, test trước):** `scripts/import_foreign_flow.py` → `backtest/foreign_flow.py` → chạy #14 →
 `scripts/import_entrade_1m.py` → `backtest/selloff_overnight.py` → chạy #15.
+
+**Kết quả #14 (09/12/2026, một lần nhìn — `python -m backtest.foreign_flow`, bản đầy đủ `research/foreign_flow_2026-12.txt`):**
+- 3.044 khoảng có vị thế (mua 1.388, bán 1.656), đứng ngoài 632 (4 khoảng lỗi giá: quanh 01/02/2021 và 18/12/2025), đổi vị
+  thế 394 lần.
+- TB +3,74 bp/khoảng sau phí (gộp +4,35), Sharpe năm 0,50 (CI 90 % 0,07–0,97), DD sâu nhất −4.517 bp, profit factor 1,09.
+- p 0,0391 (ρ₁ 0,036, không cần khối) × 15 = 0,59 ⇒ **KHÔNG CÓ TÍN HIỆU**.
+- Mô tả (không phải kiểm định): nửa đầu 02/2012–04/2018 Sharpe 1,06, nửa sau 04/2018–11/2026 chỉ 0,07; walk-forward 4 đoạn
+  +5.668 / +4.899 / −1.093 / +1.904 bp ⇒ phần lớn lợi thế nằm trước khi có HĐTL (08/2017) và đã gần như mất. Kiểm chéo
+  VN30F1M ATC→ATC 08/2018 → 11/2026: TB +0,39 điểm/khoảng sau phí, Sharpe 0,34. Thứ Hai TB −7,6 bp, thứ Sáu +13,4 bp
+  (mô tả).
+- Không đổi quy tắc, không lập "#14 sửa" từ kết quả này (luật 2).
+
+**Kết quả #15 (09/12/2026, một lần nhìn — `python -m backtest.selloff_overnight`, bản đầy đủ `research/selloff_overnight_2026-12.txt`):**
+- Nến 1 phút Entrade: 1.949 ngày; rỗng 04, 06, 07/2023. 2.039 phiên xét: thiếu nến 1 phút 125, lệch đóng cửa > 0,5 điểm 10,
+  sự kiện rơi vào ngày đáo hạn bỏ 6.
+- 159 sự kiện hợp lệ (≥ 150 ⇒ được kết luận). TB −1,11 điểm/lần sau phí (gộp −0,24 điểm ≈ −2,7 bp; sau phí ≈ −12,7 bp),
+  thắng 51,6 %, profit factor 0,73, Sharpe năm −0,38 (CI 90 % −0,88–0,21).
+- p 0,86 × 15 ⇒ **KHÔNG CÓ TÍN HIỆU**. Trước phí cũng không có đảo chiều qua đêm (−0,24 điểm), cả hai nửa đều âm.
+- Mô tả: 60/159 sự kiện vào thứ Hai — đã kiểm không phải lỗi dữ liệu: đóng thứ Hai − đóng thứ Sáu gồm biến động cuối tuần nên
+  dễ vượt ngưỡng tính theo biên độ trong ngày. Thứ Hai TB +3,30 điểm, các thứ khác âm (mô tả, không kiểm định).
+- Không đổi quy tắc, không lập "#15 sửa" (luật 2). Cùng với #7, đảo chiều sau phiên giảm mạnh trên VN30F không có bằng chứng.

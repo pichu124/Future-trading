@@ -1565,3 +1565,18 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
   204 ⇒ đảo chiều qua đêm cần ≥ ~16 bp/lần (lực 80 %: ~20 bp) sau phí.
 - Rủi ro / giả định còn lại: dữ liệu CafeF/Finhay/Entrade là API không chính thức; dữ liệu theo mã cổ phiếu CafeF 2019–2020 lỗi
   ❓; F1M Entrade 2020 thiếu ~17 phiên; chỉ số VN30 có 2 dòng hỏng (01/02/2021, 18/12/2025). Chờ người dùng chọn ứng viên.
+
+## 09/12/2026 — Lần thử #14 và #15 (nhiều ngày): cả hai KHÔNG CÓ TÍN HIỆU
+
+- Đăng ký trước (commit 24e9091) ⇒ `n_trials` = 15. Một lần nhìn mỗi lần thử.
+- `scripts/import_foreign_flow.py` (CafeF khối ngoại + giá VN30INDEX ⇒ `data/ext/foreign/`), `backtest/foreign_flow.py` (#14).
+- `scripts/import_entrade_1m.py` (nến 1 phút VN30F1M theo tháng ⇒ `data/ext/entrade_1m/`), `backtest/selloff_overnight.py` (#15).
+- #14: 3.044 khoảng, +3,74 bp/khoảng sau phí, Sharpe 0,50, p 0,039 × 15 = 0,59 ⇒ KHÔNG CÓ TÍN HIỆU (nửa sau Sharpe 0,07).
+- #15: 159 sự kiện, −1,11 điểm/lần sau phí (trước phí −0,24), p 0,86 ⇒ KHÔNG CÓ TÍN HIỆU.
+- Kết quả: `research/foreign_flow_2026-12.txt`, `research/selloff_overnight_2026-12.txt`, `research/log.md`, `research/multiday_ideas_2026-12.md` §5.
+- Test viết trước mỗi module (32 test mới). `python -m pytest -q`: 2116 passed.
+- Rủi ro / giả định còn lại:
+  - CafeF/Entrade là API không chính thức;
+  - #14 dùng chỉ số làm giá trước 2018 (giả lập HĐTL, bỏ basis);
+  - nến 1 phút Entrade thủng 3 tháng 2023 + 125 ngày lẻ.
+  - `n_trials` 15 áp cho mọi kết luận dương sau này (luật 1); #12 vẫn `--legacy-rules --n-trials 12`.

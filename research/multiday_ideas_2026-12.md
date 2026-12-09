@@ -101,6 +101,18 @@ Chỉ số VN30 02/2012 → 03/12/2026 (CafeF; bỏ 2 dòng hỏng 01/02/2021 v�
   chiếu cho VN; bằng chứng ở Mỹ đã mất sau 2021.
 - Cả hai vẫn có thể ra "chưa kết luận". Đăng ký tối đa một ứng viên (#14). Người dùng chọn.
 
+## 5. Kết quả hai lần thử (09/12/2026) — đăng ký trước trong `research/log.md`, `n_trials` = 15
+
+| Lần thử | Dữ liệu | Kết quả sau phí | p × 15 | Kết luận |
+|---|---|---|---|---|
+| #14 khối ngoại VN30 → phiên sau | 3.044 khoảng, 02/2012 → 11/2026 | +3,74 bp/khoảng, Sharpe năm 0,50 (nửa đầu 1,06, nửa sau 0,07) | 0,59 | KHÔNG CÓ TÍN HIỆU |
+| #15 đảo chiều qua đêm sau bán tháo | 159 sự kiện, 08/2018 → 11/2026 | −1,11 điểm/lần (trước phí −0,24) | 1,0 | KHÔNG CÓ TÍN HIỆU |
+
+- #14: lợi thế (nếu có) nằm ở giai đoạn trước khi có HĐTL và gần như đã mất; trên VN30F1M 2018–2026 Sharpe 0,34 (mô tả).
+- #15: không có đảo chiều qua đêm kể cả trước phí.
+- Chưa có chiến lược nhiều ngày nào ⇒ chưa dựng khung `multiday.*` (§3 bước 3 không kích hoạt). Còn lại để theo dõi:
+  chu kỳ T+2 / giải chấp, quyền chọn VN30 (2027).
+
 ## Nguồn
 
 - Boyarchenko, Larsen, Whelan — The Overnight Drift, RFS 36(9), 2023: https://www.newyorkfed.org/research/staff_reports/sr917

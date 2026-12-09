@@ -1,0 +1,11 @@
+#15 đảo chiều qua đêm sau phiên bán tháo (VN30F1M, chỉ mua) — 2018-08-13 → 2026-11-30 (một lần nhìn; n_trials = 15)
+  phiên xét 2039: thiếu nến 1 phút 125, thiếu nến 14:25–14:29 0, lệch đóng cửa > 0.5 10, sự kiện ngày đáo hạn bỏ 6, thiếu giá mở t+1 0
+  sự kiện hợp lệ: 159 (cần ≥ 150)
+  TB -1.106 điểm/lần sau phí (gộp -0.236; ≈ -12.7 bp), độ lệch 12.56 điểm, Sharpe mỗi lần -0.088, Sharpe năm -0.38 (CI 90 % (-0.88, 0.21)), tổng -175.9 điểm, DD sâu nhất -264.1 điểm
+  thắng 51.6 %, TB thắng 5.80 / thua -8.47 điểm, profit factor 0.73
+  p 0.8618 (thường 0.8618, khối —, ρ₁ 0.120) × 15 = 1.0000
+  KẾT LUẬN: KHÔNG CÓ TÍN HIỆU
+  walk-forward 4 đoạn (tổng điểm): [-92.0, 3.7, -87.5, -0.13]
+  nửa đầu / nửa sau (mô tả): 2018-09-04→2022-03-28: TB -1.135 điểm · 2022-04-19→2026-11-26: TB -1.079 điểm
+  theo năm (số lần, tổng điểm): 2018 11/-12.3, 2019 20/-16.9, 2020 22/-20.2, 2021 17/-53.3, 2022 35/-40.1, 2023 11/-24.1, 2024 13/-6.6, 2025 13/-57.4, 2026 17/+55.0
+  theo thứ của ngày vào (T2=0; số lần, TB điểm): 0 60/+3.30, 1 24/-2.24, 2 25/-5.57, 3 23/-2.67, 4 27/-4.43
