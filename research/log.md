@@ -1062,3 +1062,8 @@ Chi tiết: `research/multiday_ideas_2026-12.md`. Không tính lợi suất theo
 / 0,64 (VN30 từ 2012) / 0,48 (VN-Index từ 2000). Ứng viên 1: dòng tiền khối ngoại → lợi suất 1–5 phiên sau. Ứng viên 2: đảo chiều
 qua đêm sau phiên bán tháo (Boyarchenko–Larsen–Whelan 2023; đã mất ở Mỹ 2021–25; nhiễm một phần do đã xem #7). Chưa đăng ký gì;
 bước kế là kiểm cấu trúc dữ liệu (không xem lợi suất), rồi người dùng chọn tối đa một ứng viên.
+
+**Kiểm cấu trúc cùng ngày (chỉ đếm, `n_trials` giữ 13):** khối ngoại HĐTL chỉ ~2 năm (không kiểm lịch sử được); khối ngoại cổ phiếu
+VN30 ~12,5 năm (CafeF 02/2012–01/2019 + 08/2021→, Finhay từ 28/05/2021; thủng 02/2019–07/2021) ⇒ cần Sharpe ≥ 0,69. Bán tháo
+(≥ 1 × ADR10): 328 phiên trên VN30 từ 2012, 204 trên F1M từ 08/2018 ⇒ đảo chiều qua đêm cần ≥ ~16 bp/lần. Chi tiết §4 của
+`research/multiday_ideas_2026-12.md`.

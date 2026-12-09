@@ -1552,3 +1552,16 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
 - Rủi ro / giả định còn lại: tài liệu Hàn Quốc về khối ngoại không thống nhất; chưa biết lịch sử dữ liệu khối ngoại cổ phiếu
   (nguồn, năm bắt đầu, giờ công bố) ❓; năm VN chuyển sang T+2 ❓. Bước tiếp chờ người dùng chọn: kiểm dữ liệu cho ứng viên 1
   và đếm sự kiện cho ứng viên 2, rồi đăng ký tối đa một ứng viên.
+
+## 09/12/2026 — Kiểm cấu trúc dữ liệu cho hai ứng viên nhiều ngày (chỉ đếm)
+
+- `research/multiday_ideas_2026-12.md` §4. Không xem lợi suất theo tín hiệu; không phải lần thử, `n_trials` giữ 13; không đổi code.
+- Ứng viên 1 (khối ngoại):
+  - khối ngoại HĐTL chỉ có ~2 năm (SSI giới hạn 730 ngày; CafeF không có) ⇒ không kiểm được bằng lịch sử;
+  - khối ngoại cổ phiếu VN30 (CafeF `VN30INDEX`) đủ 02/2012–01/2019 và 08/2021→ nay, thủng 02/2019–07/2021 (Finhay lấp
+    từ 28/05/2021) ⇒ ~12,5 năm ⇒ cần Sharpe ≥ 0,69 (lực 80 %: 0,93);
+  - CafeF và Finhay lệch 2–12 %, có phiên khác dấu.
+- Ứng viên 2 (đảo chiều qua đêm sau bán tháo): VN30 2012–2026 có 328 phiên giảm ≥ 1 × ADR10 (~21/năm); trên F1M từ 08/2018 có
+  204 ⇒ đảo chiều qua đêm cần ≥ ~16 bp/lần (lực 80 %: ~20 bp) sau phí.
+- Rủi ro / giả định còn lại: dữ liệu CafeF/Finhay/Entrade là API không chính thức; dữ liệu theo mã cổ phiếu CafeF 2019–2020 lỗi
+  ❓; F1M Entrade 2020 thiếu ~17 phiên; chỉ số VN30 có 2 dòng hỏng (01/02/2021, 18/12/2025). Chờ người dùng chọn ứng viên.

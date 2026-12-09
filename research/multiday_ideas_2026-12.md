@@ -52,6 +52,55 @@ khối ngoại có thông tin hay không, và phần dự báo được thườn
 3. **Chọn tối đa MỘT ứng viên để đăng ký** (#14): bản đăng ký ghi trước dữ liệu, quy tắc, phí, điểm nhìn duy nhất, cổng lực.
    Chỉ khi đó mới dựng khung `multiday.*` + luật §5b (giá trị `null`, test trước).
 
+## 4. Kết quả kiểm cấu trúc (09/12/2026, cùng ngày) — chỉ đếm dữ liệu, không xem lợi suất theo tín hiệu
+
+Không phải lần thử; `n_trials` giữ 13. Dữ liệu tải về chỉ nằm trong scratchpad (chưa vào `data/`).
+
+### Ứng viên 1 — dữ liệu khối ngoại
+
+| Nguồn | Phạm vi | Độ đủ |
+|---|---|---|
+| SSI `marketdata_list_daily_stock_infor` theo từng mã HĐTL (cả mã cũ `VN30F2501`) | **chỉ 730 ngày gần nhất** (~12/2024 →) | đủ trong khoảng đó |
+| CafeF `GDKhoiNgoai.ashx`, mã `VN30INDEX` (ngày dạng MM/DD/YYYY) | 06/02/2012 → nay | **đủ 02/2012 → 01/2019** (thiếu 2 phiên) và **08/2021 → nay** (2024 thiếu 10, 2025 thiếu 4); **thủng 02/2019 → 07/2021** (6 đoạn, 547 phiên thiếu) |
+| CafeF mã `VNINDEX` (toàn HOSE) | 2007 → nay | cùng lỗ thủng 2019–2021 |
+| CafeF theo từng mã cổ phiếu, 2019–2020 | — | số dòng/năm vô lý (HPG 562, VNM 1.702) ⇒ không dùng được nếu chưa làm sạch ❓ |
+| Finhay `get_index_foreign_trading_history` VN30 | 28/05/2021 → nay (trước đó rỗng) | lấp được 06–07/2021 |
+| CafeF HĐTL (`VN30F1M`, `VN30F1812`…) | — | không có dữ liệu |
+
+- **Khối ngoại HĐTL chỉ có ~2 năm** ⇒ cần Sharpe ≥ 2,45/√2 ≈ 1,7: **không kiểm được bằng lịch sử**, chỉ có thể kiểm tiến về phía trước.
+- **Khối ngoại cổ phiếu rổ VN30**: dùng được 02/2012 → 01/2019 (~7,0 năm) + 06/2021 → nay (~5,5 năm) ≈ **12,5 năm**
+  ⇒ Sharpe tối thiểu **0,69**, lực 80 % cần **0,93** (cùng z ≈ 2,45).
+- **Hai nguồn lệch nhau một chút:** 5 phiên đầu 01/2022, CafeF so với Finhay lệch 2–12 %, riêng 10/01/2022 khác dấu
+  (+38 tỷ vs −12,6 tỷ; phiên ròng nhỏ). Nếu đăng ký phải chốt trước: mỗi đoạn dùng một nguồn, cách xử lý phiên thiếu.
+- Giờ công bố: số khối ngoại cuối ngày có sau đóng cửa ⇒ tín hiệu ngày t, vào lệnh ATO phiên t+1 (đúng luật §6).
+
+### Ứng viên 2 — số phiên bán tháo
+
+Bán tháo = đóng t − đóng t−1 ≤ −k × ADR10 (ADR10 = TB (cao − thấp) 10 phiên trước, không gồm t). Chỉ đếm, không xem phiên sau.
+Chỉ số VN30 02/2012 → 03/12/2026 (CafeF; bỏ 2 dòng hỏng 01/02/2021 và 18/12/2025):
+
+| k | 2012 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 2026 | Tổng | TB/năm |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0,5 | 49 | 54 | 52 | 64 | 54 | 40 | 61 | 48 | 40 | 42 | 63 | 55 | 43 | 37 | 72 | 774 | 50 |
+| 0,75 | 26 | 31 | 38 | 35 | 43 | 22 | 36 | 33 | 28 | 29 | 50 | 39 | 31 | 24 | 52 | 517 | 34 |
+| 1,0 | 17 | 24 | 23 | 19 | 19 | 13 | 24 | 17 | 22 | 18 | 31 | 24 | 23 | 14 | 40 | 328 | 21 |
+
+- VN30F1M (08/2018 →): k = 1,0 ⇒ **204 sự kiện**. 2020 thiếu ~17 phiên trong dữ liệu Entrade.
+- Đoạn qua đêm (ATC → ATO) chỉ đo được trên HĐTL từ 2018: giá mở của chỉ số VN30 (σ qua đêm 50 bp) gồm giá mở cũ của
+  cổ phiếu, không phải giá giao dịch được (σ qua đêm của F1M là 66 bp).
+- **Ngưỡng cho mỗi sự kiện**: Sharpe mỗi sự kiện ≥ 2,45/√n.
+  - n = 204 (F1M, k = 1): ≥ 0,17 (lực 80 %: 0,23) ⇒ đảo chiều qua đêm TB phải ≥ **~16 bp** (lực 80 %: ~20 bp) sau
+    khi cộng phí 4,9 bp. Giữ tới đóng cửa phiên sau (σ ~146 bp) ⇒ cần ~30 bp.
+  - Sự kiện dồn cụm (2022, 2026) ⇒ cỡ mẫu hiệu dụng nhỏ hơn; luật 4 (khối 5 ngày) sẽ áp.
+
+### Đọc kết quả
+
+- **Ứng viên 1 khả thi về dữ liệu** với khối ngoại cổ phiếu VN30 (~12,5 năm, ~3.000 phiên), nhưng cần Sharpe ≥ 0,69, cao
+  hơn mức tài liệu thường thấy cho tín hiệu dòng tiền ở thang nhiều ngày. Khối ngoại HĐTL thì không có lịch sử.
+- **Ứng viên 2 khả thi về số sự kiện** (204 trên HĐTL) nếu đảo chiều qua đêm ≥ ~16–20 bp mỗi lần. Chưa có số liệu tham
+  chiếu cho VN; bằng chứng ở Mỹ đã mất sau 2021.
+- Cả hai vẫn có thể ra "chưa kết luận". Đăng ký tối đa một ứng viên (#14). Người dùng chọn.
+
 ## Nguồn
 
 - Boyarchenko, Larsen, Whelan — The Overnight Drift, RFS 36(9), 2023: https://www.newyorkfed.org/research/staff_reports/sr917
