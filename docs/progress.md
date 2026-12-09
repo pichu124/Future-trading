@@ -1578,5 +1578,5 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
 - Rủi ro / giả định còn lại:
   - CafeF/Entrade là API không chính thức;
   - #14 dùng chỉ số làm giá trước 2018 (giả lập HĐTL, bỏ basis);
-  - nến 1 phút Entrade thủng 3 tháng 2023 + 125 ngày lẻ.
+  - nến 1 phút Entrade thủng 03–09/2023 (rỗng 04, 06, 07; tháng 3/5/8/9 thưa) — nằm trong 125 ngày thiếu.
   - `n_trials` 15 áp cho mọi kết luận dương sau này (luật 1); #12 vẫn `--legacy-rules --n-trials 12`.

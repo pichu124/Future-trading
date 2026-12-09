@@ -1137,7 +1137,7 @@ Chỉ backtest. Không paper/live cho tới khi có kết luận dương + kiể
 - Không đổi quy tắc, không lập "#14 sửa" từ kết quả này (luật 2).
 
 **Kết quả #15 (09/12/2026, một lần nhìn — `python -m backtest.selloff_overnight`, bản đầy đủ `research/selloff_overnight_2026-12.txt`):**
-- Nến 1 phút Entrade: 1.949 ngày; rỗng 04, 06, 07/2023. 2.039 phiên xét: thiếu nến 1 phút 125, lệch đóng cửa > 0,5 điểm 10,
+- Nến 1 phút Entrade: 1.949 ngày; rỗng 04, 06, 07/2023 và thưa cả 03–09/2023 (tháng 3: 16 ngày, 5: 1, 8: 2, 9: 6). 2.039 phiên xét: thiếu nến 1 phút 125, lệch đóng cửa > 0,5 điểm 10,
   sự kiện rơi vào ngày đáo hạn bỏ 6.
 - 159 sự kiện hợp lệ (≥ 150 ⇒ được kết luận). TB −1,11 điểm/lần sau phí (gộp −0,24 điểm ≈ −2,7 bp; sau phí ≈ −12,7 bp),
   thắng 51,6 %, profit factor 0,73, Sharpe năm −0,38 (CI 90 % −0,88–0,21).
