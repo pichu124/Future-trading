@@ -112,7 +112,7 @@ def summary(act: pd.DataFrame, n_sim: int = DEFAULT.mc_sims, ann: int = ANN, col
         "profit_factor": float(wins.sum() / -losses.sum()) if len(losses) and losses.sum() < 0 else None,
         "total_bp": float(x.sum()), "max_dd_bp": _max_dd(x),
         "by_year": act.groupby(t1.dt.year)[col].agg(["count", "sum", "mean"]).round(2).to_dict("index"),
-        "by_weekday": act.groupby(t1.dt.dayofweek)[col].agg(["count", "mean"]).round(2).to_dict("index"),
+        "by_weekday": act.groupby(t1.dt.day_of_week)[col].agg(["count", "mean"]).round(2).to_dict("index"),
         "walk_forward": walk_forward_consistency(trades),
         "sharpe_ci": None if ci is None else tuple(round(v * math.sqrt(ann), 2) for v in ci),
         "halves": [{"from": str(act["t1"].iloc[a]), "to": str(act["t1"].iloc[b - 1]), "mean_bp": float(x[a:b].mean()),
