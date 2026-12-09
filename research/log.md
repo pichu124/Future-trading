@@ -89,6 +89,8 @@ Thứ tự làm: #3 → #4 → #5, mỗi chiến lược một module (test trư
 | 2026-11-27 | Đo tín hiệu: xu hướng trong ngày (`strategy/signals.py:intraday_trend`) — cấu hình #11 | T = (đóng nến hiện tại − mở nến đầu tiên hôm nay) / ADR10; kỳ 60 nến; chiều THUẬN (+1); ngưỡng độ lớn = phân vị 85% của \|T\| trên quan sát IS | nến SSI (`data/ssi/ohlc1m`): IS 22/07→31/12/2025 · OOS-A 01/01→24/03/2026 — **IS chạy 28/11/2026** (desktop) | IS: 89 ngày, 14.329 quan sát; tương quan −0,0206 (t −0,32, ngược chiều); lợi thế thô 0,27 điểm − chi phí 0,87 = −0,59 | p 0,632 / p_adj 1,000 | **KHÔNG CÓ TÍN HIỆU** — dừng, KHÔNG mở OOS (OOS-A vẫn sạch). Đăng ký trước 27/11/2026 |
 | 2026-11-27 | Đo tín hiệu: basis lệch khỏi mức quen (`strategy/signals.py:basis_deviation`) — cấu hình #12 | D = (basis − trung bình basis 30 phút khớp được gần nhất trước đó, hôm nay) / ADR10, basis = đóng HĐ − đóng VN30 cùng phút; kỳ 30 nến; chiều NGHỊCH (−1); ngưỡng độ lớn \|D\| ≥ 0,10 | nến SSI HĐ + chỉ số VN30: IS 15/10→31/12/2026 · OOS 04/01→31/03/2027 | CHƯA CHẠY (chờ đủ dữ liệu) | — | đăng ký trước 27/11/2026 |
 | 2026-12-03 | Theo xu hướng đa thị trường (`backtest/tsmom.py`) — cấu hình #13, KIỂM ĐỊNH XÁC NHẬN TRÊN PAPER | dấu lợi suất 12 tháng; mỗi thị trường nhắm 40 %/năm ÷ N (biến động EWMA, khối tâm 60 ngày); tái cân bằng cuối tháng, khớp giá mở phiên kế ± nửa spread; 10 thị trường (XAU, Brent, WTI, 7 cặp FX chính) | lịch sử 2004→11/2026 CHỈ MÔ TẢ · kiểm định = dữ liệu paper từ 01/2027, nhìn 2 lần (31/12/2028, 31/12/2031), α/2 mỗi lần | CHƯA CHẠY | — | đăng ký trước 03/12/2026; xem mục "#13 — theo xu hướng đa thị trường" |
+| 2026-12-09 | Dòng tiền khối ngoại cổ phiếu VN30 → phiên sau (`backtest/foreign_flow.py`) — cấu hình #14, NHIỀU NGÀY | vị thế = dấu(Σ mua/bán ròng khối ngoại rổ VN30 5 phiên t−4..t), THUẬN; giữ ATC t+1 → ATC t+2, tính lại mỗi ngày | CafeF 02/2012 → 30/11/2026 (thủng 02/2019–07/2021), một lần nhìn | CHƯA CHẠY | — | đăng ký trước 09/12/2026; xem mục #14/#15 |
+| 2026-12-09 | Đảo chiều qua đêm sau phiên bán tháo (`backtest/selloff_overnight.py`) — cấu hình #15, NHIỀU NGÀY | giá 14:29 − đóng t−1 ≤ −1,0·ADR10 ⇒ MUA ATC t, bán ATO t+1; bỏ ngày đáo hạn | Entrade 1 phút VN30F1M 08/2018 → 30/11/2026, một lần nhìn | CHƯA CHẠY | — | đăng ký trước 09/12/2026; xem mục #14/#15 |
 
 ### Kết quả #3–#5 và kế hoạch (10/11/2026)
 
@@ -1067,3 +1069,58 @@ bước kế là kiểm cấu trúc dữ liệu (không xem lợi suất), rồi
 VN30 ~12,5 năm (CafeF 02/2012–01/2019 + 08/2021→, Finhay từ 28/05/2021; thủng 02/2019–07/2021) ⇒ cần Sharpe ≥ 0,69. Bán tháo
 (≥ 1 × ADR10): 328 phiên trên VN30 từ 2012, 204 trên F1M từ 08/2018 ⇒ đảo chiều qua đêm cần ≥ ~16 bp/lần. Chi tiết §4 của
 `research/multiday_ideas_2026-12.md`.
+
+## 2026-12-09 — #14 và #15 — hai lần thử NHIỀU NGÀY (module §5b): đăng ký trước
+
+Người dùng quyết 09/12/2026: thử cả hai ứng viên của `research/multiday_ideas_2026-12.md` (§2, §4). Ghi TRƯỚC khi tính bất kỳ
+lợi suất nào theo hai tín hiệu này; trước đó chỉ đếm dữ liệu và đếm sự kiện (§4). Áp luật phương pháp 03/12/2026.
+
+**`n_trials`:** thêm hai dòng ⇒ **15**. Ngưỡng luật 1: p × 15 < 0,1 ⇒ z ≈ 2,475. #12 vẫn chạy `--legacy-rules --n-trials 12`.
+Chỉ backtest. Không paper/live cho tới khi có kết luận dương + kiểm định xác nhận riêng (luật 5) + người dùng đồng ý riêng (CLAUDE.md §1).
+
+**Chung cho cả hai:**
+- Một lần nhìn duy nhất, trên toàn bộ dữ liệu khai dưới đây (luật 2). Không đổi tham số, ngưỡng, nguồn, cách xử lý dữ liệu sau
+  khi xem. Thấy lỗi code thì sửa lỗi, ghi lại, chạy lại; không "sửa" quy tắc.
+- **CÓ TÍN HIỆU** ⇔ TB P&L sau phí > 0 **và** p (`validation.daily_pvalue`, 20.000 lần lật, khối 5 khi |ρ₁| > 2/√n) × 15 < 0,1.
+  Ngược lại: KHÔNG CÓ TÍN HIỆU (không phân biệt "không có" với "thiếu lực").
+- Báo cáo (CLAUDE.md §6): số lượt, win rate, TB thắng/thua, profit factor, max drawdown, P&L sau phí, theo năm, theo thứ trong
+  tuần, walk-forward 4 đoạn theo thời gian, CI Sharpe bootstrap 90 %, nửa đầu / nửa sau (mô tả, không phải kiểm định riêng).
+- Phí khứ hồi 0,87 điểm (phí DNSE + sở + VSDC + thuế ≈ 0,23 điểm/chiều theo `settings.yaml`, cộng trượt), quy ra 4,9 bp
+  (1 chiều = 2,45 bp) khi P&L tính theo lợi suất. Phí giữ qua đêm: chỉ có phí quản lý ký quỹ VSDC 0,0024 %/tháng ⇒ bỏ qua (ghi rõ).
+
+**#14 — Dòng tiền khối ngoại cổ phiếu VN30 → phiên sau, THUẬN.**
+- Cơ sở: dòng vốn ngoại vào thị trường mới nổi bền và dự báo dương lợi suất sau đó (Froot–O'Connell–Seasholes 2001);
+  KOSPI200: khối ngoại có thông tin (Ko 2012; Kim–Ohk 2015) — tài liệu không thống nhất (Ryu 2013).
+- Dữ liệu:
+  - khối ngoại: CafeF `GDKhoiNgoai.ashx`, mã `VN30INDEX`, trường `GTDGRong` (giá trị ròng VNĐ, gồm khớp lệnh + thoả thuận);
+    CHỈ CafeF (không ghép Finhay — chỉ đọc được qua MCP);
+  - giá: chỉ số VN30 đóng cửa, CafeF `PriceHistory.ashx` `VN30INDEX`; lịch phiên = ngày có giá chỉ số;
+  - 06/02/2012 → 30/11/2026 (khoảng lợi suất cuối kết thúc ≤ 30/11/2026).
+- Tín hiệu sau đóng cửa phiên t: S_t = Σ `GTDGRong` của 5 phiên t−4..t. Thiếu bất kỳ phiên nào trong 5 ⇒ đứng ngoài.
+- Vị thế cho khoảng ATC t+1 → ATC t+2: dấu(S_t) (S_t = 0 ⇒ đứng ngoài). Tính lại mỗi ngày.
+- P&L khoảng = vị thế × ln(C_{t+2} / C_{t+1}) × 10⁴ bp − 2,45 bp × |vị thế mới − vị thế cũ| (phí tính lúc đổi vị thế ở ATC t+1).
+- Lỗi giá: khoảng có |ln lợi suất ngày| > 0,2 (lỗi thập phân, như 01/02/2021, 18/12/2025) ⇒ đứng ngoài, in ra.
+- Kiểm định trên chuỗi các khoảng có vị thế ≠ 0, theo thứ tự thời gian.
+- **Lực:** ~12,5 năm có dữ liệu ⇒ cần Sharpe năm ≥ 0,70 (lực 80 %: 0,94).
+- Kiểm chéo MÔ TẢ (không vào kết luận): cùng tín hiệu trên VN30F1M (Entrade ngày, 08/2018 →) ATC → ATC, phí 0,87 điểm/khứ
+  hồi; khoảng mà t+1 là ngày đáo hạn thì giá đầu = đóng F2M ngày t+1.
+
+**#15 — Đảo chiều qua đêm sau phiên bán tháo (VN30F1M), CHỈ MUA.**
+- Cơ sở: Boyarchenko–Larsen–Whelan (RFS 2023): bán tháo ⇒ đảo chiều qua đêm dương (bù rủi ro tồn kho); đã mất ở Mỹ 2021–25
+  (NY Fed 07/2026). Liên quan #7 (vào 09:16, đã trượt) — #7 không có đoạn ATC → 09:16; đã xem kết quả #7 ⇒ nhiễm một phần.
+- Dữ liệu: Entrade `chart-api/v2/ohlcs/derivative` VN30F1M — nến 1 phút (`resolution=1`) và nến ngày (`1D`), F2M ngày;
+  08/2018 → 30/11/2026. Nến 1 phút có tháng thủng (vd 06/2023) ⇒ ngày thiếu thì không xét.
+- Ngày t hợp lệ khi: có nến 1 phút có nhãn trong [14:25, 14:29] (P_1429 = đóng của nến muộn nhất trong đó); |đóng nến 1 phút
+  cuối ngày − đóng ngày| ≤ 0,5 điểm; có ADR10.
+- ADR10(t) = TB (cao − thấp) nến ngày F1M của 10 phiên t−10..t−1 (đủ 10).
+- C(t−1) = đóng ngày F1M phiên t−1; nếu t−1 là ngày đáo hạn thì dùng đóng F2M phiên t−1.
+- **Sự kiện:** P_1429(t) − C(t−1) ≤ −1,0 × ADR10(t), và t KHÔNG phải ngày đáo hạn.
+- **Lệnh:** mua 1 HĐ ở ATC phiên t, bán ở ATO phiên t+1. P&L = mở ngày F1M(t+1) − đóng ngày F1M(t) − 0,87 điểm.
+  Thiếu giá mở t+1 ⇒ bỏ sự kiện. Sự kiện liên tiếp ngày nào cũng mua/bán lại (không gộp).
+- Ngày đáo hạn: thứ Năm tuần 3 theo lịch phiên của dữ liệu, lùi khi nghỉ (`basis_study.expiries`).
+- Kiểm định trên chuỗi P&L từng sự kiện (mỗi sự kiện một ngày khác nhau), theo thứ tự thời gian.
+- **Cỡ mẫu tối thiểu:** < 150 sự kiện hợp lệ ⇒ CHƯA ĐỦ MẪU, không kết luận (vẫn tính `n_trials`).
+- **Lực:** ~200 sự kiện ⇒ cần Sharpe mỗi sự kiện ≥ 0,17 (lực 80 %: 0,23) ≈ đảo chiều TB ≥ ~16–20 bp sau phí (σ qua đêm F1M 66 bp).
+
+**Thứ tự (mỗi bước một module, test trước):** `scripts/import_foreign_flow.py` → `backtest/foreign_flow.py` → chạy #14 →
+`scripts/import_entrade_1m.py` → `backtest/selloff_overnight.py` → chạy #15.
