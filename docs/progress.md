@@ -1,5 +1,16 @@
 # Tiến độ
 
+## 2026-12-11 — Lưu trữ mọi dữ liệu phân tích (docs/data_inventory.md)
+
+- Người dùng yêu cầu: mọi dữ liệu dùng để phân tích phải có bản lưu dùng lại được. Kiểm kê + chỗ lưu: `docs/data_inventory.md`.
+- `utils/backup.py` + `download_today.py`: sao lưu một chiều `data/` → `paths.backup_dir` mỗi chiều (không bao giờ xoá
+  ở bản sao; bỏ file tạm; tmp-rồi-tráo; một file lỗi không chặn file khác). `backup_dir: null` ⇒ Telegram nhắc mỗi ngày.
+  Test: `tests/test_backup.py` (14 trường hợp), `tests/test_download_today.py` (+2).
+- Nhánh `claude/ssi-bar-archive`: thêm `dnse_prop/` (tự doanh), `ssi_daily/` (dữ liệu ngày + khối ngoại từng HĐ, đã tải
+  bù mọi HĐ đáo hạn từ 12/2024), `market_daily/` (chỉ số, tỷ giá, khối ngoại rổ VN30, danh sách HĐ, tin Finhay) — tác
+  vụ hẹn giờ 15:47 T2–T6.
+- Việc người dùng: đặt `paths.backup_dir` trên laptop; `git pull` trước 15:30.
+
 ## 2026-12-11 — Ghi OI hằng ngày (recorder/open_interest.py)
 
 - Không connector nào có OI; DNSE secdef có `openInterestQuantity`. `recorder/open_interest.py`: hỏi secdef mọi HĐ

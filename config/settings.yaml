@@ -9,6 +9,11 @@ paths:
   data_dir: data
   state_dir: state
   log_dir: logs        # log JSON theo ngày (bot_YYYY-MM-DD.jsonl, record_YYYY-MM-DD.jsonl)
+  # Sao lưu một chiều data_dir (scripts/download_today.py ~15:30, utils/backup.py): chép file mới/đổi, KHÔNG xoá.
+  # Đường dẫn TUYỆT ĐỐI, ngoài data_dir; được phép nằm trong Dropbox/OneDrive (bản sao, bot không đọc).
+  # "{host}" = hostname ⇒ hai máy không ghi chồng. null ⇒ không sao lưu, Telegram nhắc mỗi ngày.
+  # Ví dụ Windows: "C:/Users/<tên>/Dropbox/future-trading-backup/{host}/data"
+  backup_dir: null
   # Thư mục data_warehouse của vnstock-dashboard (chỉ để import dữ liệu cũ).
   # Ví dụ Windows: C:/vnstock/data_warehouse
   dashboard_warehouse: null

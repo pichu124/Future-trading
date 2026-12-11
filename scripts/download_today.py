@@ -8,7 +8,8 @@ chạy ~15:30 mỗi ngày giao dịch (docs/runner.md "Tải lịch sử tự đ
 - Kiểm lịch sử `history_download.history_days` phiên cho phiên KẾ TIẾP sau phiên tải cuối bằng đúng hàm runner dùng
   (`live.history.load_live_history`) ⇒ sáng mai runner không bị thoát vì thiếu dữ liệu.
 - Chụp OI các HĐTL VN30 (DNSE secdef) vào `<data_dir>/open_interest/` (`recorder/open_interest.py`, 11/12/2026).
-- Lỗi tải / hết hạn mức / lịch sử chưa đủ / chụp OI lỗi ⇒ Telegram `trading` + thoát 1 (hạn mức: 3). Ổn ⇒ im lặng, thoát 0.
+- Sao lưu một chiều `data_dir` → `paths.backup_dir` (`utils/backup.py`, 11/12/2026; chưa đặt ⇒ nhắc qua Telegram).
+- Lỗi tải / hết hạn mức / lịch sử chưa đủ / chụp OI lỗi / sao lưu lỗi ⇒ Telegram `trading` + thoát 1 (hạn mức: 3). Ổn ⇒ im lặng, thoát 0.
 
     python scripts/download_today.py               # Task Scheduler
     python scripts/download_today.py --notify-ok   # thử: gửi cả khi ổn
@@ -42,7 +43,8 @@ def catchup_start(today: date, cal: TradingCalendar, n: int) -> date:
 def run(now: datetime, cal: TradingCalendar, *, downloader: Callable[[date, date], dict],
         checker: Callable[[date], Optional[str]], notify: Callable[[str], None], notify_ok: bool = False,
         catchup_days: int = 5, not_before: time = time(14, 50),
-        oi_recorder: Optional[Callable[[datetime], Optional[str]]] = None) -> int:
+        oi_recorder: Optional[Callable[[datetime], Optional[str]]] = None,
+        backup: Optional[Callable[[], Optional[str]]] = None) -> int:
     today = now.date()
     if cal.is_trading_day(today) and now.time() >= not_before:
         last = today
@@ -75,6 +77,13 @@ def run(now: datetime, cal: TradingCalendar, *, downloader: Callable[[date, date
             oi = f"OI lỗi: {type(exc).__name__}: {exc}"
         if oi:
             problems.append(oi)
+    if backup is not None:                         # sao lưu data/ (utils/backup.py) — SAU tải + OI để chép cả file mới
+        try:
+            bk = backup()
+        except Exception as exc:
+            bk = f"sao lưu lỗi: {type(exc).__name__}: {exc}"
+        if bk:
+            problems.append(bk)
     head = f"tải lịch sử {start}→{last}"
     if problems:
         notify(f"⚠️ {head}: " + "; ".join(problems))
@@ -145,9 +154,17 @@ def main(argv=None) -> int:
     def oi_recorder(now: datetime) -> Optional[str]:
         return record_oi(client.get, data_dir, now.date(), cal, now.replace(tzinfo=None))
 
+    from utils.backup import run_backup
+    bdir = settings.get("paths.backup_dir")
+    bdir = Path(str(bdir).replace("{host}", host)) if bdir else None
+
+    def backup() -> Optional[str]:
+        return run_backup(data_dir, bdir)
+
     return run(to_vn(mclock.now()), cal, downloader=downloader, checker=checker, notify=notify,
                notify_ok=args.notify_ok, catchup_days=int(settings.require("history_download.catchup_days")),
-               not_before=_hhmm(settings.require("history_download.not_before")), oi_recorder=oi_recorder)
+               not_before=_hhmm(settings.require("history_download.not_before")), oi_recorder=oi_recorder,
+               backup=backup)
 
 
 if __name__ == "__main__":

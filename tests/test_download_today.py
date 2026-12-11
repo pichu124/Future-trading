@@ -184,3 +184,22 @@ def test_oi_exception_does_not_crash():
 def test_quota_exit_code_wins_over_oi_problem():
     r = Rig(summary={"written": 0, "skipped": 0, "errors": 0, "stopped": "429"})
     assert r.run(datetime(2026, 11, 12, 15, 30), oi_recorder=lambda t: "OI lỗi") == 3
+
+
+# ---- sao lưu data/ (utils/backup.py) — 11/12/2026 ----
+
+def test_backup_runs_after_oi_and_problem_is_reported():
+    r, order = Rig(), []
+    code = r.run(datetime(2026, 11, 12, 15, 30), oi_recorder=lambda t: order.append("oi"),
+                 backup=lambda: order.append("backup") or "sao lưu: chưa đặt paths.backup_dir")
+    assert order == ["oi", "backup"] and code == 1 and "backup_dir" in r.sent[0]
+
+
+def test_backup_ok_silent_and_exception_caught():
+    r = Rig()
+    assert r.run(datetime(2026, 11, 12, 15, 30), backup=lambda: None) == 0 and r.sent == []
+
+    def boom():
+        raise OSError("disk")
+    r2 = Rig()
+    assert r2.run(datetime(2026, 11, 12, 15, 30), backup=boom) == 1 and "disk" in r2.sent[0]
