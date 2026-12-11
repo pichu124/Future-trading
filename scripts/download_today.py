@@ -159,7 +159,7 @@ def main(argv=None) -> int:
     bdir = Path(str(bdir).replace("{host}", host)).expanduser() if bdir else None
 
     def backup() -> Optional[str]:
-        return run_backup(data_dir, bdir)
+        return run_backup(data_dir, bdir, min_free_gb=float(settings.get("paths.backup_min_free_gb", 5)))
 
     return run(to_vn(mclock.now()), cal, downloader=downloader, checker=checker, notify=notify,
                notify_ok=args.notify_ok, catchup_days=int(settings.require("history_download.catchup_days")),

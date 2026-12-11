@@ -5,7 +5,7 @@
 - Người dùng yêu cầu: mọi dữ liệu dùng để phân tích phải có bản lưu dùng lại được. Kiểm kê + chỗ lưu: `docs/data_inventory.md`.
 - `utils/backup.py` + `download_today.py`: sao lưu một chiều `data/` → `paths.backup_dir` mỗi chiều (không bao giờ xoá
   ở bản sao; bỏ file tạm; tmp-rồi-tráo; một file lỗi không chặn file khác). `backup_dir: null` ⇒ Telegram nhắc mỗi ngày.
-  Test: `tests/test_backup.py` (14 trường hợp), `tests/test_download_today.py` (+2).
+  Test: `tests/test_backup.py` (18 trường hợp, gồm chốt dung lượng trống ≥ 5 GB), `tests/test_download_today.py` (+2).
 - Nhánh `claude/ssi-bar-archive`: thêm `dnse_prop/` (tự doanh), `ssi_daily/` (dữ liệu ngày + khối ngoại từng HĐ, đã tải
   bù mọi HĐ đáo hạn từ 12/2024), `market_daily/` (chỉ số, tỷ giá, khối ngoại rổ VN30, danh sách HĐ, tin Finhay) — tác
   vụ hẹn giờ 15:47 T2–T6.

@@ -16,6 +16,7 @@ paths:
   # Người dùng chọn Google Drive (11/12/2026): thư mục "future-trading-backup" trong My Drive, đồng bộ qua Google Drive
   # for desktop (mặc định ổ G:, "My Drive"; giao diện tiếng Việt có thể là "Drive của tôi" — kiểm trong Explorer).
   backup_dir: "G:/My Drive/future-trading-backup/{host}/data"
+  backup_min_free_gb: 5  # chép xong mà đích còn < N GB ⇒ không chép, báo Telegram (Drive đầy ⇒ Gmail ngừng nhận thư)
   # Thư mục data_warehouse của vnstock-dashboard (chỉ để import dữ liệu cũ).
   # Ví dụ Windows: C:/vnstock/data_warehouse
   dashboard_warehouse: null

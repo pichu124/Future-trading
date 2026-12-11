@@ -119,3 +119,35 @@ def test_run_backup_errors_reported_not_raised(tree):
     src, _ = tree
     why = B.run_backup(src, src / "inside")
     assert why and "sao lưu" in why
+
+
+# ---- chốt dung lượng trống ở đích (Google Drive còn 11,2 GB — 11/12/2026) ----
+
+def test_refuses_when_copy_would_leave_too_little_free_space(tree, monkeypatch):
+    src, dst = tree
+    monkeypatch.setattr(B, "_free_bytes", lambda p: 4)          # cần chép 5 byte, chỉ còn 4
+    with pytest.raises(B.NotEnoughSpace):
+        B.backup_tree(src, dst, min_free_bytes=0)
+    assert not dst.exists() or not any(dst.rglob("*.parquet"))
+
+
+def test_keeps_min_free_margin(tree, monkeypatch):
+    src, dst = tree
+    monkeypatch.setattr(B, "_free_bytes", lambda p: 100)
+    with pytest.raises(B.NotEnoughSpace):
+        B.backup_tree(src, dst, min_free_bytes=96)               # 100 − 5 < 96
+    assert B.backup_tree(src, dst, min_free_bytes=95)["copied"] == 2
+
+
+def test_free_space_counts_only_files_to_copy(tree, monkeypatch):
+    src, dst = tree
+    B.backup_tree(src, dst)                                      # đã có bản sao ⇒ lần sau cần 0 byte
+    monkeypatch.setattr(B, "_free_bytes", lambda p: 10)
+    assert B.backup_tree(src, dst, min_free_bytes=10)["skipped"] == 2
+
+
+def test_run_backup_reports_not_enough_space(tree, monkeypatch):
+    src, dst = tree
+    monkeypatch.setattr(B, "_free_bytes", lambda p: 0)
+    why = B.run_backup(src, dst, min_free_gb=5)
+    assert why and "dung lượng" in why
