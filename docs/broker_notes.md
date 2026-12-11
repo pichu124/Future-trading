@@ -189,6 +189,9 @@ Còn ❓ trên dây — downloader **tự kiểm, không đoán** (sai ⇒ báo 
     `download_today.py` chạy (~15:30) ⇒ `data/open_interest/YYYY-MM-DD.parquet`. ❓ OI lúc chụp thuộc phiên nào
     (cập nhật trong phiên / cuối phiên / tối) chưa kiểm — file lưu kèm `basicPrice`, `time` và JSON thô để đối chiếu
     với số HNX công bố. Tài liệu `get-symbol-secdef` không mô tả trường này.
+    Lần chụp thật đầu (laptop 11/12/2026 11:42): 4 HĐ OK — F2612 31.451, F2701 2.597, F2703 354, F2706 164; `time` =
+    08:00:06 sáng D và `basicPrice` = giá tham chiếu D ⇒ bản secdef phát đầu ngày, KHÔNG đổi trong phiên ⇒ nhiều khả năng
+    OI cuối phiên D-1. Còn ❓: fixture 09/11 có `time` 19:58 (= lúc gọi) ⇒ có thể được cập nhật buổi tối; so bản 15:30.
   - **Tự doanh phái sinh**: Open API KHÔNG có endpoint (sitemap developers.dnse.com.vn 11/12/2026: chỉ có
     `GET /price/:symbol/foreign-trading` cho khối ngoại). Chỉ connector DNSE MCP có (`price_get_derivative_net_transaction`
     / `_cumulative`, `transaction_statistic_type=proprietary_trading`) ⇒ chỉ dùng cho research, không vào bot.
