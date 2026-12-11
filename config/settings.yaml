@@ -12,8 +12,10 @@ paths:
   # Sao lưu một chiều data_dir (scripts/download_today.py ~15:30, utils/backup.py): chép file mới/đổi, KHÔNG xoá.
   # Đường dẫn TUYỆT ĐỐI, ngoài data_dir; được phép nằm trong Dropbox/OneDrive (bản sao, bot không đọc).
   # "{host}" = hostname ⇒ hai máy không ghi chồng. null ⇒ không sao lưu, Telegram nhắc mỗi ngày.
-  # "~" = thư mục người dùng (C:/Users/<tên> trên Windows). Ví dụ: "~/Dropbox/future-trading-backup/{host}/data"
-  backup_dir: null
+  # "~" = thư mục người dùng (C:/Users/<tên> trên Windows).
+  # Người dùng chọn Google Drive (11/12/2026): thư mục "future-trading-backup" trong My Drive, đồng bộ qua Google Drive
+  # for desktop (mặc định ổ G:, "My Drive"; giao diện tiếng Việt có thể là "Drive của tôi" — kiểm trong Explorer).
+  backup_dir: "G:/My Drive/future-trading-backup/{host}/data"
   # Thư mục data_warehouse của vnstock-dashboard (chỉ để import dữ liệu cũ).
   # Ví dụ Windows: C:/vnstock/data_warehouse
   dashboard_warehouse: null

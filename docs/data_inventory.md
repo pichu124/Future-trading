@@ -28,8 +28,9 @@ cafef/vnexpress/MarketWatch) cùng nhận định. Đây là bản lưu tin bu�
 | `data/ext/` | Basis ngày (Entrade, từ 2018), khối ngoại rổ VN30 (CafeF, từ 2012), dữ liệu ngoài khác | script `import_*.py`, chạy tay — tải lại được |
 
 **Bản sao:** `download_today.py` sao lưu một chiều `data/` → `paths.backup_dir` mỗi chiều (`utils/backup.py`: chép file
-mới/đổi, không bao giờ xoá). `backup_dir: null` ⇒ Telegram nhắc mỗi ngày cho tới khi đặt. Nên đặt trong Dropbox/OneDrive
-(`.../future-trading-backup/{host}/data`) để có bản trên cloud; bot không đọc thư mục này nên không vi phạm mục 3b.
+mới/đổi, không bao giờ xoá). Đích (người dùng chọn 11/12/2026): Google Drive, thư mục `future-trading-backup` trong My
+Drive, qua Google Drive for desktop — `G:/My Drive/future-trading-backup/{host}/data`. Bot không đọc thư mục này nên
+không vi phạm mục 3b. Ổ chưa gắn / sai đường dẫn ⇒ Telegram "sao lưu lỗi".
 
 ## C. Tải lại được bất cứ lúc nào (không cần lưu định kỳ)
 
