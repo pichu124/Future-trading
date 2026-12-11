@@ -719,3 +719,53 @@ class TestFeedSilenceFlatten:
         assert e.actions() == []
         e.at(datetime(2026, 11, 9, 9, 0, 31), data=False)
         assert kinds(e.actions()) == [ActionKind.FLATTEN_ALL]
+
+
+# -------------------------------- luật: tiến trình bị TREO khi có vị thế (sự cố 01/12/2026) ----
+
+class TestProcessStallFlatten:
+    """Cả tiến trình đứng yên (máy ngủ / console QuickEdit) > N giây TRONG phiên liên tục khi đang có vị thế ⇒ đóng hết.
+    Luật mất dữ liệu không bắt được: chạy lại thì tick cũ trong bộ đệm làm `market_data_at` trông như tươi."""
+
+    def test_stall_over_threshold_with_position_flattens_even_if_data_looks_fresh(self, env):
+        env.open_position(Side.BUY, 1)
+        env.at(datetime(2026, 11, 9, 11, 15, 53))           # dữ liệu "tươi" (tick đọng trong bộ đệm)
+        env.rm.note_stall(env.state, 4203.0)                 # treo 10:05:50 → 11:15:53
+        acts = env.actions()
+        assert kinds(acts) == [ActionKind.FLATTEN_ALL] and "treo" in acts[0].reason
+
+    def test_stall_at_threshold_is_not_enough(self, env):
+        env.open_position(Side.BUY, 1)
+        env.rm.note_stall(env.state, 30.0)
+        assert env.actions() == []
+
+    def test_stall_without_position_only_clears(self, env):
+        env.rm.note_stall(env.state, 600.0)
+        assert env.actions() == [] and env.state.stall_window is None
+
+    def test_stall_entirely_in_lunch_break_does_not_flatten(self, env):
+        env.open_position(Side.BUY, 1)
+        env.at(datetime(2026, 11, 9, 12, 50))
+        env.rm.note_stall(env.state, 3000.0)                 # 12:00 → 12:50: không có khớp lệnh liên tục
+        assert env.actions() == [] and env.state.stall_window is None
+
+    def test_only_continuous_part_of_stall_counts(self, env):
+        env.open_position(Side.BUY, 1)
+        env.at(datetime(2026, 11, 9, 13, 0, 25))
+        env.rm.note_stall(env.state, 3600.0)                 # 12:00:25 → 13:00:25: chỉ 25 s trong phiên
+        assert env.actions() == []
+        env.at(datetime(2026, 11, 9, 13, 0, 40))
+        env.rm.note_stall(env.state, 3600.0)                 # 40 s trong phiên chiều ⇒ đóng
+        assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]
+
+    def test_flatten_keeps_being_requested_until_flat(self, env):
+        env.open_position(Side.BUY, 1, protect=False)
+        env.rm.note_stall(env.state, 120.0)
+        assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]
+        assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]       # chưa phẳng ⇒ vẫn đòi đóng
+        env.fill(Side.SELL, 1)
+        assert env.actions() == [] and env.state.stall_window is None
+
+    def test_negative_or_zero_stall_rejected(self, env):
+        with pytest.raises(ValueError):
+            env.rm.note_stall(env.state, 0)

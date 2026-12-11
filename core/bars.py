@@ -30,6 +30,12 @@ class BarBuilder:
         self._closed_until[sym] = b["start"] + timedelta(seconds=self.interval_s)
         return Bar(sym, b["start"], b["o"], b["h"], b["l"], b["c"], b["v"], self.interval_s)
 
+    def mark_closed(self, symbol: str, until: datetime) -> None:
+        """Coi mọi phút trước `until` của `symbol` là đã phát (vd runner vừa nạp lại nến hôm nay) ⇒ tick trễ của các
+        phút đó bị bỏ, không sinh nến trùng."""
+        if until > self._closed_until.get(symbol, datetime.min):
+            self._closed_until[symbol] = until
+
     def on_tick(self, tick: Tick) -> list[Bar]:
         if tick.last is None:
             return []

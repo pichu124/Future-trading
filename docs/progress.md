@@ -1,5 +1,467 @@
 # Tiến độ
 
+## 2026-12-11 — Chụp OI buổi sáng làm dự phòng (scripts/record_oi.py)
+
+- Kiểm thật 11/12: secdef cập nhật OI một lần sau phiên (~15:25) ⇒ task 15:30 chỉ dư ~5 phút. Thêm task 08:15 T2–T6
+  (`scripts/record_oi.py`, "VN30F Morning OI" — docs/runner.md): chụp lại (`time` 08:00 = OI cuối phiên trước), rồi
+  kiểm phiên trước đủ mọi HĐ niêm yết và hai bản không lệch; lỗi / thiếu / lệch ⇒ Telegram. Ngày nghỉ ⇒ không gọi API.
+- `recorder/open_interest.py`: `session_of` (gán phiên theo `source_time` + `session.close` + lịch nghỉ), `daily_oi`
+  (gộp mọi file ⇒ một dòng / (phiên, HĐ), giữ bản muộn nhất, cờ `conflict`), `check_session`.
+- Test: `tests/test_open_interest.py` (+15), `tests/test_record_oi.py` (5).
+- Rủi ro / giả định: ❓ bản 08:00 D+1 bằng bản 15:25 ngày D — kiểm lần đầu sáng 14/12; hai task cùng ghi một file nếu
+  máy tắt cả buổi rồi bật lúc 15:30 (StartWhenAvailable) ⇒ có thể mất một lần chụp (đọc-gộp-ghi không khoá), lần kia
+  vẫn còn. Phiên đáo hạn: nếu lỡ lần 15:30 ngày đáo hạn thì OI cuối HĐ đó không bù được (sáng hôm sau HĐ đã hết niêm yết).
+- Việc người dùng: `git pull`, rồi đăng ký task bằng lệnh trong docs/runner.md (PowerShell Run as administrator).
+
+## 2026-12-11 — Lưu trữ mọi dữ liệu phân tích (docs/data_inventory.md)
+
+- Người dùng yêu cầu: mọi dữ liệu dùng để phân tích phải có bản lưu dùng lại được. Kiểm kê + chỗ lưu: `docs/data_inventory.md`.
+- `utils/backup.py` + `download_today.py`: sao lưu một chiều `data/` → `paths.backup_dir` mỗi chiều (không bao giờ xoá
+  ở bản sao; bỏ file tạm; tmp-rồi-tráo; một file lỗi không chặn file khác). `backup_dir: null` ⇒ Telegram nhắc mỗi ngày.
+  Test: `tests/test_backup.py` (18 trường hợp, gồm chốt dung lượng trống ≥ 5 GB), `tests/test_download_today.py` (+2).
+- Nhánh `claude/ssi-bar-archive`: thêm `dnse_prop/` (tự doanh), `ssi_daily/` (dữ liệu ngày + khối ngoại từng HĐ, đã tải
+  bù mọi HĐ đáo hạn từ 12/2024), `market_daily/` (chỉ số, tỷ giá, khối ngoại rổ VN30, danh sách HĐ, tin Finhay) — tác
+  vụ hẹn giờ 15:47 T2–T6.
+- Việc người dùng: đặt `paths.backup_dir` trên laptop; `git pull` trước 15:30.
+
+## 2026-12-11 — Ghi OI hằng ngày (recorder/open_interest.py)
+
+- Không connector nào có OI; DNSE secdef có `openInterestQuantity`. `recorder/open_interest.py`: hỏi secdef mọi HĐ
+  niêm yết (F1M/F2M/F1Q/F2Q), khuôn lạ ⇒ lỗi (không đoán), ghi `data/open_interest/YYYY-MM-DD.parquet` tmp-rồi-tráo,
+  nối thêm + khử trùng (symbol, fetched_at). Gắn vào `scripts/download_today.py` (task 15:30 sẵn có): lỗi ⇒ Telegram.
+- Mục đích: có lịch sử OI cho thí nghiệm SAU kết luận 60 phiên regime shadow; KHÔNG thêm vào gói đang chốt.
+- Test: `tests/test_open_interest.py` (17), `tests/test_download_today.py` (+4).
+- Rủi ro / giả định: ❓ OI lúc 15:30 là của phiên nào — cần đối chiếu vài ngày với số HNX công bố; chưa gọi thật từ
+  container (openapi.dnse.com.vn không nằm trong allowlist) ⇒ lần chạy đầu trên laptop là lần kiểm thật.
+- Tự doanh phái sinh: Open API không có; DNSE MCP có (cần `investorId` production), chỉ 20 phiên gần nhất ⇒ chưa
+  lưu định kỳ. `foreign_block` của DNSE MCP toàn 0 ⇒ không dùng (docs/broker_notes.md).
+
+## 2026-12-03 — Mở rộng nghiên cứu: phái sinh ngoài intraday, vàng, dầu, tiền tệ (chỉ đọc)
+
+- `research/other_markets_2026-12.md`: kênh hợp pháp + 977 tóm tắt ⇒ 127 bài có nhãn (`research/papers_other_markets_2026-12.csv`).
+  Nguồn pháp lý ở `research/legal_channels_2026-12.md` (snippet, cần kiểm lại ❓).
+- Vàng và forex: không có kênh hợp pháp ⇒ chỉ đọc. Dầu qua MXV hợp pháp, chưa thấy API cho khách lẻ.
+- VN30F nhiều ngày: hợp pháp, có API. Nhưng một thị trường cần Sharpe ≥ 0,8–1,1 mới kiểm được với 9 năm dữ liệu.
+  Ứng viên duy nhất: carry / basis theo ngày.
+- Giữ qua đêm mâu thuẫn CLAUDE.md §1 ⇒ chờ người dùng quyết. `n_trials` giữ 12.
+
+## 2026-12-03 — Tổng quan tài liệu vòng 2 (OpenAlex, chỉ đọc)
+
+- Mở OpenAlex và các kho bài mở cho môi trường. 5.517 bài ⇒ 1.067 tóm tắt intraday được đọc hết ⇒ 168 bài có nhãn ⇒ 14 bài đọc sâu.
+- Danh mục: `research/papers_intraday_2026-12.csv`. Tổng hợp: `research/literature_review_2026-12.md`, mục "Vòng 2".
+- Không có giả thuyết đủ điều kiện; `n_trials` giữ 12. Hai mục theo dõi ưu tiên thấp: độ rộng đầu phiên; S&P đêm trước → 30 phút cuối.
+
+## 2026-12-03 — Áp 5 luật phương pháp (người dùng duyệt)
+
+- `backtest/validation.py`:
+  - `mc_sims` mặc định 20.000;
+  - thêm `still_valid` (luật 1), `lag1_autocorr`, `block_sign_flip_pvalue`, `daily_pvalue` (luật 4), `haircut_edge` (luật 5);
+  - `validate_trades` tính p trên P&L theo ngày, báo thêm `n_days`, `rho1_daily`, `p_block`.
+- `backtest/signal_study.py`:
+  - p theo luật 4, báo ρ₁ / p khối;
+  - dòng luật 1 theo `n_trials` hiện tại;
+  - cờ `--legacy-rules` cho #12.
+- `backtest/signal_calibration.py`: `CALIBRATION_RULES` (2.000 lần lật).
+- `backtest/pooled.py`: p trên P&L theo ngày, kèm dòng luật 1.
+- Test:
+  - mới: `tests/test_methodology_rules.py`, 2 test luật mới trong `tests/test_pooled_oos.py`;
+  - sửa: test cũ gắn cấu hình rõ ràng.
+- Luật ghi tại `research/log.md`, mục "Luật phương pháp 03/12/2026 — CÓ HIỆU LỰC". `n_trials` giữ 12.
+- `pytest`: 1981 test, tất cả qua.
+
+**Rủi ro / giả định còn lại:**
+- `power_gate` với 20.000 lần lật chậm hơn ~20 lần. Chấp nhận được, vì cổng lực phải mô phỏng đúng kiểm định thật.
+- Khối 5 ngày là lựa chọn cố định, không tối ưu. Với chuỗi ngắn (< 10 ngày), p khối thô vì chỉ có 2^(n/5) cách lật.
+- Luật 2 và luật 5 (kiểm định xác nhận trước live) là luật quy trình. Code không tự chặn được; kiểm khi duyệt đăng ký.
+
+## 2026-12-03 — Tổng quan tài liệu sâu (5 hướng, chỉ đọc)
+
+- `research/literature_review_2026-12.md`: VN/hợp đồng nhiều nhà đầu tư cá nhân; hợp đồng ↔ chỉ số; khớp lệnh; 40 năm quant;
+  phương pháp. Không có giả thuyết đủ điều kiện; `n_trials` giữ 12. Đề xuất 5 luật phương pháp ghi `research/log.md` (đã duyệt, xem mục trên).
+
+## 2026-12-03 — Dừng nhánh vàng (người dùng đồng ý)
+
+- Kiểm toán IS vàng 2016–2020 (laptop): chi phí / ADR in ra 11–26 % là do phí cố định theo USD áp lên giá cũ (lỗi thiết kế,
+  ghi trong `research/log.md`); quy về giá 2026 ~2,7 % nhưng chi phí / RMS ở 30–60 phút vẫn ~2 lần VN30F. Không kênh hợp
+  pháp từ VN ⇒ dừng, `n_trials` giữ 12. Cùng BTC ⇒ nghiên cứu thị trường khác tạm đóng.
+
+## 2026-12-03 — P2: đảo chiều sau phút cực mạnh — hiệu chuẩn trượt tiêu chí lực ⇒ KHÔNG đăng ký
+
+- Phần A (định nghĩa + tiêu chí đủ lực) ghi `research/log.md` TRƯỚC khi hiệu chuẩn; `strategy/signals.py:extreme_move`
+  (test viết trước, +4).
+- `backtest.signal_calibration` 1.000 bộ × 103 ngày, kỳ 15, chiều −1, ngưỡng 0,12, × 13: không lệch ✅, báo động giả
+  0,70 % ✅, lợi thế nhỏ nhất bắt được 2,01 điểm > 2,0 ❌ ⇒ không đăng ký, `n_trials` giữ 12, không chạy dữ liệu thật.
+- Cả bộ: 1.969 test đạt.
+
+## 2026-12-03 — P1: lệnh thị trường / giới hạn theo mất cân bằng hàng chờ (`backtest/queue_policy.py`)
+
+- Luật chốt trước trong `research/log.md` (phép đo chi phí, `n_trials` giữ 12). Chính sách cố định: s·I ≥ 1/3 ⇒ lệnh thị
+  trường, còn lại ⇒ giới hạn 30 s rồi đuổi; so với luôn giới hạn 30 s, sign-flip theo ngày, ≥ 20 phiên, chỉ dữ liệu từ
+  28/11/2026, bỏ ngày đáo hạn. Mô phỏng khớp dùng lại `backtest.cost_audit`. Bảng mô tả theo 5 nhóm s·I (thiếu hụt, tỉ lệ
+  khớp, mid đi sau 10/30 s).
+- Test viết trước (+11), 7/7 đột biến bị bắt. Cả bộ: 1.965 test đạt.
+- Kết luận sớm nhất khi đủ 20 phiên sạch (~cuối 12/2026 – đầu 01/2027); hiện mới ~4 phiên (01/12 có hai đoạn treo
+  QuickEdit). CLI: `python -m backtest.queue_policy` (mặc định từ 28/11 tới hôm nay).
+
+## 2026-12-03 — P3: dự báo biên độ ngày (`backtest/range_forecast.py`)
+
+- Luật chốt trước trong `research/log.md` (bài toán dự báo, `n_trials` giữ 12). So ADR10 với EWMA10 và HAR mức (OLS
+  cửa sổ mở rộng, ≥ 60 cặp) bằng QLIKE + Diebold–Mariano một phía (HAC trễ 5); kèm bảng tercile chi phí/biên độ và Brier
+  lớp biên độ low/normal/high (chỉ mô tả). CLI: `python -m backtest.range_forecast --bars <thư mục nến 1 phút>…`.
+- Test viết trước (+14). Phát hiện khi test: với chuỗi iid HAR VẪN thắng ADR10 vì hồi quy dài hạn ước lượng mức trung
+  bình ổn hơn TB 10 phiên ⇒ "HAR thắng" chưa chắc nhờ độ bền biên độ; báo cáo in hệ số R(t)/TB5/TB22 để phân biệt.
+  Luật kết luận không đổi. Cả bộ: 1.954 test đạt.
+- Kết quả laptop 03/12/2026 (nến SSI, 237 ngày đánh giá): QLIKE ADR10 0,0917 · EWMA 0,0922 · HAR 0,0966 (p 0,82) ⇒
+  **GIỮ ADR10**. Chi tiết `research/log.md`.
+
+## 2026-12-03 — Quét arXiv tuần + chẩn đoán tương quan agent cho regime shadow
+
+- Tác vụ hẹn giờ mới "Quét arXiv q-fin hằng tuần" (thứ Bảy 08:47 VN, trả kết quả vào phiên này; chỉ đọc + tóm tắt).
+  Môi trường cloud cho phép `arxiv.org` (WebFetch vẫn không tới được — dùng `curl`).
+- Lượt quét tay tuần 26/11–02/12: không có tín hiệu đáng đăng ký; xem `research/log.md`.
+- `scripts/score_regime_calls.py`: `diagnostics()` + mục "Chẩn đoán (chỉ mô tả)" trong báo cáo — ρ sai số single–debate,
+  người dự báo hiệu dụng, khoảng cách tới single/climatology, thiên lệch TB (arXiv 2611.38503). Không đổi kết luận.
+- Test viết trước (+5). Cả bộ: 1.940 test đạt.
+
+## 2026-12-02 — Runner khởi động giữa phiên nạp lại nến hôm nay (`live/warmup.py`)
+
+- Lý do: reset 12:50 → bot paper khởi động lại 13:07 không còn nến sáng ⇒ #3 lỡ quyết định duy nhất trong ngày.
+- `live/warmup.py` (thuần): lọc nến đã đóng trong phiên liên tục, tìm đoạn thiếu ≥ 3 phút, dựng nến từ recorder hoặc
+  khớp lệnh lịch sử DNSE, chọn nguồn đủ nhất. `Runner._warmup` cuối `startup`: chạy lại nến qua chiến lược, tín hiệu
+  quá khứ chỉ log, lỡ ENTER ⇒ ⚠️ "không vào bù"; `BarBuilder.mark_closed` chặn nến trùng từ tick trễ.
+- Test viết trước (+18), 4/4 đột biến bị bắt (gồm "đặt lệnh cho tín hiệu quá khứ"). Cả bộ: 1.935 test đạt.
+- Rủi ro còn lại ❓: nguồn DNSE lịch sử cho ngày đang giao dịch chưa thử trên dây; nến phút đầu sau khởi động có thể
+  thiếu đầu phút; chiến lược cần `history_days` vẫn dùng history_loader như trước.
+
+## 2026-12-02 — Ghi file bền khi mất điện (`fsync`) + runner không chết im lặng
+
+- Sự cố: laptop bị reset cứng ~12:50 khi recorder, bot paper và bộ tải vàng đang chạy. `state/daily_state.json` còn
+  đúng 257 byte nhưng toàn byte 0 (tráo tên đã ghi nhận, dữ liệu chưa xuống đĩa) ⇒ bot paper khởi động lại thoát mã 1
+  mà không log, không Telegram (task chạy bằng `pythonw`). Các parquet ghi sau 12:00 (data/raw, vàng) kiểm `PAR1` đều ổn.
+- `utils/atomic_io`: `fsync` file tạm TRƯỚC khi tráo tên (+ fsync thư mục trên POSIX) cho mọi hàm ghi;
+  `live/instance_lock`: fsync khi tạo khoá.
+- `live/runner`: file trạng thái hỏng ⇒ 🚨 Telegram + log + thoát 2 (vẫn KHÔNG tự bỏ qua — chạy với bộ đếm về 0 là xoá
+  ngầm giới hạn lỗ ngày); lỗi không xử lý trong `main` ⇒ log traceback + cố gửi Telegram, thoát 1.
+- Test viết trước (+5), 3/3 đột biến bị bắt. Cả bộ: 1.919 test đạt.
+- Xử lý tay hôm nay: đổi tên thành `state/daily_state.json.corrupt-20261202`, bot paper chạy lại với bộ đếm về 0.
+- Paper #3 ngày 02/12/2026 = **LỠ VÌ SỰ CỐ KỸ THUẬT** (không phải "không có tín hiệu"): reset 12:50, khởi động lại
+  13:07 — đã qua khung quyết định 13:00–13:05 và mất nến buổi sáng trong bộ nhớ. Khi so paper với backtest: loại
+  ngày này hoặc ghi riêng.
+
+## 2026-12-01 — Vàng: bộ tải nến 1 phút BID/ASK theo ngày (`scripts/import_dukascopy_candles.py`)
+
+- Máy chủ Dukascopy ~14 s/yêu cầu (đo trên laptop) ⇒ tải tick theo giờ cho IS mất ~6 ngày. Nến theo ngày: 2 file/ngày,
+  tải song song 4 luồng ⇒ IS ~2.600 yêu cầu (vài giờ). Giá giữa từ BID/ASK, spread lúc đóng phút, `lp_volume`.
+- Bộ tải tick: thử lại kiên nhẫn hơn, bỏ qua giờ lỗi rồi tải bù, dừng khi máy chủ chết hẳn. `ext_audit` dùng
+  `lp_volume` cho vàng; báo rõ khi chưa nhập dữ liệu.
+- Test viết trước (+16). Cả bộ đạt. Giả định ❓: thứ tự trường file nến (có kiểm), hệ số chia 1000, mốc UTC.
+
+**Người dùng cần làm (laptop)**: `git pull`, rồi
+`& $PY scripts\import_dukascopy_candles.py --symbol XAUUSD --from 2016-01-01 --to 2020-12-31 --workers 4`.
+
+## 2026-12-01 — Nghiên cứu BTC + vàng, module 3: kiểm toán chi phí + biên độ (`backtest/ext_audit.py`)
+
+- Luật chốt trước trong `research/log.md`: chỉ chạy IS (OOS cần `--allow-oos`), chỉ mô tả, không chọn tín hiệu/tham số.
+- Báo cáo: theo năm (ADR bps, chi phí bps, chi phí / biên độ — so VN30F 2,3–3,0 %), theo kỳ 15/30/60/240 phút (RMS
+  bps, chi phí / RMS), theo giờ phiên (|1 phút|, khối lượng % hoặc tick %, spread). Lợi suất chỉ giữa phút liền nhau
+  cùng ngày phiên. `WINDOWS` (IS/OOS) chuyển vào `backtest/ext_markets.py`.
+- Test viết trước (+13). Cả bộ đạt. Dữ liệu giả cỡ thật (2,1 triệu nến) tính ~1 s.
+
+**Người dùng cần làm (laptop)**: `git pull`, rồi
+`& $PY -m backtest.ext_audit --symbol BTCUSDT --bars data\ext\binance\spot\ohlc1m\BTCUSDT` — dán kết quả.
+Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukascopy\ohlc1m\XAUUSD` khi tải xong.
+
+## 2026-12-01 — Gắn phát hiện TREO vào live runner + luật risk mới
+
+- Lỗ hổng: luật `flatten_on_feed_silence_seconds` KHÔNG bắt được tiến trình treo — chạy lại thì tick đọng trong bộ đệm
+  làm `market_data_at` trông như tươi; vị thế có thể đã không có stop suốt thời gian treo.
+- `risk_manager.note_stall(state, giây)` + luật trong `check`: có vị thế và phần khoảng treo rơi vào phiên liên tục
+  > `flatten_on_feed_silence_seconds` (30 s) ⇒ FLATTEN_ALL ("Tiến trình bị treo … stop đã mù"), đòi đóng tới khi phẳng;
+  không vị thế / treo trong nghỉ trưa ⇒ chỉ xoá dấu. `AccountState.stall_window`.
+- `live/runner.py`: `StallDetector` đầu mỗi vòng (`monitoring.stall_alert_seconds`), cảnh báo Telegram (🚨 khi có vị
+  thế), `reset()` sau khởi động (chờ OTP không tính là treo).
+- Test viết trước (+14: 7 risk, 3 runner, 2 detector…), 6/6 đột biến bị bắt. Cả bộ: 1.884 test đạt.
+- Đề xuất (chưa sửa, cần người dùng đồng ý): thêm một dòng luật này vào CLAUDE.md mục 5.
+
+## 2026-12-01 — Cảnh báo tiến trình bị TREO (`monitoring/stall.py`)
+
+- Xác nhận cuối ngày: TREO HAI LẦN — 10:05 → 11:15:53 và 11:18 → 12:11:27, cả hai trùng lúc người dùng bôi đen log
+  trong cửa sổ recorder ⇒ QuickEdit ✅. Mất trong phiên ~82 phút (kiểm định: 2 khoảng trống 4.973 s, hụt 75.425 HĐ).
+- Sự cố: recorder laptop đứng yên 10:05 → 11:15 (không có dòng thống kê phút nào; dòng 10:05 in lúc 11:15:53), rồi
+  chỉ báo "mất kết nối". Event Log không có sự kiện ngủ ⇒ gần như chắc do console bị chọn chữ (QuickEdit). Mất tick +
+  sổ lệnh F2612 khoảng đó (nến 1 phút vẫn bù được bằng bộ tải lịch sử 15:30).
+- `StallDetector`: đo khoảng giữa hai vòng bằng cả đồng hồ đơn điệu lẫn hệ thống (lấy lớn hơn; lùi giờ bỏ qua); vượt
+  `monitoring.stall_alert_seconds` (30) ⇒ `record_session` log cảnh báo + Telegram trong luồng riêng.
+- `docs/recorder_windows.md`: lệnh tắt QuickEdit. Test viết trước (+12), 5/5 đột biến bị bắt. Cả bộ: 1.872 test đạt.
+- Rủi ro còn lại: chỉ báo SAU khi chạy lại (lúc treo không gì chạy được); `live/runner.py` chưa gắn bộ này — nên gắn
+  trước khi chạy paper/live (khi treo đang có vị thế thì cần quy trình khẩn cấp).
+
+**Người dùng cần làm (laptop, sau 14:45)**: `Set-ItemProperty -Path HKCU:\Console -Name QuickEdit -Value 0`, rồi
+`git pull` để recorder sáng mai có cảnh báo treo.
+
+## 2026-12-01 — Nghiên cứu BTC + vàng, module 2: đặc tả công cụ + đồng hồ phiên (`backtest/ext_markets.py`)
+
+- Không dùng `BacktestEngine` (gắn lịch HOSE/hợp đồng/roll VN30F); lớp mỏng đưa nến vào cùng thống kê của
+  `signal_study` (`forward_observations`, `study`). Không broker, không live.
+- `SPECS`: BTCUSDT (chỉ mua, 32 bps khứ hồi) và XAUUSD (phí $1,35/oz/lượt + trượt $0,10 + spread đo được) — khớp chi phí
+  chốt trước trong `research/log.md`. `round_trip_cost_bps(spec, price, spread)`.
+- Đồng hồ phiên: BTC = ngày UTC; vàng = giờ New York + 7 h ⇒ phiên CME 18:00→17:00 ET thành 01:00→24:00 một ngày,
+  tự theo giờ mùa hè/đông, tối Chủ nhật thuộc thứ Hai.
+- Nến nghiên cứu theo giá log (1e4·ln giá) ⇒ lợi suất bps so được giữa các năm. `collect_ext(fn, bars, horizon, …)`
+  gọi `fn(bars_today, history)` (khung nhìn không chép; 30 ngày BTC 1 phút ≈ 0,15 s).
+- Test viết trước (+16, gồm giả dược trên bước ngẫu nhiên ⇒ không ra tín hiệu). Cả bộ đạt.
+- **Tiếp theo**: module 3 — kiểm toán chi phí/spread/biên độ trên dữ liệu thật (cần dữ liệu laptop đang tải).
+
+## 2026-12-01 — Nghiên cứu BTC + vàng, module 1: nhập dữ liệu
+
+- Người dùng quyết nghiên cứu BTC và vàng (chỉ nghiên cứu). Cửa sổ IS/OOS + chi phí bảo thủ đã chốt trước trong
+  `research/log.md`; `n_trials` vẫn 12.
+- `scripts/import_binance_klines.py`: tải tháng + kiểm sha256, nhập nến 1 phút BTCUSDT theo ngày UTC (mốc ms/µs).
+- `scripts/import_dukascopy_ticks.py`: tải tick bid/ask theo giờ (LZMA `.bi5`), dựng nến 1 phút giá giữa + spread.
+- `utils/atomic_io.write_bytes_atomic`. Ghi chú nguồn: `docs/ext_markets.md`.
+- Test viết trước (+29). Cả bộ: 1.844 test đạt. Đầu ra đọc được bằng `backtest.engine.load_bars_parquet`.
+- Giả định còn lại ❓: hệ số chia XAUUSD = 1000 (có chặn khoảng giá); mốc Dukascopy là UTC; spot Binance đổi sang µs
+  từ 2025. Kiểm khi chạy thật lần đầu.
+
+**Người dùng cần làm (desktop `E:\Future-trading`, mạng cloud chặn hai nguồn này)**
+- [ ] `git pull`, rồi BTC: `& $PY scripts\import_binance_klines.py --symbol BTCUSDT --from 2018-01 --to 2026-11`
+- [ ] Vàng (vài giờ, dừng/chạy lại được): `& $PY scripts\import_dukascopy_ticks.py --symbol XAUUSD --from 2016-01-01 --to 2026-11-30`
+- [ ] Dán dòng tóm tắt cuối của mỗi lệnh cho Claude.
+
+**Tiếp theo**: module 2 — đặc tả công cụ + lịch phiên (BTC 24/7; vàng theo giờ CME, ranh giới ngày 22:00 UTC).
+
+## 2026-12-01 — Kiểm toán khả thi vàng / dầu / coin (`research/feasibility_other_markets.md`)
+
+- Chỉ tài liệu, không code, không đổi mục tiêu `CLAUDE.md`, không tính vào `n_trials`.
+- Kết luận: tại 01/12/2026 không thị trường nào có đường giao dịch vừa hợp pháp vừa tự động được từ Việt Nam — MXV
+  không có vàng, đã ngừng WTI/Brent từ 05/2024; coin chưa có sàn được cấp phép (NQ 05/2025), sàn nước ngoài rủi ro
+  theo NĐ 284/2026; CFD nước ngoài không được cấp phép. Chi phí khứ hồi / biên độ ngày cũng không rẻ hơn VN30F (2,3–3,0 %).
+- Nguồn chủ yếu là đoạn trích tìm kiếm (mạng cloud chặn mxv.com.vn, cmegroup.com, thuvienphapluat.vn) ⇒ các mục ❓ cần
+  xác minh. Mục 5 liệt kê điều kiện mở lại; mục 6 là câu hỏi gửi MXV/công ty thành viên.
+
+## 2026-12-01 — Bật ghi F1M + F2M mỗi ngày (`recorder.also_record`)
+
+- Probe trên dây (laptop, 09:46–09:48): DNSE nhận hai mã trong một kết nối ✅ — VN30F2612 14.099 tick, VN30F2701 1.382
+  tick, 0 ngắt, 0 frame lỗi. Ghi vào `docs/broker_notes.md` §1.4.
+- `config/settings.yaml`: `recorder.also_record: ["VN30F1M", "VN30F2M"]`; test repo-settings đổi theo.
+- Log recorder 09:36–09:55 không ngắt trong lúc probe ⇒ DNSE cho ≥ 2 kết nối đồng thời cùng khoá ✅ (giới hạn trên ❓).
+- Rủi ro còn lại:
+  HĐ tháng xa thưa lệnh ⇒ file F2M nhỏ, kiểm định cuối ngày vẫn chỉ soi HĐ giao dịch.
+
+**Người dùng cần làm**
+- [ ] Laptop: `git pull` nhánh này trong `D:\Future-trading` trước phiên sáng mai; recorder dùng cấu hình mới từ lần khởi động sau.
+
+## 2026-11-30 — Recorder: tuỳ chọn ghi thêm F1M + F2M mỗi ngày (`recorder.also_record`)
+
+- Trước đây recorder chỉ ghi MỘT HĐ mỗi ngày (HĐ bot giao dịch: F1M; ngày đáo hạn là F2M); cờ ghi HĐ kế tiếp ngày trước
+  roll có sẵn nhưng tắt.
+- `scripts/record_today.py`: `recorder.also_record` (danh sách kỳ hạn VN30F1M/F2M/F1Q/F2Q) ghi thêm mỗi ngày trên CÙNG kết
+  nối, gộp với cờ ngày trước roll, không trùng HĐ chính. Kiểm định chất lượng vẫn chỉ trên HĐ giao dịch; HĐ thêm được đếm
+  và dựng bar. Test viết trước (+5). Cả bộ: 1.815 test đạt.
+- Mặc định `also_record: []` — CHƯA bật, chờ probe xác nhận DNSE nhận nhiều mã trên một kết nối.
+
+**Người dùng cần làm (laptop, trong giờ giao dịch, KHÔNG trùng giờ recorder đang chạy nếu DNSE giới hạn số kết nối ❓)**
+- [x] `git pull` nhánh này trong `D:\Future-trading`, rồi:
+  `& $PY scripts\dnse_feed_probe.py --krx 41I1GC000 41I1H1000 --extra-contract VN30F2701 --seconds 120`
+- [x] Thấy `✅ nhận tick của mọi mã đã đăng ký` (01/12/2026) ⇒ đã đặt `recorder.also_record: ["VN30F1M", "VN30F2M"]`.
+
+## 2026-11-30 — Recorder: bớt báo động giả trong kiểm định cuối ngày
+
+- Hai cảnh báo ⚠️ là báo động giả: 30/11 hụt 3 HĐ / ~262 nghìn HĐ (feed rơi một hai message nhỏ); 19/11 khoảng trống
+  5–9 s trên VN30F2612 ngày đáo hạn (HĐ tháng xa, 16.162 lần khớp; KL luỹ kế khớp đủ 34.517 = 34.517).
+- `recorder/validate.py`: hụt KL chỉ là vấn đề khi > max(`recorder.volume_gap_alert_contracts` 50, `volume_gap_alert_frac`
+  0,01% × KL cả phiên); dưới ngưỡng ghi vào notes. `scripts/validate_day.py`: `gap_seconds_for` — ngày đáo hạn dùng
+  `recorder.expiry_gap_seconds` 20 s (vẫn < `risk.flatten_on_feed_silence_seconds` 30 s), ngày thường `recorder.gap_seconds` 5 s.
+- Test viết trước (+7 test, 5/5 đột biến bị bắt). Cả bộ: 1.810 test đạt. Chỉ đổi cách BÁO, không đổi dữ liệu ghi.
+- Laptop cần `git pull` nhánh này trên `D:\Future-trading` để recorder dùng ngưỡng mới.
+
+## 2026-11-30 — Chuẩn bị công cụ cho #12 (basis) + hiệu chuẩn trên dữ liệu ngẫu nhiên
+
+- `strategy/signals.py:basis_deviation` (#12); `backtest.signal_study` nhận chuỗi chỉ số (`--ref-bars`, báo ngày thiếu
+  chỉ số); `backtest/signal_calibration.py` (hiệu chuẩn chính hàm tín hiệu trên bước ngẫu nhiên). Test viết trước
+  (+21 test); thử phá 14 dòng ⇒ đều có test đỏ sau khi bổ sung. Cả bộ: 1.803 test đạt.
+- Hiệu chuẩn #12 (1.000 bộ): báo động giả sau × 12 = 0,80% (danh nghĩa 0,83%) — đúng mức; không lệch. Lợi thế thô nhỏ nhất
+  bắt được ~1,3–5,2 điểm/lượt tuỳ basis dao động nhanh hay chậm.
+- Nến chỉ số VN30 có từ 09:15 ⇒ tín hiệu #12 sớm nhất 09:45.
+- Đo IS sau 31/12/2026 (lệnh ở research/log.md); cần nến HĐ trước 15/10 làm lịch sử ADR.
+
+## 2026-11-30 — Kết quả kiểm toán chi phí (12 phiên recorder)
+
+- Lệnh thị trường 1 HĐ: 0,095 ± 0,008 điểm/chiều (giả định backtest 0,20) ⇒ mỗi lượt 0,66 điểm thay vì 0,87. Lệnh giới hạn
+  chờ 10–60 s rồi đuổi: 0,059–0,069 điểm/chiều (khớp 69–86%) ⇒ 0,58–0,60 điểm/lượt (cận dưới cho tín hiệu theo đà).
+- Spread 1 bước chỉ 43,6% thời gian (2 bước 31,3%, ≥ 3 bước 25,1%); độ sâu trung vị 3 HĐ ở giá tốt nhất.
+- Theo luật chốt trước: cận trên 0,103 làm tròn lên bước giá = 0,2 ⇒ GIỮ NGUYÊN giả định chi phí của backtest; 12 lần thử
+  cũ giữ kết luận. Phí + thuế 0,467 chiếm ~70% chi phí thật.
+
+**Người dùng cần làm**
+- [ ] Xoá thư mục phụ khi không cần: `git worktree remove ..\ft-research` (laptop: trong `D:\Future-trading`; desktop:
+  trong `E:\Future-trading`).
+
+## 2026-11-28 — Kiểm toán chi phí khớp lệnh (`backtest/cost_audit.py`)
+
+**Đã xong**
+- `backtest/cost_audit.py` + `tests/test_cost_audit.py` (27 test, viết trước; 28/28 đột biến bị bắt sau khi thêm 5 test
+  ca biên): đọc dữ liệu recorder một ngày (gộp + part, khử trùng, một HĐ, một nguồn), spread/độ sâu theo thời gian và khung
+  giờ, lệnh thị trường và lệnh giới hạn-rồi-đuổi tại mỗi đầu phút hai chiều, nửa spread hiệu dụng của giao dịch thật, gộp
+  nhiều ngày với sai số chuẩn theo ngày, so với giả định backtest; CLI.
+- `research/log.md`: luật dùng kết quả chốt TRƯỚC khi có số thật (không "cứu" lần thử cũ; chỉ hạ giả định khi cận trên
+  vẫn thấp hơn, trên ≥ 10 phiên).
+- Thử trên dữ liệu recorder giả cỡ phiên thật: ~1 giây cho 2 phiên.
+
+**Người dùng cần làm**
+- [ ] Trên LAPTOP (máy chạy recorder), trong `D:\ft-research` (thư mục phụ ở commit mới nhất):
+  `& $PY -m backtest.cost_audit --raw D:\Future-trading\data\raw --from 2026-11-10 --to 2026-11-27` rồi gửi kết quả.
+
+## 2026-11-28 — Kết quả đo tín hiệu #10, #11 (IS): KHÔNG CÓ TÍN HIỆU
+
+- Người dùng chạy trên desktop (`E:\Future-trading`, thư mục phụ `E:\ft-research`). Kiểm tra dữ liệu ✅ cả bốn cửa sổ.
+- #11 xu hướng trong ngày: 89 ngày, tương quan −0,021 (t −0,32), lợi thế thô 0,27 điểm < chi phí 0,87 ⇒ dừng.
+- #10 dòng tiền khối lượng: 75 ngày, tương quan +0,005 (t 0,09), lợi thế thô 0,10 điểm ⇒ dừng. Không mở OOS cho cả hai.
+- Độ phân tán thật P&L/lệnh (ORB, nến DNSE): 9,49 điểm ⇒ 60 lệnh chỉ bắt được lợi thế ≥ 4,0 điểm/lệnh.
+- `n_trials` = 12; #12 (basis) chờ dữ liệu chỉ số tới hết 31/12/2026 + công cụ nhận chuỗi thứ hai.
+
+**Người dùng cần làm**
+- [ ] Xoá thư mục phụ trên desktop khi không cần: `git worktree remove ..\ft-research` (chạy trong `E:\Future-trading`).
+
+## 2026-11-27 — Đăng ký #10–#12; sửa lệch phương pháp đo tín hiệu; lực thật của giai đoạn đo
+
+**Đã xong**
+- `research/log.md`: đăng ký trước ba phép đo tín hiệu (#10 dòng tiền theo khối lượng, #11 xu hướng trong ngày, #12 basis
+  lệch khỏi mức quen), commit 94b28b3 TRƯỚC khi viết code tín hiệu; `n_trials` = 12.
+- `strategy/signals.py` (`volume_flow`, `intraday_trend`) + `tests/test_signals.py` (13 test, viết trước; 9/9 đột biến bị bắt).
+- `backtest/signal_study.py`: `--threshold-quantile` (ngưỡng = phân vị của |tín hiệu|, không dùng lợi suất); `--n-trials`
+  mặc định = số dòng bảng.
+- **Sửa lỗi phương pháp (phát hiện khi thử trên nến giả bước ngẫu nhiên, trước mọi lần chạy tín hiệu thật trên dữ liệu
+  thật):** IC Spearman từng ngày + trừ trôi giá trong ngày + trung bình của trung bình ngày đều dùng tương lai của
+  chính ngày đó ⇒ "đảo chiều" giả với tín hiệu chậm (IC −0,16 và −0,50 trên bước ngẫu nhiên). Thay bằng "điểm ngày"
+  không định tâm trong ngày, trôi giá của các ngày khác, lợi thế thô gộp trên mọi nến vượt ngưỡng; thêm test chặn lỗi.
+- Hiệu chuẩn 300 bộ bước ngẫu nhiên: báo động giả gần mức danh nghĩa (chi tiết ở research/log.md).
+
+**Kết luận quan trọng**
+- Lực thật của ba phép đo thấp: chỉ bắt được lợi thế thô ≥ ~3,7 điểm/lượt (#11), 3,3 (#10), 2,1 (#12), trong khi hoà vốn
+  là 0,87 điểm. Với ~50–115 ngày dữ liệu và kỳ giữ 30–60 nến, chỉ lợi thế gấp 2,5–4 lần chi phí mới kiểm chứng được.
+- Bảng "tương quan nhỏ nhất đo được" Claude đưa trước đó là quá lạc quan với tín hiệu chậm (lỗi của Claude).
+
+**Giả định / rủi ro còn mở**
+- Kiểm định hơi rộng tay ở chiều nghịch (chiều của #12): cần hiệu chuẩn lại với nhiều bộ hơn trước khi đo #12.
+- Kịch bản hiệu chuẩn chưa nằm trong repo. #12 còn cần mở rộng công cụ để nhận chuỗi chỉ số.
+- Tín hiệu #11 cần lịch sử 10 phiên: thiếu nến HĐ kế tiếp ngày trước roll ⇒ mất ~10 phiên sau mỗi roll.
+
+**Người dùng cần làm**
+- [ ] Quyết định: chạy #10 và #11 như đã đăng ký (biết trước lực thấp) hay rút. Lệnh chạy ở cuối mục đăng ký trong câu
+  trả lời của Claude ngày 27/11.
+
+**Bước tiếp theo:** theo quyết định của người dùng; kiểm toán chi phí từ dữ liệu recorder đầu tháng 12.
+
+## 2026-11-27 — Nghiên cứu: đo tín hiệu trên toàn bộ nến (`backtest/signal_study.py`)
+
+**Đã xong**
+- `backtest/signal_study.py` + `tests/test_signal_study.py` (42 test, viết trước; thử phá 23 dòng ⇒ đều có test đỏ sau
+  khi bổ sung 2 test): `SignalProbe` (chiến lược không ra lệnh, chạy trong engine ⇒ tín hiệu nhận đúng `bars_today` +
+  `history` của chiến lược thật), `forward_observations` (vào mở nến kế, ra đóng nến thứ h, trong cửa sổ luật rủi ro),
+  IC Spearman theo ngày, kiểm định sign-flip một phía × `n_trials`, walk-forward, độ lớn so với chi phí một lượt (đã
+  trừ trôi giá trong ngày), `placebo_signal`, CLI `python -m backtest.signal_study`.
+- `research/log.md`: luật "Giai đoạn đo tín hiệu" (không phải lần thử, `n_trials` giữ 9).
+- Giả dược trên nến SSI tới 31/12/2025 (cloud): 74 ngày, IC −0,0019, p 0,616 ⇒ KHÔNG CÓ TÍN HIỆU (đúng kỳ vọng).
+  Độ lệch chuẩn IC ngày 0,0495 ở kỳ 5 nến ⇒ với 74 ngày, `n_trials` 10, bắt được IC trung bình ≥ ~0,018.
+  **(ĐÍNH CHÍNH — xem mục "Đăng ký #10–#12; sửa lệch phương pháp" phía trên: con số này chỉ đúng cho tín hiệu đổi độc
+  lập từng nến, và cách tính theo ngày ban đầu bị lệch với tín hiệu chậm.)**
+
+**Giả định / rủi ro còn mở**
+- Độ lớn là ước lượng sàng lọc (bỏ qua một vị thế, stop, số lệnh/ngày) — tín hiệu qua được vẫn phải qua cổng lực và
+  kiểm định chiến lược.
+- Kỳ `h` tính theo số nến: phút thiếu (~0,4% nến) và nghỉ trưa không được bù.
+- Chưa có tín hiệu thật nào được đo; "chung một sổ `n_trials` với chiến lược" là đề xuất của Claude, người dùng chưa xem lại.
+- Kho SSI trên cloud thiếu ngày ⇒ số của giả dược chỉ để thử đường ống.
+
+**Người dùng cần làm**
+- [ ] Trên laptop, thử đường ống với kho DNSE (không tính lần thử):
+  `python -m backtest.signal_study --bars data/history/ohlc1m --signal backtest.signal_study:placebo_signal --horizon 5 --expected-sign 1 --until 2026-08-31 --n-trials 1`
+- [ ] Chọn tín hiệu đầu tiên để đăng ký (công thức, kỳ, chiều, ngưỡng, cửa sổ IS/OOS).
+
+**Bước tiếp theo:** đăng ký trước và đo tín hiệu đầu tiên (#10).
+
+## 2026-11-27 — Nghiên cứu: cổng lực thống kê trước khi đăng ký ý tưởng (`backtest/power.py`)
+
+**Đã xong**
+- `backtest/power.py` + `tests/test_power.py` (43 test, viết trước; thử phá 10 dòng ⇒ đều có test đỏ): lực của kiểm định
+  quyết định (p sign-flip × `n_trials` < 0,1) theo lợi thế giả định, số lệnh, độ phân tán; lợi thế nhỏ nhất bắt được;
+  số lệnh cần; mô phỏng bằng đúng `monte_carlo_pvalue` trên P&L tham chiếu đã trừ trung bình; `power_gate` + CLI
+  `python -m backtest.power`.
+- `research/log.md`: luật "Cổng lực thống kê" áp dụng từ ý tưởng #10 (không phải lần thử, `n_trials` giữ 9).
+- Cả bộ: 1.697 test đạt.
+- Con số chính (công thức, `n_trials` = 10, lực 80%, sd 10 điểm/lệnh): 60 lệnh chỉ bắt được lợi thế ≥ 4,09 điểm/lệnh;
+  100 lệnh ≥ 3,17; 1.000 lệnh ≥ 1,00. Chi phí ~0,9 điểm/lượt ⇒ kiểu thử "vài chục lệnh OOS" không thể kết luận về lợi
+  thế cỡ 1–2 điểm.
+
+**Giả định / rủi ro còn mở**
+- Lực là cận trên của xác suất qua OOS gộp (còn điều kiện mọi cửa sổ lãi, trượt giá căng).
+- Độ phân tán 12,28 điểm/lệnh mới đo trên kho SSI thiếu ngày của cloud (ORB, nến tới 31/12/2025) — chưa phải số chính thức.
+- Ngưỡng lực 80% là mức quy ước Claude đề xuất; người dùng chưa xem lại.
+- `mc_sims` = 1.000 ⇒ từ `n_trials` = 101 kiểm định không bao giờ đạt.
+
+**Người dùng cần làm**
+- [ ] Trên laptop (kho DNSE đầy đủ), lấy độ phân tán thật, vd:
+  `python -m backtest.power --edge 1.5 --n-trades 60 --bars data/history/ohlc1m --strategy strategy.baseline_orb:OpeningRangeBreakout --until 2026-11-06`
+- [ ] Xem lại ngưỡng lực 80% trước khi xét ý tưởng #10.
+
+**Bước tiếp theo:** việc 2 — tách "tín hiệu có dự báo được không" (đo trên toàn bộ nến, nhiều quan sát) khỏi "chiến lược có lãi không".
+
+## 2026-11-19 — Gói sáng: thêm vị thế ròng khối ngoại phái sinh
+
+- `scripts/foreign_futures_position.py` + 7 test: vị thế ròng ước tính khối ngoại mỗi HĐ đang lưu hành (Σ mua − bán từ phiên niêm yết, SSI theo mã KRX, cách của vnstock-dashboard), bỏ phiên từ D0, đánh dấu HĐ đáo hạn, cảnh báo thiếu trang. Đối chiếu VN30F2612 = +1.642 khớp dashboard.
+- Quy trình sáng Bước 1 mục 5b; `research.regime_shadow.verdict_from` dời sang 2026-11-20 (đổi nguồn dữ liệu = thí nghiệm mới). Người dùng CHỐT gói dữ liệu (19/11): không đổi nguồn tới khi có kết luận 60 phiên từ 20/11.
+
+## 2026-11-18 — Nhật ký regime shadow: thêm thế giới qua đêm + tin tới sáng
+
+- Nguyên nhân thiếu dữ liệu: mạng môi trường cloud chỉ mở 2 host DNSE/TCBS; connector Finhay đóng băng số quốc tế từ 24/10/2026. Không phải lỗi vnstock-dashboard.
+- Mở 4 host (Yahoo chart, cafef, vnexpress, MarketWatch RSS); `scripts/overnight_pack.py` + 7 test (không ra mạng); quy trình sáng bắt buộc chạy script; bộ chấm có `verdict_from` (2 test) ⇒ cửa sổ 60 phiên tính từ 19/11/2026.
+- Lưu ý cho người dùng: `vnstock_assets_mcp.py` của dashboard cũng lấy vàng/dầu/USD-VND qua Finhay ⇒ có thể đang hiện số cũ từ 24/10 trên máy bạn.
+
+## 2026-11-16 — Lưu trữ nến 1 phút SSI hằng tuần (người dùng đồng ý)
+
+- Nhánh dữ liệu `claude/ssi-bar-archive` (orphan, chỉ dữ liệu): nến 1 phút VN30 + VN30F2611/2612 từ 15/10/2026 (66 file, ~0,9 MB/tháng).
+- `scripts/ssi_archive_plan.py` (danh sách lệnh tải tuần: VN30 + mọi HĐ F1M/F2M trong tuần; test viết trước, gồm tuần đáo hạn), quy trình `docs/ssi_archive.md`.
+- Tác vụ hẹn giờ sáng thứ Bảy 09:13 (giờ VN), bắn vào phiên Claude đã dựng nó (cùng lý do như regime shadow: tác vụ tạo phiên mới không mang connector).
+- Rủi ro: phiên đó bị lưu trữ/xoá ⇒ cả hai tác vụ dừng; SSI đổi chính sách giữ dữ liệu ⇒ tuần bị rỗng (tác vụ báo).
+
+## 2026-11-16 — Gói 2: đăng ký trước #7, #8, #9; code #7, #9; kiểm tra dữ liệu
+
+- `research/log.md`: đăng ký trước #7 đảo chiều qua ngày, #8 basis quá đà, #9 đà cuối phiên (`n_trials` = 9), commit TRƯỚC khi tải dữ liệu. Settings `strategy.prev_day_reversal`, `strategy.basis_reversion`, `strategy.late_momentum`.
+- `strategy/prev_day_reversal.py` (#7), `strategy/late_momentum.py` (#9), `strategy.indicators.session_bars`; test viết trước (27 + 23), đột biến 9/10 bị bắt (1 đột biến tương đương).
+- `scripts/import_ssi_intraday.py` (kết quả thô SSI → Parquet), `scripts/check_bar_store.py` (ngày thiếu theo cửa sổ), `backtest.pooled --bars`, `backtest.robustness --until`.
+- Kiểm tra dữ liệu: bản tải lại SSI trên cloud thiếu 40/115 phiên IS ⇒ dừng theo luật; cần kho SSI 11/11 trên laptop. #8 KHÔNG KIỂM ĐƯỢC (nến chỉ số SSI chỉ có từ 15/10/2026).
+
+- Kết quả (laptop, kho SSI 11/11, `scripts/is_gate.py`): bước 1 ✅ cả ba cửa sổ. **#7 trượt cổng IS** (41 lệnh, −15,36tr, 0/6 biến thể lãi); **#9 trượt cổng IS** (40 lệnh, −2,17tr, 3/6 biến thể lãi, 1/4 đoạn) ⇒ dừng cả hai, KHÔNG mở OOS. Tổng: 9 cấu hình, chưa có edge (research/log.md).
+
+**Người dùng cần làm**
+- [ ] Xoá thư mục phụ trên laptop khi không cần: `git worktree remove ..\ft-research` (chạy trong `D:\Future-trading`).
+- [ ] Quyết định có lưu nến chỉ số VN30 mỗi ngày để kiểm #8 về sau không.
+
+## 2026-11-16 — Nghiên cứu: nhật ký regime "shadow" của nhóm AI (gói 1)
+
+- Bối cảnh: ý tưởng "nhiều bot theo giai đoạn thị trường + nhóm AI tranh luận chọn bot". Kết luận sau khi đọc tài liệu: chưa có bot nào có edge để mà chọn, và LLM chọn bot là phần yếu bằng chứng nhất ⇒ trước hết ĐO xem nhóm AI có dự báo được kiểu phiên không, không nối vào bot. CLAUDE.md mục 8 giữ nguyên.
+- `scripts/regime_call.py`: ghi một file `research/regime_calls/YYYY-MM-DD.json` mỗi ngày giao dịch; script đóng dấu giờ/ngày/hợp đồng, từ chối từ `session.ato_start`, ngày nghỉ, ghi đè, payload sai; `--check`, `--dry-run`.
+- `scripts/score_regime_calls.py`: nhãn thực tế từ nến 1 phút, Brier, baseline `climatology` + `markov`, kết luận trên đúng 60 phiên đầu.
+- `tests/test_regime_call.py`, `tests/test_score_regime_calls.py` (viết trước), `tests/test_regime_shadow_isolation.py` (bot không được chạm vào nhật ký này).
+- `config/settings.yaml` mục `research.regime_shadow`; `research/regime_shadow.md` (quy trình hằng sáng + công thức gom dữ liệu đã gọi thử); `research/log.md` (đăng ký trước luật kết luận, `n_trials` giữ 6).
+- Chạy bằng tác vụ Claude hẹn giờ trên cloud, 07:50 thứ Hai–thứ Sáu (giờ VN), ghi vào nhánh `claude/regime-shadow-calls` qua worktree `../regime-calls`. Tác vụ bắn vào CHÍNH phiên Claude đã dựng nó: tác vụ tạo phiên mới mỗi sáng không mang theo connector SSI/DNSE/Finhay (tham số connector không dùng được cho tài khoản này).
+- Chạy thử cả đường ống ngày 16/11 (dry-run trong phiên, file ở `research/regime_calls/dryrun/` trên nhánh nhận định, không chấm): gom dữ liệu → agent đơn → 2 vòng tranh luận → trọng tài → ghi → push hết khoảng 8 phút. `debate` và `single` lệch nhau ≤ 0,02 ở mọi lớp. Lần chạy theo lịch đầu tiên: 07:50 ngày 17/11 — việc tác vụ tự đánh thức phiên CHƯA được kiểm.
+
+**Giả định / rủi ro còn mở**
+- Không có dữ liệu thế giới qua đêm (connector Finhay đóng băng từ 24/10/2026, SSI chỉ có số tuần). Muốn có phải mở mạng của môi trường cloud cho một nguồn giá.
+- Công thức gom dữ liệu mới kiểm trong phiên; hành vi lúc ~07:50 (dòng "hôm nay", giá tham chiếu DNSE đã sang ngày chưa) chưa kiểm.
+- Tác vụ lỡ giờ ⇒ mất phiên đó (không bù). Bộ chấm liệt kê các ngày lỡ.
+- Tác vụ sống nhờ một phiên Claude: phiên đó bị lưu trữ/xoá ⇒ nhật ký dừng. Bền hơn: tạo routine trong giao diện claude.ai có gắn repo + 3 connector, dùng lại lời nhắc ở `research/regime_shadow.md`.
+- Bộ chấm cần nến 1 phút ⇒ chạy trên máy người dùng, không chạy được trên cloud.
+- 60 phiên chỉ phát hiện được lợi thế lớn.
+
+**Người dùng cần làm**
+- [ ] Sau ~1 tuần: xem nhánh `claude/regime-shadow-calls` có đủ file mỗi ngày giao dịch không.
+- [ ] Sau ≥ 11 phiên có nến: chạy `scripts/score_regime_calls.py` (cách chạy ở `research/regime_shadow.md` mục 3).
+
+**Bước tiếp theo:** gói 2 — chọn giả thuyết cho bot #7 và đăng ký trước.
+
 ## 2026-11-12 — Hạ tầng C: lịch nghỉ — thêm 24/11/2026, Tết 2027 dự kiến
 
 - Tìm kiếm phát hiện ngày nghỉ MỚI năm nay: **24/11/2026 Ngày Văn hóa Việt Nam** — HNX (10/11) và HOSE (11/11) thông báo nghỉ giao dịch, giao dịch lại 25/11. Chưa có trong `config/holidays.yaml` ⇒ đã thêm (thiếu ⇒ recorder/runner chạy ngày sàn đóng, task canh báo nhầm, và 25/11 runner đòi dữ liệu 24/11 ⇒ từ chối chạy).
@@ -1024,3 +1486,169 @@
 - Giá trong bar import: dashboard có thể ghi theo điểm hoặc nghìn-lần; script tự chia 1000 khi > 50.000 và báo số dòng đã chia — kiểm vài ngày đầu bằng mắt.
 
 **Bước tiếp theo:** P1.1 (ghi chú tài liệu DNSE LightSpeed sau KRX + SSI FC Data vào `docs/broker_notes.md`).
+
+## 2026-12-03 — #13 TSMOM đa thị trường: dữ liệu + engine + lịch sử mô tả
+
+- `scripts/import_dukascopy_daily.py`: nến ngày BID/ASK Dukascopy cho 10 thị trường (2003 → 02/12/2026).
+  - Năm hiện tại được ghép từ nến giờ/phút (đã kiểm khớp file năm).
+  - Thử lại khi gặp 503; nến hỏng nhẹ thì nới high/low, hỏng nặng thì bỏ ngày; báo ngày nhảy > 8σ.
+  - Dữ liệu ở `data/ext/dukascopy/` (gitignore).
+- `backtest/tsmom.py`: quy tắc đăng ký #13 (MOP 2012), khớp ở giá mở BID/ASK phiên sau, hoa hồng, phí qua đêm, quy đổi
+  USD, báo cáo mô tả, `--orders` cho paper (bảo "XEM TRƯỚC" khi chưa tới tín hiệu đầu tiên 31/12/2026).
+- **Lịch sử 2004–11/2026 (chỉ mô tả):** ròng CAGR −9,2 %, Sharpe −0,33.
+  - Gộp +2,6 %/năm (Sharpe gộp 0,12; sau 2013 chỉ 0,05).
+  - Phí qua đêm giả định 9,6 %/năm là phần lớn chi phí.
+  - Chi tiết: `research/log.md` (#13), `research/tsmom_history_2026-12.txt`.
+- Rủi ro / giả định còn lại:
+  - phí qua đêm thật trên TradingView/CFD khác giả định;
+  - nến dầu ngày roll chưa xử lý;
+  - Brent chỉ có từ 12/2010;
+  - **03/12/2026: người dùng quyết DỪNG #13** (vô vọng), không chạy paper.
+
+## 2026-12-03 — CLAUDE.md: cho phép module nhiều ngày (giữ qua đêm)
+
+- Người dùng quyết cho phép giữ VN30F qua đêm. Lõi intraday không đổi (`flatten_time` chỉ áp cho vị thế intraday).
+- Thêm mục 5b: ký quỹ thật từ broker, giới hạn lỗ khi chạm biên ±7 %, stop đặt lại mỗi phiên, roll trước đáo hạn,
+  sụt giảm khoá module, đối chiếu vị thế khi khởi động lại, phí qua đêm. Mục 6: luật backtest cho tín hiệu theo ngày.
+- Live cho nhiều ngày cần người dùng đồng ý riêng. Chưa có code; các khoá `multiday.*` sẽ thêm vào `settings.yaml`
+  (giá trị `null`) cùng module đầu tiên.
+
+## 2026-12-03 — Basis VN30F1M theo ngày (đo mô tả)
+
+- `scripts/import_basis_daily.py`: VN30F1M/F2M (Entrade, từ 08/2018) + VN30 (CafeF; Entrade chỉ để đối chiếu).
+  Dữ liệu ở `data/ext/basis/`.
+- `backtest/basis_study.py`: basis theo năm và theo số phiên tới đáo hạn, AR(1), tỷ lệ basis dương/âm, phần basis
+  thu được so với nhiễu chỉ số nếu giữ tới đáo hạn, chênh roll F2M − F1M. Không có lợi suất theo tín hiệu.
+- Kết quả: basis TB −1 đến −2 điểm, nửa đời ~2 phiên; chiến lược basis không phòng hộ có Sharpe giới hạn trên ~0,26,
+  thấp hơn mức cần để kiểm được (~0,92) ⇒ không đăng ký. Chi tiết: `research/basis_daily_2026-12.md`.
+- Rủi ro / giả định:
+  - chỉ số trước 05/2020 chỉ có một nguồn;
+  - giá trị hợp lý chưa tính bằng lãi suất và cổ tức thật (❓);
+  - API Entrade công khai, không có tài liệu, có thể đổi.
+
+## 2026-12-03 — DNSE: đối chiếu tài liệu chính thức mới + thăm dò production (đặt-huỷ lệnh không khớp được, lệnh STOP qua đêm)
+
+- Đọc lại developers.dnse.com.vn (đặc tả OpenAPI nhúng trong trang + hướng dẫn đặt lệnh + changelog tới 01/12/2026),
+  ghi `docs/broker_notes.md` §1.2c. Trả lời ❓ lớn: **DNSE CÓ lệnh STOP cho phái sinh qua API, hiệu lực GTD nhiều phiên**
+  (theo tài liệu); OCO chỉ DAY. Token 8 giờ ✅✅. Huỷ lúc nghỉ trưa ⇒ `PendingCancel`, gửi Sở lúc 13:00.
+- **Sửa adapter `brokers/dnse.py` theo tài liệu** (test viết trước, mỗi test đều đỏ trước khi sửa):
+  - danh sách hợp đồng `GET /market/instruments` (đường cũ `/instruments` sẽ 404 ⇒ live từ chối khởi động);
+  - sổ lệnh đọc hết các trang `pageIndex`/`pageSize` (trước chỉ trang mặc định ⇒ lệnh mới ở trang sau bị coi nhầm
+    "không tới sàn" khi đối soát lệnh không rõ — nguy cơ lệnh mồ côi); `totalRecords` > số đọc ⇒ lỗi;
+  - `DoneForDay` là trạng thái kết thúc (lỗi gõ `donefordday` cũ);
+  - sửa lệnh phái sinh: không gửi cả giá + KL; không sửa KL lệnh đã khớp một phần; orderId giữ nguyên ⇒ không thêm leg;
+  - vị thế `PENDING_CLOSE` tính là còn rủi ro (trước báo lỗi).
+- `scripts/dnse_trading_probe.py`:
+  - chỉ đọc thêm: `/market/instruments`, `/market/trading-session`, sổ lệnh STOP/OCO, phân trang;
+  - `--prod-order-test` (tiền thật): 1 HĐ LO mua GIÁ SÀN → [sửa +0,1] → huỷ ngay → đọc `executions`; chỉ chạy khi
+    TRADING_MODE=live + `--live` + phiên liên tục còn ≥ 10 phút + gõ câu xác nhận; lỗi giữa chừng vẫn cố huỷ;
+  - `--stop-test` / `--stop-check`: STOP mua kích hoạt ở GIÁ TRẦN, LO ở GIÁ SÀN (kích hoạt cũng không khớp), GTD tới
+    14:30 phiên sau ⇒ sáng hôm sau đọc trạng thái (còn `New` = sống qua đêm) rồi huỷ.
+  - Công cụ kiểm tay, KHÔNG qua risk_manager (1 HĐ, giá không khớp được, huỷ ngay).
+- `python -m pytest -q`: 2074 passed.
+- Rủi ro / giả định còn lại: chưa gọi thật ⇒ `api_verified` vẫn `false`. Chờ laptop chạy: chuỗi `orderStatus` production,
+  orderId khi sửa, `averagePrice` trên dây, pageIndex 0-based, `/market/instruments` trên dây, STOP qua đêm. Đặt LO lúc
+  nghỉ trưa ❓. Hạn mức rate limit theo thời gian ❓. SSI: chưa kiểm lệnh điều kiện. Chuyển stop sang phía DNSE = module
+  riêng, cần người dùng đồng ý.
+
+## 04/12/2026 — #13 importer Dukascopy: tải từ tốn
+
+- Laptop chạy `scripts/import_dukascopy_daily.py`: cả 10 mã đều có năm lỗi (timeout lúc kết nối 60 s, `ConnectionResetError
+  10054`) ⇒ máy chủ chặn khi tải dồn dập (tuần tự nhưng không nghỉ, mỗi request một kết nối mới, thử lại chỉ 3–12 s).
+  Năm tải được đã cache; mã có năm lỗi không ghi parquet (đúng thiết kế).
+- Sửa (test viết trước, 4 test đỏ trước khi sửa): nghỉ `--pause` (mặc định 1,5 s) trước mỗi request MẠNG (cache hit không
+  nghỉ); một `requests.Session` dùng chung (keep-alive); timeout kết nối 10 s / đọc 60 s; thử lại nghỉ 5/15/30/60 s,
+  không nghỉ sau lượt cuối.
+- `python -m pytest -q`: 2078 passed.
+- Rủi ro / giả định còn lại: chưa biết ngưỡng chặn thật của Dukascopy; nếu vẫn lỗi thì tăng `--pause` (3–5) hoặc chạy
+  từng mã. Năm hiện tại tải nến phút từng ngày ⇒ lần đầu chậm (~vài trăm request).
+
+## 04/12/2026 — Hoãn kiểm DNSE bằng tiền thật
+
+- Người dùng chưa muốn chạy `--prod-order-test` / `--stop-test` / `--stop-check` trên tiền thật. Đã lưu đủ các bước vào
+  `docs/broker_notes.md` §4 (mục "HOÃN theo người dùng"). `api_verified` giữ `false` ⇒ live DNSE vẫn bị chặn; không ảnh
+  hưởng backtest/paper.
+
+## 05/12/2026 — Regime shadow: chỉ số mô tả cho cửa sổ kết luận
+
+- `scripts/score_regime_calls.py`: thêm `persistence` (bám phiên trước: TB xác suất gán cho lớp phiên D-1 so với tỷ lệ
+  thực tế D0 = D-1) và `calibration` (4 nhóm xác suất, gộp mọi lớp mọi câu hỏi). Chỉ tính trên cửa sổ kết luận, chỉ in
+  khi cửa sổ đủ `min_days` phiên. Mỗi dòng chấm có thêm `prev` (nhãn phiên giao dịch liền trước, nếu có).
+- Định nghĩa chốt trước trong `research/regime_shadow.md` §3 + `research/log.md` (05/12/2026). Kết luận, baseline,
+  `n_trials`, gói dữ liệu và các nhận định đã ghi không đổi.
+- Test viết trước (6 test đỏ trước khi sửa). `python -m pytest -q`: 2084 passed.
+
+## 09/12/2026 — Sàng lọc ý tưởng VN30F nhiều ngày (chỉ đọc + tính lực)
+
+- `research/multiday_ideas_2026-12.md`: cổng lực cho lần thử #14 (z ≈ 2,45): cần Sharpe ≥ 0,85 với 8,3 năm HĐTL, 0,64 với
+  VN30 từ 2012, 0,48 với VN-Index từ 2000 (giả lập HĐTL). Phí lật chiều hằng ngày ăn ~0,32 Sharpe; giữ qua đêm thuần ~12 %/năm.
+- 10 ý tưởng: ứng viên 1 = dòng tiền khối ngoại → 1–5 phiên sau; ứng viên 2 = đảo chiều qua đêm sau phiên bán tháo
+  (nhiễm một phần do đã xem #7); theo dõi = chu kỳ T+2 / giải chấp, quyền chọn VN30; loại 6 ý còn lại.
+- Không tính lợi suất theo tín hiệu nào; không phải lần thử, `n_trials` giữ 13. Không đổi code.
+- Rủi ro / giả định còn lại: tài liệu Hàn Quốc về khối ngoại không thống nhất; chưa biết lịch sử dữ liệu khối ngoại cổ phiếu
+  (nguồn, năm bắt đầu, giờ công bố) ❓; năm VN chuyển sang T+2 ❓. Bước tiếp chờ người dùng chọn: kiểm dữ liệu cho ứng viên 1
+  và đếm sự kiện cho ứng viên 2, rồi đăng ký tối đa một ứng viên.
+
+## 09/12/2026 — Kiểm cấu trúc dữ liệu cho hai ứng viên nhiều ngày (chỉ đếm)
+
+- `research/multiday_ideas_2026-12.md` §4. Không xem lợi suất theo tín hiệu; không phải lần thử, `n_trials` giữ 13; không đổi code.
+- Ứng viên 1 (khối ngoại):
+  - khối ngoại HĐTL chỉ có ~2 năm (SSI giới hạn 730 ngày; CafeF không có) ⇒ không kiểm được bằng lịch sử;
+  - khối ngoại cổ phiếu VN30 (CafeF `VN30INDEX`) đủ 02/2012–01/2019 và 08/2021→ nay, thủng 02/2019–07/2021 (Finhay lấp
+    từ 28/05/2021) ⇒ ~12,5 năm ⇒ cần Sharpe ≥ 0,69 (lực 80 %: 0,93);
+  - CafeF và Finhay lệch 2–12 %, có phiên khác dấu.
+- Ứng viên 2 (đảo chiều qua đêm sau bán tháo): VN30 2012–2026 có 328 phiên giảm ≥ 1 × ADR10 (~21/năm); trên F1M từ 08/2018 có
+  204 ⇒ đảo chiều qua đêm cần ≥ ~16 bp/lần (lực 80 %: ~20 bp) sau phí.
+- Rủi ro / giả định còn lại: dữ liệu CafeF/Finhay/Entrade là API không chính thức; dữ liệu theo mã cổ phiếu CafeF 2019–2020 lỗi
+  ❓; F1M Entrade 2020 thiếu ~17 phiên; chỉ số VN30 có 2 dòng hỏng (01/02/2021, 18/12/2025). Chờ người dùng chọn ứng viên.
+
+## 09/12/2026 — Lần thử #14 và #15 (nhiều ngày): cả hai KHÔNG CÓ TÍN HIỆU
+
+- Đăng ký trước (commit 24e9091) ⇒ `n_trials` = 15. Một lần nhìn mỗi lần thử.
+- `scripts/import_foreign_flow.py` (CafeF khối ngoại + giá VN30INDEX ⇒ `data/ext/foreign/`), `backtest/foreign_flow.py` (#14).
+- `scripts/import_entrade_1m.py` (nến 1 phút VN30F1M theo tháng ⇒ `data/ext/entrade_1m/`), `backtest/selloff_overnight.py` (#15).
+- #14: 3.044 khoảng, +3,74 bp/khoảng sau phí, Sharpe 0,50, p 0,039 × 15 = 0,59 ⇒ KHÔNG CÓ TÍN HIỆU (nửa sau Sharpe 0,07).
+- #15: 159 sự kiện, −1,11 điểm/lần sau phí (trước phí −0,24), p 0,86 ⇒ KHÔNG CÓ TÍN HIỆU.
+- Kết quả: `research/foreign_flow_2026-12.txt`, `research/selloff_overnight_2026-12.txt`, `research/log.md`, `research/multiday_ideas_2026-12.md` §5.
+- Test viết trước mỗi module (32 test mới). `python -m pytest -q`: 2116 passed.
+- Rủi ro / giả định còn lại:
+  - CafeF/Entrade là API không chính thức;
+  - #14 dùng chỉ số làm giá trước 2018 (giả lập HĐTL, bỏ basis);
+  - nến 1 phút Entrade thủng 03–09/2023 (rỗng 04, 06, 07; tháng 3/5/8/9 thưa) — nằm trong 125 ngày thiếu.
+  - `n_trials` 15 áp cho mọi kết luận dương sau này (luật 1); #12 vẫn `--legacy-rules --n-trials 12`.
+
+## 11/12/2026 — Sửa kiểm định dữ liệu cuối ngày (3 lỗi từ báo cáo 01–10/12)
+
+- **Lỗi 1 — chưa từng kiểm biên độ ±% và so OHLC**: `validate_day.run` chỉ có giá tham chiếu khi truyền tay `--ref-price`, bar
+  tham chiếu chỉ tìm ở `data/imported/` (không còn). Nay `recorder/reference.py` tự tìm:
+  - giá tham chiếu = secdef DNSE `basic_price` (`data/open_interest/<ngày>`, chỉ bản có `source_time` đúng ngày), không có thì
+    giá đóng cửa phiên trước từ nến sở (đối chiếu: đóng cửa 10/12 = 1770,0 = `basicPrice` 11/12);
+  - bar tham chiếu = `data/imported/<ngày>` nếu có, không thì `data/history/ohlc1m/<HĐ>/<ngày>`;
+  - báo cáo JSON ghi thêm `ref_price`, `ref_price_source`, `reference_path`, `incomplete`, `bars_written`.
+- **Lỗi 2 — 241 → 346–396 bar/ngày từ 02/12**: không trộn giá (bar gom theo (HĐ, phút)), không thêm ATO/ATC (241 = 150 + 90 +
+  bar ATC 14:45 như trước). Nguyên nhân: `recorder.also_record` ghi thêm VN30F2701 và bar của nó được ghi CHUNG vào
+  `data/bars/<ngày>.parquet`. Nay `data/bars/<ngày>` chỉ HĐ giao dịch; HĐ ghi thêm ⇒ `data/bars/extra/<ngày>` (bộ đọc bar đọc
+  đệ quy ⇒ runner/backtest vẫn thấy). Dòng tóm tắt in tách "241 bar (+105 bar HĐ ghi thêm)".
+- **Lỗi 3 — 01/12 mất ~83 phút, hụt 75.425 HĐ**: log cho thấy CẢ tiến trình recorder đứng yên 10:05→11:15:53 và 11:18→12:11
+  (không có cả dòng thống kê mỗi phút) ⇒ QuickEdit console (đã ghi trong `monitoring/stall.py`, trước chỉ cảnh báo).
+  - chặn nguyên nhân: `utils/win_console.py` tắt QuickEdit + `SetThreadExecutionState` chống ngủ, gọi đầu `main()` của
+    `record_today.py` và `live/runner.py`;
+  - sửa dữ liệu: recorder hụt (khoảng trống / hụt KL vượt ngưỡng) mà có nến sở ⇒ `data/bars/<ngày>` ghi NGUYÊN NGÀY nến sở
+    (`source = history`), không ghép; vấn đề recorder vẫn được báo.
+- `scripts/download_today.py` (~15:30, sau tải nến sở + chụp secdef): kiểm định lại các phiên trong cửa sổ tải có `data/raw`
+  mà báo cáo còn thiếu giá/bar tham chiếu hoặc còn nến recorder bị hụt (`needs_revalidation`); chỉ sai lệch OHLC / ngoài
+  biên độ mới lên Telegram (khoảng trống đã báo lúc 14:46).
+- Thử trên bản sao dữ liệu thật: 01/12 ⇒ giá tham chiếu 1761,0, 0 tick ngoài biên độ, 3 sai lệch OHLC (đều ở nến 11:15 —
+  phút feed vừa về), `bars/2026-12-01` = 241 nến sở; 02/12 ⇒ 241 phút khớp tham chiếu, 0 sai lệch, 241 + 105 bar tách hai file.
+- Review độc lập, đã sửa:
+  - secdef chụp buổi tối ngày D đã mang giá của phiên D+1 ⇒ chỉ nhận `source_time` trước giờ đóng cửa; nhiều giá ⇒ bỏ secdef;
+  - một ngày lỗi không còn chặn cả vòng kiểm định lại;
+  - nến sở ít nến hơn recorder (tải giữa phiên) ⇒ không thay;
+  - `download_today` chạy trước `recorder.stop` + 10 phút ⇒ không kiểm định lại hôm nay (recorder còn ghi raw).
+- Test viết cùng module: `tests/test_validate_references.py` (26 test). `python -m pytest -q`: 2183 passed.
+- Cần chạy lại sau khi cập nhật code: `validate_day.py` cho 01/12 → 10/12 (ghi lại `data/bars`, `data/bars/extra`,
+  `data/validation`); file `data/bars/<ngày>` cũ đang gộp hai HĐ.
+- Rủi ro / giả định còn lại:
+  - giá tham chiếu dự phòng = đóng cửa phiên trước, giả định bằng giá thanh toán của sở (đúng ở 1 ngày đối chiếu);
+  - tắt QuickEdit chỉ có tác dụng khi chạy trong cửa sổ console; vẫn nên không bấm vào cửa sổ recorder;
+  - ngày đáo hạn / roll: giá tham chiếu tra theo HĐ giao dịch của ngày (`contracts.trading_contract`), chưa thử trên ngày roll thật.

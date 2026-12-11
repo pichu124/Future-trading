@@ -84,3 +84,58 @@ def test_slippage_stress_negative_fails():
     slip = [tr(t.entry_ts.date(), -100_000) for t in base]
     r = pooled_verdict(base, slip, [W1, W2], n_trials=5)
     assert r["verdict"] == KHONG_EDGE and r["slip_pnl_vnd"] < 0
+
+
+# ------------------------------------------------------------ CLI --bars (16/11/2026, cho #7/#9 trên nến SSI) ----
+
+class _NeverTrades:
+    TITLE = "không giao dịch"
+
+    @classmethod
+    def from_settings(cls, s):
+        return cls()
+
+    def on_bar(self, bar, ctx):
+        return []
+
+
+def test_cli_accepts_bars_instead_of_ticks(tmp_path, capsys):
+    import pandas as pd
+
+    from backtest.pooled import main
+    for d in (date(2026, 1, 5), date(2026, 1, 6)):
+        rows = [{"symbol": "VN30F2601", "start": datetime(d.year, d.month, d.day, 9, m), "open": 1800.0, "high": 1801.0,
+                 "low": 1799.0, "close": 1800.5, "volume": 10, "interval_s": 60, "volume_reliable": False}
+                for m in range(0, 30)]
+        p = tmp_path / "ohlc1m" / "VN30F2601" / f"{d}.parquet"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(rows).to_parquet(p)
+    rc = main(["--bars", str(tmp_path / "ohlc1m"), "--strategy", "tests.test_pooled_oos:_NeverTrades",
+               "--window", "2026-01-01:2026-01-05", "--window", "2026-01-06:", "--n-trials", "9"])
+    out = capsys.readouterr().out
+    assert rc == 0 and "n_trials = 9" in out and CHUA_DU in out and "0 lệnh" in out
+
+
+def test_cli_requires_exactly_one_source(capsys):
+    from backtest.pooled import main
+    with pytest.raises(SystemExit):
+        main(["--strategy", "tests.test_pooled_oos:_NeverTrades", "--window", "2026-01-01:"])
+
+
+# ------------------------------------------------- luật phương pháp 03/12/2026 ----
+
+def test_p_is_computed_on_daily_pnl_rule_4():
+    pnls = [900_000, 800_000, -300_000, 700_000, 600_000, -200_000, 1_000_000]
+    one = series(date(2026, 4, 1), 20, pnls) + series(date(2026, 9, 2), 20, pnls)
+    two = one + [tr(t.entry_ts.date(), t.pnl_vnd) for t in one]                     # 2 lệnh/ngày, cùng ngày
+    r = pooled_verdict(two, two, [W1, W2], n_trials=5)
+    assert r["n_trades"] == 80 and r["n_days"] == 40                                   # p trên 40 điểm ngày
+    assert "rho1" in r and "block_used" in r
+
+
+def test_rule_1_reports_validity_under_current_trial_count():
+    pnls = [900_000, 800_000, -300_000, 700_000, 600_000, -200_000, 1_000_000]
+    base = series(date(2026, 4, 1), 20, pnls) + series(date(2026, 9, 2), 20, pnls)
+    r = pooled_verdict(base, base, [W1, W2], n_trials=5, n_trials_now=10 ** 6)
+    assert r["verdict"] == CO_EDGE and r["valid_now"] is False                         # kết luận cũ, nay hết hiệu lực
+    assert pooled_verdict(base, base, [W1, W2], n_trials=5)["valid_now"] is True

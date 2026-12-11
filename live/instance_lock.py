@@ -137,6 +137,8 @@ class InstanceLock:
             return False
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(self._payload(), fh, ensure_ascii=False)
+            fh.flush()
+            os.fsync(fh.fileno())                 # mất điện ⇒ không để lại khoá toàn byte 0 (vẫn được coi là chết)
         return True
 
     def acquire(self) -> "InstanceLock":

@@ -7,7 +7,12 @@ chạy ~15:30 mỗi ngày giao dịch (docs/runner.md "Tải lịch sử tự đ
   ⇒ tự bù ngày máy tắt; ngày trước roll tự thêm HĐ kế tiếp).
 - Kiểm lịch sử `history_download.history_days` phiên cho phiên KẾ TIẾP sau phiên tải cuối bằng đúng hàm runner dùng
   (`live.history.load_live_history`) ⇒ sáng mai runner không bị thoát vì thiếu dữ liệu.
-- Lỗi tải / hết hạn mức / lịch sử chưa đủ ⇒ Telegram `trading` + thoát 1 (hạn mức: 3). Ổn ⇒ im lặng, thoát 0.
+- Chụp OI các HĐTL VN30 (DNSE secdef) vào `<data_dir>/open_interest/` (`recorder/open_interest.py`, 11/12/2026).
+- Kiểm định lại dữ liệu recorder các phiên trong cửa sổ tải (`scripts/validate_day.py`, 11/12/2026): lúc recorder kết
+  thúc (14:46) chưa có nến sở + secdef của hôm nay ⇒ kiểm định cuối ngày thiếu so OHLC / giá tham chiếu và chưa thay
+  được nến hụt. Chỉ chạy lại ngày còn thiếu (xem `needs_revalidation`); sai lệch OHLC / ngoài biên độ ⇒ Telegram.
+- Sao lưu một chiều `data_dir` → `paths.backup_dir` (`utils/backup.py`, 11/12/2026; chưa đặt ⇒ nhắc qua Telegram).
+- Lỗi tải / hết hạn mức / lịch sử chưa đủ / chụp OI lỗi / sao lưu lỗi ⇒ Telegram `trading` + thoát 1 (hạn mức: 3). Ổn ⇒ im lặng, thoát 0.
 
     python scripts/download_today.py               # Task Scheduler
     python scripts/download_today.py --notify-ok   # thử: gửi cả khi ổn
@@ -15,11 +20,12 @@ chạy ~15:30 mỗi ngày giao dịch (docs/runner.md "Tải lịch sử tự đ
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import socket
 import sys
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -40,7 +46,10 @@ def catchup_start(today: date, cal: TradingCalendar, n: int) -> date:
 
 def run(now: datetime, cal: TradingCalendar, *, downloader: Callable[[date, date], dict],
         checker: Callable[[date], Optional[str]], notify: Callable[[str], None], notify_ok: bool = False,
-        catchup_days: int = 5, not_before: time = time(14, 50)) -> int:
+        catchup_days: int = 5, not_before: time = time(14, 50),
+        oi_recorder: Optional[Callable[[datetime], Optional[str]]] = None,
+        revalidate: Optional[Callable[[date, date], Optional[str]]] = None,
+        backup: Optional[Callable[[], Optional[str]]] = None) -> int:
     today = now.date()
     if cal.is_trading_day(today) and now.time() >= not_before:
         last = today
@@ -66,6 +75,27 @@ def run(now: datetime, cal: TradingCalendar, *, downloader: Callable[[date, date
         why = f"kiểm lịch sử lỗi: {type(exc).__name__}: {exc}"
     if why:
         problems.append(f"lịch sử cho phiên {nxt} CHƯA đủ: {why}")
+    if oi_recorder is not None:                    # chụp OI (recorder/open_interest.py) — lỗi chỉ báo, không chặn
+        try:
+            oi = oi_recorder(now)
+        except Exception as exc:
+            oi = f"OI lỗi: {type(exc).__name__}: {exc}"
+        if oi:
+            problems.append(oi)
+    if revalidate is not None:                     # SAU tải + OI: cần nến sở + basicPrice của các phiên vừa tải
+        try:
+            rv = revalidate(start, last)
+        except Exception as exc:
+            rv = f"kiểm định lại lỗi: {type(exc).__name__}: {exc}"
+        if rv:
+            problems.append(rv)
+    if backup is not None:                         # sao lưu data/ (utils/backup.py) — SAU tải + OI để chép cả file mới
+        try:
+            bk = backup()
+        except Exception as exc:
+            bk = f"sao lưu lỗi: {type(exc).__name__}: {exc}"
+        if bk:
+            problems.append(bk)
     head = f"tải lịch sử {start}→{last}"
     if problems:
         notify(f"⚠️ {head}: " + "; ".join(problems))
@@ -73,6 +103,43 @@ def run(now: datetime, cal: TradingCalendar, *, downloader: Callable[[date, date
     if notify_ok:
         notify(f"✅ {head}: mới {s.get('written', 0)}, bỏ qua {s.get('skipped', 0)}; lịch sử cho phiên {nxt} đủ")
     return 0
+
+
+def needs_revalidation(validation_json: Path) -> bool:
+    """Báo cáo kiểm định chưa có / chưa có giá tham chiếu / chưa so OHLC / còn ghi nến recorder bị hụt."""
+    if not validation_json.exists():
+        return True
+    try:
+        rep = json.loads(validation_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    if rep.get("ref_price") is None or rep.get("reference") is None:
+        return True
+    written = rep.get("bars_written") or {}
+    return bool(rep.get("incomplete")) and written.get("source") != "history"
+
+
+def revalidate_days(start: date, end: date, cal: TradingCalendar, data_dir: Path,
+                    validate: Callable[[date], tuple]) -> Optional[str]:
+    """Kiểm định lại các phiên [start, end] có dữ liệu recorder mà báo cáo còn thiếu; trả tin nếu thấy vấn đề mới."""
+    found: list[str] = []
+    d = start if cal.is_trading_day(start) else cal.next_trading_day(start)
+    while d <= end:
+        if (data_dir / "raw" / d.isoformat()).exists() \
+                and needs_revalidation(data_dir / "validation" / f"{d.isoformat()}.json"):
+            try:
+                _, rep = validate(d)
+            except Exception as exc:                 # một ngày lỗi không chặn các ngày sau
+                log.exception("Kiểm định lại %s lỗi", d)
+                found.append(f"{d}: lỗi {type(exc).__name__}: {exc}")
+                d = cal.next_trading_day(d)
+                continue
+            log.info("Kiểm định lại %s:\n%s", d, rep.summary())
+            bad = [i for i in rep.issues if "OHLC" in i or "biên độ" in i]
+            if bad:
+                found.append(f"{d}: " + "; ".join(bad))
+        d = cal.next_trading_day(d)
+    return ("kiểm định lại: " + " | ".join(found)) if found else None
 
 
 # ---------------------------------------------------------------------- main ----
@@ -130,9 +197,35 @@ def main(argv=None) -> int:
             return str(exc)
         return None
 
+    from recorder.open_interest import record as record_oi
+    data_dir = settings.path("paths.data_dir")
+
+    def oi_recorder(now: datetime) -> Optional[str]:
+        return record_oi(client.get, data_dir, now.date(), cal, now.replace(tzinfo=None))
+
+    from scripts.validate_day import run as validate_run
+
+    rec_stop = datetime.combine(date.min, _hhmm(settings.require("recorder.stop"))) + timedelta(minutes=10)
+
+    def revalidate(start: date, end: date) -> Optional[str]:
+        now = to_vn(mclock.now()).replace(tzinfo=None)
+        if end == now.date() and now.time() < rec_stop.time():   # recorder còn ghi/gộp raw hôm nay ⇒ để mai
+            end = cal.previous_trading_day(end)
+        if end < start:
+            return None
+        return revalidate_days(start, end, cal, data_dir, lambda d: validate_run(d, settings, calendar=cal))
+
+    from utils.backup import run_backup
+    bdir = settings.get("paths.backup_dir")
+    bdir = Path(str(bdir).replace("{host}", host)).expanduser() if bdir else None
+
+    def backup() -> Optional[str]:
+        return run_backup(data_dir, bdir, min_free_gb=float(settings.get("paths.backup_min_free_gb", 5)))
+
     return run(to_vn(mclock.now()), cal, downloader=downloader, checker=checker, notify=notify,
                notify_ok=args.notify_ok, catchup_days=int(settings.require("history_download.catchup_days")),
-               not_before=_hhmm(settings.require("history_download.not_before")))
+               not_before=_hhmm(settings.require("history_download.not_before")), oi_recorder=oi_recorder,
+               revalidate=revalidate, backup=backup)
 
 
 if __name__ == "__main__":

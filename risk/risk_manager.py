@@ -25,7 +25,7 @@ FLATTEN_SYMBOL ("không có stop → huỷ vị thế").
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from enum import Enum
 from pathlib import Path
 from typing import ClassVar, Optional, Union
@@ -425,6 +425,11 @@ class RiskManager:
         if silent is not None and any(p.qty != 0 for p in state.positions.values()):
             flatten_reasons.append(f"Mất dữ liệu thị trường {silent:.0f}s (> "
                                    f"{L.flatten_on_feed_silence_seconds:g}s) khi đang có vị thế — stop đang mù")
+        stall = self._stall_blind_seconds(state)
+        if stall is not None:
+            total, blind = stall
+            flatten_reasons.append(f"Tiến trình bị treo {total:.0f}s ({blind:.0f}s trong phiên liên tục, > "
+                                   f"{L.flatten_on_feed_silence_seconds:g}s) khi đang có vị thế — stop đã mù")
         if flatten_reasons:
             actions.append(RiskAction(ActionKind.FLATTEN_ALL, "; ".join(flatten_reasons)))
 
@@ -439,6 +444,43 @@ class RiskManager:
                         f"{(now - since).total_seconds():.1f}s (≥ {L.stop_grace_seconds:g}s)",
                         symbol=symbol))
         return actions + self._emergencies(state, now)
+
+    def note_stall(self, state: AccountState, seconds: float) -> None:
+        """Runner báo cả tiến trình vừa đứng yên `seconds` giây (máy ngủ, console QuickEdit…), tính tới bây giờ.
+
+        Luật mất dữ liệu không đủ: khi chạy lại, tick cũ trong bộ đệm làm `market_data_at` trông như tươi."""
+        if seconds <= 0:
+            raise ValueError("seconds phải > 0")
+        now = self.clock.now()
+        state.stall_window = (now - timedelta(seconds=seconds), now)
+
+    def _stall_blind_seconds(self, state: AccountState) -> Optional[tuple[float, float]]:
+        """(tổng, phần trong phiên liên tục) của lần treo đang chờ xử lý nếu phải đóng vị thế; không thì None.
+
+        Hết vị thế ⇒ xoá dấu treo. Phần trong phiên liên tục ≤ ngưỡng mất dữ liệu ⇒ không mù đáng kể ⇒ xoá."""
+        if state.stall_window is None:
+            return None
+        if not any(p.qty != 0 for p in state.positions.values()):
+            state.stall_window = None
+            return None
+        start, end = state.stall_window
+        blind = self._continuous_seconds(start, end)
+        if blind <= self.limits.flatten_on_feed_silence_seconds:
+            state.stall_window = None
+            return None
+        return (end - start).total_seconds(), blind
+
+    def _continuous_seconds(self, start: datetime, end: datetime) -> float:
+        """Số giây của [start, end] rơi vào phiên khớp lệnh liên tục (sáng + chiều) của các ngày giao dịch."""
+        sched, total, d = self.clock.schedule, 0.0, start.date()
+        while d <= end.date():
+            if self.clock.calendar.is_trading_day(d):
+                for a, b in ((sched.continuous_am_start, sched.lunch_start),
+                             (sched.continuous_pm_start, sched.atc_start)):
+                    lo, hi = max(start, datetime.combine(d, a)), min(end, datetime.combine(d, b))
+                    total += max(0.0, (hi - lo).total_seconds())
+            d += timedelta(days=1)
+        return total
 
     def _data_silence(self, state: AccountState, now: datetime) -> Optional[float]:
         """Số giây không có dữ liệu thị trường nếu VƯỢT ngưỡng (chỉ trong phiên liên tục), không thì None.

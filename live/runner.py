@@ -13,6 +13,8 @@ Mỗi vòng (`step`, mặc định mỗi giây):
   4. bar đóng theo đồng hồ ⇒ strategy ⇒ ExecutionManager (qua risk);
   5. lệnh Telegram: /kill /status /pnl /help;
   6. `risk.check` ⇒ hành động (flatten, kill, khẩn cấp); gỡ hedge khi broker chính sống lại;
+  (đầu mỗi vòng) cả tiến trình vừa đứng yên > `monitoring.stall_alert_seconds` (máy ngủ / console QuickEdit) ⇒
+     cảnh báo + `risk.note_stall` (có vị thế + treo trong phiên liên tục ⇒ đóng hết);
   7. kết thúc: kill + đã phẳng ⇒ báo cáo, thoát 0 (quá `kill_flat_timeout_s` chưa phẳng ⇒ thoát 1);
      sau giờ đóng cửa ⇒ báo cáo, thoát 0 nếu phẳng, 1 nếu còn vị thế.
 Báo cáo cuối ngày: lệnh, P&L sau phí, lệnh bị risk từ chối kèm lý do, cảnh báo — gửi Telegram và
@@ -45,12 +47,14 @@ from backtest.report import TradeBook, compute_metrics  # noqa: E402
 from brokers.base import BrokerAdapter  # noqa: E402
 from brokers.paper import PaperBroker  # noqa: E402
 from monitoring.logger import log_event, setup_logging  # noqa: E402
+from monitoring.stall import StallDetector, stall_message  # noqa: E402
 from core.bars import BarBuilder  # noqa: E402
 from core.clock import MarketClock, SessionState  # noqa: E402
 from core.execution import ExecutionManager  # noqa: E402
-from core.models import AccountState, Bar, Tick  # noqa: E402
+from core.models import AccountState, Bar, SignalAction, Tick  # noqa: E402
 from core.settings import Settings  # noqa: E402
 from feeds.base import DataFeed  # noqa: E402
+from live import warmup  # noqa: E402
 from live.emergency import EmergencyHandler  # noqa: E402
 from live.instance_lock import LockHeld  # noqa: E402
 from live.state_store import load_daily_state, save_daily_state  # noqa: E402
@@ -87,7 +91,9 @@ class Runner:
                  background: Sequence[Callable[[], Awaitable[None]]] = (),
                  preflight: Sequence[Callable[[], Awaitable[None]]] = (),
                  auth: Sequence[Any] = (),
-                 history_loader: Optional[Callable[[date], Any]] = None):
+                 history_loader: Optional[Callable[[date], Any]] = None,
+                 stall: Optional[StallDetector] = None,
+                 today_bars_loader: Optional[Callable[[date, str], Sequence[Any]]] = None):
         self.settings, self.strategy, self.feed = settings, strategy, feed
         # history_loader(hôm nay) → đối tượng có `.view(hđ)` (live/history.py); chỉ gọi khi chiến lược cần
         self.history_loader = history_loader
@@ -133,6 +139,10 @@ class Runner:
         self._bg_tasks: list[asyncio.Task] = []
         self._bg_alerted: set[int] = set()
         self._queued: deque[str] = deque()             # cảnh báo từ callback đồng bộ (feed tổng hợp)
+        # phát hiện cả tiến trình bị treo (máy ngủ / console QuickEdit) — monitoring/stall.py, sự cố 01/12/2026
+        self.stall = stall
+        # (ngày, HĐ) → [(tên nguồn, hàm trả nến hôm nay)] — khởi động giữa phiên thì nạp lại (live/warmup.py)
+        self.today_bars_loader = today_bars_loader
 
     # ------------------------------------------------------------------ tiện ích ----
 
@@ -203,7 +213,16 @@ class Runner:
                                 f"{type(exc).__name__}: {exc} — thoát, KHÔNG giao dịch")
                 return 2
         self.risk.new_day(self.state, now.date())
-        if self.state_path is not None and load_daily_state(self.state_path, self.state):
+        try:
+            restored = self.state_path is not None and load_daily_state(self.state_path, self.state)
+        except ValueError as exc:
+            # KHÔNG tự bỏ qua: chạy với bộ đếm về 0 = xoá ngầm giới hạn lỗ ngày (sự cố 02/12/2026 — reset cứng ⇒ toàn byte 0)
+            log.error("runner: %s", exc)
+            await self._say(f"🚨 {exc} — KHÔNG giao dịch. Nếu do mất điện (file toàn byte 0): đổi tên file đó rồi chạy "
+                            "lại — bộ đếm trong ngày về 0; với live, đối chiếu tay số lượt + lãi/lỗ hôm nay trên broker "
+                            "trước khi chạy lại.")
+            return 2
+        if restored:
             await self._say(f"Khôi phục bộ đếm hôm nay: {self.state.trades_today} lượt, "
                             f"lãi/lỗ {self.state.realized_points_today:+.1f} điểm")
         for b in self.brokers.values():
@@ -232,6 +251,7 @@ class Runner:
         if held:
             await self._say(f"⚠️ Khởi động thấy vị thế có sẵn trên broker: {', '.join(held)} — bot nhận "
                             "vị thế này; thiếu stop sẽ bị đóng sau stop_grace_seconds")
+        await self._warmup(self.clock.now())
         self._last_heartbeat = now
         self.state.market_data_at = now                  # mốc chờ dữ liệu đầu tiên sau khởi động
         self._save()
@@ -314,6 +334,13 @@ class Runner:
         if self._halted:
             return 3
         now = self.clock.now()
+        gap = self.stall.tick() if self.stall is not None else None
+        if gap is not None:
+            exposed = not self._flat()
+            self.risk.note_stall(self.state, gap)              # risk quyết: có vị thế + treo trong phiên ⇒ đóng hết
+            await self._say(stall_message(gap, now, "Bot", icon="🚨" if exposed else "⚠️")
+                            + (" Đang có vị thế ⇒ risk đóng hết nếu khoảng treo rơi vào phiên liên tục."
+                               if exposed else ""))
         if self.lock is not None and self._last_heartbeat is not None and \
                 (now - self._last_heartbeat).total_seconds() >= self.config.heartbeat_s:
             try:
@@ -392,7 +419,7 @@ class Runner:
             return 0 if flat else 1
         return None
 
-    async def _on_bar(self, bar: Bar) -> None:
+    def _ctx(self, bar: Bar) -> StrategyContext:
         hist = self._bars_today.setdefault(bar.symbol, [])
         hist.append(bar)
         net = self.state.net_qty(bar.symbol)
@@ -403,7 +430,57 @@ class Runner:
             if bar.symbol not in self._history_views:
                 self._history_views[bar.symbol] = self._history.view(bar.symbol)
             past = self._history_views[bar.symbol]
-        ctx = StrategyContext(net, pos.avg_price if pos else None, tuple(hist), past)
+        return StrategyContext(net, pos.avg_price if pos else None, tuple(hist), past)
+
+    async def _warmup(self, now: datetime) -> None:
+        """Khởi động giữa phiên: chạy lại nến đã đóng của hôm nay qua chiến lược để dựng lại trạng thái. Tín hiệu lúc
+        chạy lại thuộc quá khứ ⇒ chỉ ghi log, KHÔNG đặt lệnh; tín hiệu vào lệnh bị lỡ ⇒ báo, không vào bù."""
+        sched = self.clock.schedule
+        if self.today_bars_loader is None or now.time() < sched.continuous_am_start:
+            return
+        day = now.date()
+        sym = self.clock.trading_contract(day)
+        try:
+            sources = list(self.today_bars_loader(day, sym))
+        except Exception as exc:
+            await self._say(f"⚠️ Không nạp được nến hôm nay ({type(exc).__name__}: {exc}) — chiến lược bắt đầu "
+                            "từ bây giờ, có thể lỡ quyết định của hôm nay")
+            return
+        bars, src, gaps, errors = warmup.choose_bars(sources, now, sched, symbol=sym, day=day)
+        missed = []
+        for bar in bars:
+            ctx = self._ctx(bar)
+            try:
+                signals = list(self.strategy.on_bar(bar, ctx) or ())
+            except Exception:
+                log.exception("runner: strategy lỗi khi nạp lại bar %s", bar.start)
+                continue
+            for sig in signals:
+                log_event(log, "replay_signal", symbol=sig.symbol, action=sig.action, signal_ts=sig.ts,
+                          reason=sig.reason, bar=bar.start)
+                if sig.action in (SignalAction.ENTER_LONG, SignalAction.ENTER_SHORT):
+                    missed.append((bar, sig))
+        if bars:
+            self.bars.mark_closed(sym, bars[-1].start + timedelta(seconds=bars[-1].interval_s))
+            await self._say(f"Nạp lại {len(bars)} nến hôm nay của {sym} ({src}, {bars[0].start:%H:%M}→"
+                            f"{bars[-1].start:%H:%M}) cho chiến lược — tín hiệu trong quá khứ không đặt lệnh")
+        problems = []
+        if not bars:
+            problems.append("không có nến nào của hôm nay")
+        if gaps:
+            problems.append("thiếu " + ", ".join(f"{t:%H:%M} ({n} phút)" for t, n in gaps))
+        if errors:
+            problems.append("nguồn lỗi: " + "; ".join(errors))
+        if problems:
+            await self._say("⚠️ Nạp lại nến hôm nay chưa đủ: " + " · ".join(problems)
+                            + " — quyết định của chiến lược hôm nay có thể sai lệch")
+        if self.state.net_qty(sym) == 0:
+            for bar, sig in missed:
+                await self._say(f"⚠️ Chiến lược có tín hiệu {getattr(sig.action, 'value', sig.action)} ở nến "
+                                f"{bar.start:%H:%M} trong lúc bot không chạy — không vào bù (đã lỡ)")
+
+    async def _on_bar(self, bar: Bar) -> None:
+        ctx = self._ctx(bar)
         try:
             signals = list(self.strategy.on_bar(bar, ctx) or ())
         except Exception:
@@ -568,6 +645,8 @@ class Runner:
             return code
         feed_task = asyncio.create_task(self.feed.run())
         self.start_background()
+        if self.stall is not None:
+            self.stall.reset()                                 # khởi động (chờ OTP…) không tính là treo
         errors = 0
         try:
             while True:
@@ -602,6 +681,25 @@ class Runner:
 
 
 # ----------------------------------------------------------------------- CLI ----
+
+def _today_bars_sources(settings) -> Callable[[date, str], list]:
+    """Nguồn nến hôm nay cho khởi động giữa phiên: recorder trên máy này trước (nhanh, không tốn API), thiếu thì khớp
+    lệnh lịch sử DNSE (cần DNSE_API_KEY/SECRET; tốn vài trăm request trong hạn mức 10.000/ngày)."""
+    raw = settings.path("paths.data_dir") / "raw"
+
+    def sources(day: date, sym: str) -> list:
+        out = [("recorder", lambda: warmup.recorder_bars(raw, day, sym))]
+        key, secret = os.environ.get("DNSE_API_KEY"), os.environ.get("DNSE_API_SECRET")
+        if key and secret:
+            def dnse():
+                from core import contracts
+                from scripts.download_history import HistoryClient, fetch_trades_day
+                krx = contracts.krx_symbol(*contracts.contract_ym(sym))
+                return warmup.trade_rows_to_bars(fetch_trades_day(HistoryClient(key, secret), krx, day), sym)
+            out.append(("DNSE lịch sử", dnse))
+        return out
+    return sources
+
 
 def main(argv=None) -> int:
     import importlib
@@ -642,6 +740,9 @@ def main(argv=None) -> int:
     except ValueError as exc:
         log.error("%s", exc)
         return 2
+    from utils.win_console import guard_process      # QuickEdit / máy ngủ treo cả vòng an toàn (sự cố 01/12/2026)
+    for line in guard_process():
+        log.info(line)
     try:
         machine = check_allowed_machine(settings.get("live.allowed_machine"))
     except MachineNotAllowed as exc:
@@ -779,11 +880,24 @@ def main(argv=None) -> int:
                         config=RunnerConfig(heartbeat_s=float(settings.get("monitoring.heartbeat_seconds", 30)),
                                             otp_wait_s=float(settings.get("live.otp_wait_seconds", 600))),
                         mode=f"{'live' if live else mode}@{machine}", background=background, preflight=preflight,
-                        auth=auth, history_loader=history_loader)
+                        auth=auth, history_loader=history_loader,
+                        stall=(StallDetector(float(settings.get("monitoring.stall_alert_seconds")))
+                               if settings.get("monitoring.stall_alert_seconds") else None),
+                        today_bars_loader=_today_bars_sources(settings))
         for text in pending_alerts:
             runner.queue_alert(text)
         alert_sink["fn"] = runner.queue_alert
-        return asyncio.run(runner.run())
+        try:
+            return asyncio.run(runner.run())
+        except Exception as exc:
+            # chạy bằng pythonw (Task Scheduler) thì traceback không hiện ở đâu ⇒ ghi log + cố báo Telegram (02/12/2026)
+            log.exception("runner: dừng vì lỗi không xử lý")
+            try:
+                asyncio.run(notify(f"🚨 Runner {mode}@{machine} dừng vì lỗi: {type(exc).__name__}: {exc} — xem "
+                                   "logs/bot_<ngày>.jsonl"))
+            except Exception:
+                pass
+            return 1
     finally:
         lock.release()
 

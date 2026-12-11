@@ -9,6 +9,14 @@ paths:
   data_dir: data
   state_dir: state
   log_dir: logs        # log JSON theo ngày (bot_YYYY-MM-DD.jsonl, record_YYYY-MM-DD.jsonl)
+  # Sao lưu một chiều data_dir (scripts/download_today.py ~15:30, utils/backup.py): chép file mới/đổi, KHÔNG xoá.
+  # Đường dẫn TUYỆT ĐỐI, ngoài data_dir; được phép nằm trong Dropbox/OneDrive (bản sao, bot không đọc).
+  # "{host}" = hostname ⇒ hai máy không ghi chồng. null ⇒ không sao lưu, Telegram nhắc mỗi ngày.
+  # "~" = thư mục người dùng (C:/Users/<tên> trên Windows).
+  # Người dùng chọn Google Drive (11/12/2026): thư mục "future-trading-backup" trong My Drive, đồng bộ qua Google Drive
+  # for desktop (mặc định ổ G:, "My Drive"; giao diện tiếng Việt có thể là "Drive của tôi" — kiểm trong Explorer).
+  backup_dir: "G:/My Drive/future-trading-backup/{host}/data"
+  backup_min_free_gb: 5  # chép xong mà đích còn < N GB ⇒ không chép, báo Telegram (Drive đầy ⇒ Gmail ngừng nhận thư)
   # Thư mục data_warehouse của vnstock-dashboard (chỉ để import dữ liệu cũ).
   # Ví dụ Windows: C:/vnstock/data_warehouse
   dashboard_warehouse: null
@@ -140,6 +148,40 @@ strategy:
     exit_bar: "11:24"                   # còn vị thế khi nến 11:24 đóng ⇒ thoát 11:25 (trước nghỉ trưa)
     qty: 1
 
+  # Cấu hình #7 — đảo chiều qua ngày (strategy/prev_day_reversal.py). ĐĂNG KÝ TRƯỚC 16/11/2026 (research/log.md):
+  # đổi bất kỳ số nào = cấu hình mới (thêm dòng log, tăng n_trials).
+  prev_day_reversal:
+    adr_days: 10
+    min_move_adr: 0.50                  # |đóng − mở của phiên trước| ≥ 0,50 × ADR ⇒ vào NGƯỢC hướng phiên trước
+    stop_adr: 0.40                      # stop = đóng nến quyết định ± 0,40 × ADR; không chốt lời
+    decision_bar: "09:15"               # quyết định khi nến 09:15 đóng (09:16) — risk cấm vào trước 09:15
+    exit_bar: "14:19"
+    qty: 1
+
+  # Cấu hình #8 — basis quá đà (strategy/basis_reversion.py). ĐĂNG KÝ TRƯỚC 16/11/2026. Cần nến 1 phút của chỉ số
+  # tham chiếu (backtest --ref-bars); live/paper CHƯA cấp ⇒ runner từ chối chiến lược này.
+  basis_reversion:
+    adr_days: 10
+    reference_symbol: VN30
+    lookback_minutes: 30                # basis tham chiếu = trung bình basis 30 phút khớp được TRƯỚC nến đang xét (hôm nay)
+    entry_dev_adr: 0.10                 # |basis − tham chiếu| ≥ 0,10 × ADR ⇒ vào NGƯỢC độ lệch (HĐ đắt ⇒ bán)
+    stop_adr: 0.15                      # stop = đóng ± 0,15 × ADR (xa thêm về phía lệch)
+    max_hold_minutes: 30                # giữ quá 30 phút ⇒ thoát; độ lệch về 0 (so tham chiếu lúc vào) ⇒ thoát
+    window_start: "09:30"               # xét nến giờ mở 09:30 … 13:59 (bỏ nến 11:29 — đóng lúc nghỉ trưa)
+    window_end: "13:59"
+    max_trades_per_day: 2
+    exit_bar: "14:19"
+    qty: 1
+
+  # Cấu hình #9 — đà cuối phiên (strategy/late_momentum.py). ĐĂNG KÝ TRƯỚC 16/11/2026.
+  late_momentum:
+    adr_days: 10
+    min_move_adr: 0.30                  # |đóng nến 13:49 − đóng phiên trước| ≥ 0,30 × ADR ⇒ vào THEO hướng lúc 13:50
+    stop_adr: 0.20                      # stop = đóng nến 13:49 ∓ 0,20 × ADR; không chốt lời
+    decision_bar: "13:49"
+    exit_bar: "14:19"                   # giữ 30 phút: 13:50 → 14:20 (risk đóng hết 14:25, trước ATC)
+    qty: 1
+
 # Tải lịch sử DNSE tự động mỗi chiều (scripts/download_today.py, Task Scheduler ~15:30 — docs/runner.md).
 history_download:
   not_before: "14:50"                   # trước giờ này (chạy bù buổi sáng) ⇒ chỉ tải tới phiên trước
@@ -154,10 +196,19 @@ recorder:
   stop: "15:00"
   notify_end_of_day: true               # gửi tóm tắt kiểm định dữ liệu lên Telegram kênh trading sau khi dừng ghi
   watch_max_age_seconds: 180             # scripts/check_recorder.py: file mới nhất cũ hơn ngần này (phiên liên tục) ⇒ báo Telegram
+  # Kiểm định cuối ngày (scripts/validate_day.py) — ngưỡng để báo ⚠️ (30/11/2026: hai báo động giả 19/11 và 30/11).
+  gap_seconds: 5                        # khoảng trống > ngần này giây trong phiên liên tục ⇒ vấn đề
+  expiry_gap_seconds: 20                # ngày đáo hạn: HĐ theo dõi là HĐ tháng xa, thưa lệnh; giữ < risk.flatten_on_feed_silence_seconds
+  volume_gap_alert_contracts: 50        # hụt KL khớp lệnh so với KL luỹ kế chỉ là vấn đề khi > max(50 HĐ,
+  volume_gap_alert_frac: 0.0001         #   0,01% KL cả phiên); dưới ngưỡng ghi vào notes của data/validation/<ngày>.json
   # Ngày trước roll: ghi thêm HĐ kế tiếp (cùng kết nối) để đo chênh lệch back-adjust cho chiến lược nhiều ngày.
   # TẮT tới khi `python scripts/dnse_feed_probe.py --krx <mã chính> <mã kế tiếp> --extra-contract <tên>` xác nhận
   # server nhận đăng ký nhiều mã trong một message (docs/broker_notes.md §1.4 ❓). Chưa bật ⇒ dùng downloader.
   record_next_contract_on_roll_eve: false
+  # Ghi thêm MỖI ngày các kỳ hạn này (VN30F1M / VN30F2M / VN30F1Q / VN30F2Q) trên cùng kết nối, ngoài HĐ giao dịch.
+  # BẬT 01/12/2026 sau probe ✅ (laptop 09:46–09:48: 41I1GC000 + 41I1H1000 trên một kết nối, 14.099 + 1.382 tick,
+  # 0 ngắt / 0 frame lỗi). Ngày thường ghi F1M + F2M; ngày đáo hạn có cả HĐ đang đáo hạn lẫn HĐ kế tiếp.
+  also_record: ["VN30F1M", "VN30F2M"]
 
 feeds:
   primary: dnse
@@ -228,4 +279,26 @@ live:
 
 monitoring:
   heartbeat_seconds: 30
+  # Cả tiến trình đứng yên > N giây (máy ngủ, console bị chọn chữ — QuickEdit) ⇒ khi chạy lại: log cảnh báo + Telegram.
+  # Sự cố 01/12/2026: recorder treo 70 phút mà chỉ báo "mất kết nối". null ⇒ tắt.
+  stall_alert_seconds: 30
   telegram_channel: trading             # dùng TELEGRAM_TRADING_BOT_TOKEN / _CHAT_ID trong .env
+
+# Nhật ký regime "shadow" của nhóm AI (research/regime_shadow.md). CHỈ NGHIÊN CỨU: không module nào của bot (live/,
+# strategy/, risk/, brokers/, backtest/…) được đọc mục này hay thư mục `calls_dir` — tests/test_regime_shadow_isolation.py.
+# Định nghĩa nhãn + luật kết luận ĐĂNG KÝ TRƯỚC 16/11/2026 (research/log.md), trước khi có nhận định nào được ghi:
+# đổi bất kỳ số nào = thí nghiệm MỚI (ghi lại trong log, chấm lại từ đầu).
+research:
+  regime_shadow:
+    calls_dir: research/regime_calls    # nằm TRONG git (data/ bị gitignore): tác vụ cloud commit một file mỗi sáng
+    adr_days: 10                        # ADR = trung bình (đỉnh − đáy) của N phiên trước
+    vol_low_below: 0.8                  # (đỉnh − đáy)/ADR < 0,8 ⇒ low
+    vol_high_above: 1.2                 # > 1,2 ⇒ high; còn lại normal
+    trend_min_efficiency: 0.5           # |đóng − mở| / (đỉnh − đáy) ≥ 0,5 ⇒ trend; còn lại range
+    flat_band_adr: 0.2                  # |đóng − mở| < 0,2 × ADR ⇒ flat; ngoài ra up/down theo dấu
+    primary_question: day_type          # câu hỏi DUY NHẤT dùng để kết luận (vol, direction chỉ báo cáo thêm)
+    min_days: 60                        # kết luận trên ĐÚNG N phiên đầu tiên chấm được; trước đó = CHƯA ĐỦ
+    p_threshold: 0.05                   # p sign-flip một phía của (Brier baseline − Brier tranh luận) theo ngày
+    # Mốc bắt đầu cửa sổ kết luận (research/log.md): 18/11 thêm thế giới qua đêm + tin tới sáng (mốc 19/11); 19/11 thêm
+    # vị thế ròng khối ngoại phái sinh ⇒ dời mốc sang 20/11 (đổi nguồn dữ liệu = thí nghiệm mới theo luật đăng ký).
+    verdict_from: "2026-11-20"

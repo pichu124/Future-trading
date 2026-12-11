@@ -63,6 +63,9 @@ DEFAULT_API_VERSION = "2026-07-23"                        # header `version` —
 MARKET_TYPE = "DERIVATIVE"
 ORDER_CATEGORY = "NORMAL"
 ORDER_PARAMS = {"marketType": MARKET_TYPE, "orderCategory": ORDER_CATEGORY}
+INSTRUMENTS_PATH = "/market/instruments"     # tài liệu 03/12/2026 (bản cũ ghi /instruments)
+ORDER_BOOK_PAGE_SIZE = 100
+ORDER_BOOK_MAX_PAGES = 20
 TOKEN_EXPIRED_CODES = frozenset({"INVALID_TRADING_TOKEN"})     # SDK `_http.TOKEN_EXPIRY_CODES`
 EXTERNAL_PREFIX = "EXT"
 LOCAL_PREFIX = "local:"
@@ -74,12 +77,14 @@ _TYPE_CODE = {OrderType.LIMIT: "LO", OrderType.MARKET: "MTL", OrderType.ATO: "AT
 _TYPE_FROM = {"LO": OrderType.LIMIT, "MTL": OrderType.MARKET, "MOK": OrderType.MARKET,
               "MAK": OrderType.MARKET, "ATO": OrderType.ATO, "ATC": OrderType.ATC}
 
-# ❓ Giá trị orderStatus thật chưa được kiểm — chuẩn hoá: chữ thường, bỏ ký tự không phải chữ.
+# orderStatus lệnh thường theo tài liệu (03/12/2026): pending, pendingNew, new, partiallyFilled, filled,
+# pendingReplace, pendingCancel, canceled, rejected, expired, doneForDay; trên dây (Sandbox) viết hoa đầu
+# (`Pending`, `New`, `Filled`). Chuẩn hoá: chữ thường, bỏ ký tự không phải chữ; chuỗi lạ ⇒ suy từ khối lượng.
 _ST_PENDING = frozenset({"new", "pending", "pendingnew", "pendingreplace", "pendingcancel", "sent",
                          "queued", "received", "accepted", "open", "waiting", "replacing", "cancelling"})
 _ST_PARTIAL = frozenset({"partiallyfilled", "partialfilled", "partial", "partiallymatched"})
 _ST_FILLED = frozenset({"filled", "fullyfilled", "matched", "fullymatched", "done"})
-_ST_CANCELLED = frozenset({"cancelled", "canceled", "expired", "donefordday", "replaced", "killed"})
+_ST_CANCELLED = frozenset({"cancelled", "canceled", "expired", "doneforday", "replaced", "killed"})
 _ST_REJECTED = frozenset({"rejected", "error", "failed", "refused", "invalid"})
 KNOWN_STATUS_WORDS = _ST_PENDING | _ST_PARTIAL | _ST_FILLED | _ST_CANCELLED | _ST_REJECTED
 
@@ -697,15 +702,7 @@ class DnseBroker(BrokerAdapter):
 
     async def sync(self) -> None:
         """Đọc sổ lệnh trong ngày, phát khớp/cập nhật, đối soát lệnh "không rõ", nhận lệnh ngoài bot."""
-        acc = self._acc()
-        r = await self.http.request("GET", f"/accounts/{acc}/orders", params=ORDER_PARAMS)
-        if not r.ok:
-            raise DnseApiError(r.status, r.body)
-        by_id: dict[str, dict] = {}
-        for it in _order_list(r.body):
-            bid = _item_id(it)
-            if bid is not None:
-                by_id[bid] = it
+        by_id = await self._read_order_book()
         now = self._now()
         for bid, it in by_id.items():
             cid = self._leg_owner.get(bid)
@@ -740,6 +737,39 @@ class DnseBroker(BrokerAdapter):
         await self._adopt(by_id)
         self._seen_ids.update(by_id)
         self._primed = True
+
+    async def _read_order_book(self) -> dict[str, dict]:
+        """Đọc HẾT sổ lệnh trong ngày theo trang (`pageIndex` từ 0, `pageSize`) — tài liệu get-orders 03/12/2026.
+
+        Chỉ đọc trang đầu thì lệnh mới (ở trang sau) không bao giờ được thấy ⇒ lệnh "không rõ" bị coi nhầm là
+        bị từ chối trong khi đang sống trên sàn. Dừng khi trang ngắn hơn `pageSize`, hết `totalPages`, hoặc trang
+        không mang orderId mới (server bỏ qua `pageIndex`); `totalRecords` lớn hơn số đọc được ⇒ lỗi, không đoán.
+        """
+        acc = self._acc()
+        by_id: dict[str, dict] = {}
+        total_records: Optional[int] = None
+        for page in range(ORDER_BOOK_MAX_PAGES):
+            r = await self.http.request("GET", f"/accounts/{acc}/orders",
+                                        params={**ORDER_PARAMS, "pageIndex": page, "pageSize": ORDER_BOOK_PAGE_SIZE})
+            if not r.ok:
+                raise DnseApiError(r.status, r.body)
+            items = _order_list(r.body)
+            before = len(by_id)
+            for it in items:
+                bid = _item_id(it)
+                if bid is not None:
+                    by_id[bid] = it
+            meta = r.body if isinstance(r.body, dict) else {}
+            if meta.get("totalRecords") is not None:
+                total_records = _int(meta["totalRecords"])
+            pages = _int(meta.get("totalPages")) if meta.get("totalPages") is not None else None
+            if len(items) < ORDER_BOOK_PAGE_SIZE or len(by_id) == before or (pages is not None and page + 1 >= pages):
+                break
+        else:
+            raise BrokerError(f"sổ lệnh DNSE: hơn {ORDER_BOOK_MAX_PAGES} trang — không đọc hết, không đoán")
+        if total_records is not None and total_records > len(by_id):
+            raise BrokerError(f"sổ lệnh DNSE báo {total_records} lệnh, mới đọc {len(by_id)} — thiếu trang, không đoán")
+        return by_id
 
     async def _fetch_one(self, cid: str, bid: str) -> None:
         try:
@@ -853,12 +883,18 @@ class DnseBroker(BrokerAdapter):
         if t.local_stop and not t.triggered:
             return self._set(cid, replace(o, price=o.price if price is None else price,
                                           qty=o.qty if qty is None else int(qty)))
+        # Tài liệu replace-order (03/12/2026): phái sinh chỉ sửa giá HOẶC khối lượng mỗi lần; KL mới phải > KL đã
+        # khớp ⇒ KL là TỔNG. orderId đổi hay giữ với phái sinh ❓ ⇒ không sửa KL lệnh đã khớp một phần.
+        if price is not None and qty is not None:
+            raise BrokerError("DNSE phái sinh: mỗi lần chỉ sửa giá HOẶC khối lượng")
+        if qty is not None and o.filled_qty > 0:
+            raise BrokerError(f"không sửa khối lượng lệnh {cid} đã khớp một phần ({o.filled_qty}) — huỷ rồi đặt lệnh mới")
         bid = self._real_leg(cid, t)
         body: dict = {}
         if price is not None:
             body["price"] = price
         if qty is not None:
-            body["quantity"] = int(qty) - o.filled_qty    # huỷ-đặt ⇒ lệnh mới chỉ cho phần còn lại (❓)
+            body["quantity"] = int(qty)                    # chưa khớp gì ⇒ tổng = phần còn lại
         if not body:
             return o
         path = f"/accounts/{self._acc()}/orders/{bid}"
@@ -883,7 +919,8 @@ class DnseBroker(BrokerAdapter):
             t.uncertain_since, t.known_before, t.expect, t.replacing = self._now(), known_before, expect, True
             raise BrokerError(f"sửa {cid}: response không có orderId mới — đang đối soát")
         t.order = replace(o, price=o.price if price is None else price, qty=o.qty if qty is None else int(qty))
-        self._attach(cid, new_bid)
+        if new_bid != bid:                                 # huỷ-đặt: leg mới; giữ orderId: cùng leg
+            self._attach(cid, new_bid)
         self._apply(cid, new_bid, r.body)
         return self._tracks[cid].order
 
@@ -950,7 +987,7 @@ class DnseBroker(BrokerAdapter):
             status = str(_g(d, "status") or "OPEN").upper()
             if q <= 0:
                 continue
-            if status not in ("OPEN", "ACTIVE"):
+            if status not in ("OPEN", "ACTIVE", "PENDING_CLOSE"):     # chờ đóng vẫn là rủi ro tới khi khớp
                 # trạng thái đóng mà còn khối lượng mở (❓): không đoán — sai một chiều là lệnh thật sai
                 raise BrokerError(f"vị thế DNSE: deal {_g(d, 'id')} status={status} nhưng openQuantity={q}")
             side = _SIDE_FROM.get(str(_g(d, "side") or "").upper())
@@ -981,7 +1018,8 @@ class ContractMismatch(BrokerError):
 
 
 async def fetch_vn30_futures(http: DnseHttp, d, calendar) -> list[dict]:
-    """`GET /instruments?symbol=…&marketId=DVX&securityGroupId=FU` (đặc tả OpenAPI DNSE; `symbol` bắt buộc).
+    """`GET /market/instruments?symbol=…&marketId=DVX&securityGroupId=FU` (tài liệu 03/12/2026; bản đặc tả cũ ghi
+    `/instruments` với `symbol` bắt buộc — nay tuỳ chọn, vẫn gửi để hỏi đúng mã).
 
     Hỏi đúng các mã bot tự tính (F1M/F2M/F1Q/F2Q) và tháng trước F1M; mỗi dòng có `symbolType`
     (`VN30F1M`…) để đối chiếu. Field ngoài đặc tả ❓ — khuôn lạ ⇒ lỗi, không đoán.
@@ -990,7 +1028,7 @@ async def fetch_vn30_futures(http: DnseHttp, d, calendar) -> list[dict]:
     y, m = contracts.contract_ym(names[0])
     prev = (y - 1, 12) if m == 1 else (y, m - 1)
     krx = [contracts.krx_symbol(*prev)] + [to_krx(n) for n in names]
-    r = await http.request("GET", "/instruments", params={"symbol": ",".join(krx), "marketId": "DVX",
+    r = await http.request("GET", INSTRUMENTS_PATH, params={"symbol": ",".join(krx), "marketId": "DVX",
                                                           "securityGroupId": "FU", "limit": 100, "page": 1})
     if not r.ok:
         raise DnseApiError(r.status, r.body)

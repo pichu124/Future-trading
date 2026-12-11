@@ -106,6 +106,16 @@ Register-ScheduledTask -TaskName "VN30F Paper Runner" -Action $act -Trigger $trg
 - Đổi chiến lược: sửa `$args_` rồi chạy lại `Register-ScheduledTask … -Force`.
 - CHỈ dùng cho paper. Live không chạy bằng task tự động (cần `/otp` và người theo dõi).
 
+## Khởi động giữa phiên — nạp lại nến hôm nay (thêm 02/12/2026)
+
+Runner khởi động sau 09:00 (máy reset, chạy lại tay…) ⇒ trước khi giao dịch, chạy lại mọi nến 1 phút ĐÃ ĐÓNG của hôm
+nay (phiên liên tục) qua chiến lược để dựng lại trạng thái (`live/warmup.py`). Tín hiệu sinh ra lúc chạy lại thuộc quá
+khứ ⇒ chỉ ghi log (`replay_signal`), KHÔNG đặt lệnh; tín hiệu vào lệnh bị lỡ khi đang phẳng ⇒ ⚠️ Telegram "không vào
+bù". Nguồn: tick recorder trên cùng máy (`data/raw/<ngày>/`) trước; thiếu ≥ 3 phút liền ⇒ thử khớp lệnh lịch sử DNSE
+(❓ chưa thử trên dây với ngày đang giao dịch; tốn vài trăm request). Vẫn thiếu ⇒ ⚠️ nêu các đoạn thiếu.
+Giới hạn: phút đang chạy lúc khởi động chỉ có tick từ lúc khởi động (nến đầu tiên có thể thiếu đầu phút); khởi động
+sau khung quyết định của chiến lược (#3: 13:00–13:05) thì vẫn lỡ — chỉ báo, không vào bù.
+
 ## Tải lịch sử tự động mỗi chiều (thêm 12/11/2026)
 
 Runner nghiêm ngặt về lịch sử (thiếu một phiên ⇒ thoát 2). `scripts/download_today.py` thay việc chạy tay
@@ -113,6 +123,9 @@ Runner nghiêm ngặt về lịch sử (thiếu một phiên ⇒ thoát 2). `scr
 roll tự tải thêm HĐ kế tiếp — vd 18/11/2026 tải cả VN30F2612), rồi kiểm lịch sử đủ cho phiên kế tiếp bằng đúng hàm
 runner dùng. Có lỗi / hết hạn mức / thiếu ⇒ ⚠️ Telegram; ổn ⇒ im lặng. Chạy bù buổi sáng (máy tắt lúc 15:30) hoặc
 ngày nghỉ ⇒ tải tới phiên trước và kiểm cho phiên sắp tới.
+
+Từ 11/12/2026 task này còn chụp OI các HĐTL VN30 (DNSE secdef, chỉ đọc) vào `data/open_interest/YYYY-MM-DD.parquet`
+(`recorder/open_interest.py`). Chụp lỗi ⇒ ⚠️ Telegram "OI lỗi: …", việc tải lịch sử vẫn chạy bình thường.
 
 Thử: `.venv\Scripts\python.exe scripts\download_today.py --notify-ok` (nhận "✅ tải lịch sử …").
 
@@ -127,6 +140,25 @@ Register-ScheduledTask -TaskName "VN30F Download History" -Action $act -Trigger 
 ```
 
 `LastTaskResult`: `0` ổn · `1` có vấn đề (đã báo Telegram) · `2` thiếu khoá · `3` hết hạn mức DNSE (chạy lại sau mốc reset).
+
+### Chụp OI buổi sáng (dự phòng, thêm 11/12/2026)
+
+DNSE cập nhật OI một lần sau phiên (~15:25), task 15:30 chỉ cách ~5 phút. `scripts/record_oi.py` chụp lại lúc 08:15
+(secdef `time` 08:00 = OI cuối phiên trước) ⇒ bù khi lần 15:30 lỡ, và đối chiếu hai bản của cùng phiên: thiếu HĐ / hai
+bản lệch ⇒ ⚠️ Telegram "OI sáng: …"; ổn ⇒ im lặng. Ngày nghỉ ⇒ thoát ngay, không gọi API. Gán OI theo `source_time`
+(`recorder.open_interest.daily_oi`), không theo ngày file.
+
+Thử: `.venv\Scripts\python.exe scripts\record_oi.py --notify-ok` (nhận "✅ OI sáng …").
+
+```powershell
+$repo = "D:\Future-trading"
+$act = New-ScheduledTaskAction -Execute "$repo\.venv\Scripts\pythonw.exe" -Argument "`"$repo\scripts\record_oi.py`"" -WorkingDirectory $repo
+$trg = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At 08:15
+$set = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName "VN30F Morning OI" -Action $act -Trigger $trg -Settings $set -Force
+```
+
+`LastTaskResult`: `0` ổn / ngày nghỉ · `1` có vấn đề (đã báo Telegram) · `2` thiếu khoá.
 
 ## Điều khiển
 - Telegram (chỉ từ đúng `TELEGRAM_TRADING_CHAT_ID`): `/kill`, `/status`, `/pnl`, `/help`.

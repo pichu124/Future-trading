@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pandas as pd
 import pyarrow.parquet as pq
@@ -63,3 +64,62 @@ def test_replace_gives_up_and_cleans_tmp(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):
         atomic_io.write_json_atomic({"a": 1}, tmp_path / "x.json")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_write_bytes_atomic_writes_and_leaves_no_tmp(tmp_path):
+    atomic_io.write_bytes_atomic(b"\x00\x01", tmp_path / "sub" / "a.bi5")
+    assert (tmp_path / "sub" / "a.bi5").read_bytes() == b"\x00\x01"
+    assert [p.name for p in (tmp_path / "sub").iterdir()] == ["a.bi5"]
+
+
+def test_write_bytes_atomic_failure_keeps_old_file(tmp_path, monkeypatch):
+    dest = tmp_path / "a.zip"
+    dest.write_bytes(b"old")
+
+    def always_locked(src, dst):
+        raise PermissionError("locked")
+    monkeypatch.setattr(atomic_io.os, "replace", always_locked)
+    monkeypatch.setattr(atomic_io.time, "sleep", lambda s: None)
+    with pytest.raises(PermissionError):
+        atomic_io.write_bytes_atomic(b"new", dest)
+    assert dest.read_bytes() == b"old" and [p.name for p in tmp_path.iterdir()] == ["a.zip"]
+
+
+# ---- fsync: dữ liệu phải xuống đĩa TRƯỚC khi tráo tên (sự cố 02/12/2026: reset cứng ⇒ daily_state.json toàn byte 0) ----
+
+def test_tmp_file_is_fsynced_before_replace(tmp_path, monkeypatch):
+    events = []
+    real_replace = atomic_io.replace_with_retry
+    monkeypatch.setattr(atomic_io, "_fsync_path", lambda p: events.append(("fsync", Path(p).name)))
+    monkeypatch.setattr(atomic_io, "replace_with_retry",
+                        lambda tmp, dest, *a, **k: (events.append(("replace", Path(dest).name)), real_replace(tmp, dest))[1])
+    atomic_io.write_json_atomic({"a": 1}, tmp_path / "state.json")
+    assert [e[0] for e in events[:2]] == ["fsync", "replace"]
+    assert events[0][1].startswith("state.json.") and events[0][1].endswith(".tmp")     # fsync file TẠM, không phải đích
+
+
+def test_every_writer_fsyncs(tmp_path, monkeypatch):
+    import pandas as pd
+    calls = []
+    monkeypatch.setattr(atomic_io, "_fsync_path", lambda p: calls.append(p))
+    atomic_io.write_text_atomic("x", tmp_path / "a.txt")
+    atomic_io.write_bytes_atomic(b"x", tmp_path / "b.bin")
+    atomic_io.write_dataframe_atomic(pd.DataFrame({"a": [1]}), tmp_path / "c.parquet")
+    assert len(calls) == 3
+
+
+def test_real_fsync_works_on_this_os(tmp_path):
+    atomic_io.write_json_atomic({"ok": True}, tmp_path / "s.json")
+    assert json.loads((tmp_path / "s.json").read_text(encoding="utf-8")) == {"ok": True}
+
+
+def test_fsync_failure_keeps_old_file_and_no_tmp(tmp_path, monkeypatch):
+    dest = tmp_path / "s.json"
+    dest.write_text('{"old": 1}', encoding="utf-8")
+
+    def boom(p):
+        raise OSError("disk")
+    monkeypatch.setattr(atomic_io, "_fsync_path", boom)
+    with pytest.raises(OSError):
+        atomic_io.write_json_atomic({"new": 1}, dest)
+    assert json.loads(dest.read_text(encoding="utf-8")) == {"old": 1} and [p.name for p in tmp_path.iterdir()] == ["s.json"]

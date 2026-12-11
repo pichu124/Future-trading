@@ -230,6 +230,7 @@ def test_main_passes_extras_to_feed_on_roll_eve(monkeypatch, tmp_path, cal, sess
     d = copy.deepcopy(load_settings()._data)
     d["paths"].update(data_dir=str(tmp_path / "data"), state_dir=str(tmp_path / "state"), log_dir=str(tmp_path / "logs"))
     d["recorder"]["record_next_contract_on_roll_eve"] = flag
+    d["recorder"]["also_record"] = []                 # chỉ thử cờ ngày trước roll; gộp với also_record có test riêng
     settings = Settings(d)
     monkeypatch.setattr("core.settings.load_settings", lambda *a, **k: settings)
     monkeypatch.setattr("monitoring.logger.setup_logging", lambda *a, **k: None)
@@ -259,3 +260,48 @@ def test_main_passes_extras_to_feed_on_roll_eve(monkeypatch, tmp_path, cal, sess
     assert RT.main(["--assume-computed-contract"]) == 0
     assert captured["extra_contracts"] == expected
     assert asyncio.run(captured["lister"]()) == [KRX] + ([DEC_KRX] if flag else [])
+
+
+# ------------------------------------------- ghi thêm HĐ theo kỳ hạn (30/11/2026) ----
+# `recorder.also_record`: danh sách kỳ hạn (VN30F1M / VN30F2M / VN30F1Q / VN30F2Q) ghi thêm MỖI ngày trên cùng kết nối,
+# ngoài HĐ bot giao dịch. Mặc định [] tới khi `dnse_feed_probe.py --extra-contract` xác nhận DNSE nhận nhiều mã.
+
+def _s(**rec):
+    from core.settings import Settings
+    return Settings({"recorder": rec})
+
+
+def test_also_record_front_and_second_month_every_day(cal):
+    from scripts.record_today import feed_kwargs
+    s = _s(also_record=["VN30F1M", "VN30F2M"])
+    assert feed_kwargs(s, date(2026, 11, 17), cal, 1) == {"extra_contracts": [DEC]}           # HĐ chính F2611
+    assert feed_kwargs(s, D18, cal, 1) == {"extra_contracts": [DEC]}                          # = HĐ kế tiếp ngày trước roll
+    assert feed_kwargs(s, D19, cal, 1) == {"extra_contracts": ["VN30F2611"]}                  # đáo hạn: chính F2612, thêm F1M
+    assert feed_kwargs(s, date(2026, 11, 20), cal, 1) == {"extra_contracts": ["VN30F2701"]}
+
+
+def test_also_record_merges_with_roll_eve_flag_without_duplicates(cal):
+    from scripts.record_today import feed_kwargs
+    s = _s(record_next_contract_on_roll_eve=True, also_record=["VN30F2M", "VN30F1Q"])
+    assert feed_kwargs(s, D18, cal, 1) == {"extra_contracts": [DEC, "VN30F2703"]}
+
+
+def test_also_record_rejects_unknown_terms(cal):
+    from scripts.record_today import feed_kwargs
+    with pytest.raises(ValueError):
+        feed_kwargs(_s(also_record=["VN30F3M"]), D18, cal, 1)
+    with pytest.raises(ValueError):
+        feed_kwargs(_s(also_record="VN30F2M"), D18, cal, 1)
+    assert feed_kwargs(_s(also_record=None), D18, cal, 1) == {"extra_contracts": []}
+
+
+def test_repo_also_record_front_and_second_month():
+    # Bật 01/12/2026 sau probe DNSE nhiều mã trên một kết nối ✅ (docs/broker_notes.md §1.4).
+    from core.settings import load_settings
+    assert load_settings().get("recorder.also_record") == ["VN30F1M", "VN30F2M"]
+
+
+def test_computed_listing_for_also_record(cal):
+    from scripts.record_today import computed_listing, feed_kwargs
+    extras = feed_kwargs(_s(also_record=["VN30F1M", "VN30F2M"]), date(2026, 11, 20), cal, 1)["extra_contracts"]
+    assert computed_listing(date(2026, 11, 20), cal, 1, extras) == ["41I1GC000", "41I1H1000"]

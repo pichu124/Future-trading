@@ -1,11 +1,14 @@
-# CLAUDE.md — Bot intraday VN30F
+# CLAUDE.md — Bot VN30F (lõi intraday + module nhiều ngày)
 
 File này là "hiến pháp" của dự án. Mọi code bạn (Claude) viết phải tuân thủ các luật dưới đây.
 Nếu một yêu cầu mâu thuẫn với file này, DỪNG LẠI và hỏi trước khi viết code.
 
 ## 1. Mục tiêu
 
-- Bot giao dịch intraday hợp đồng tương lai VN30 (tháng gần nhất, F1M), không giữ vị thế qua đêm.
+- Bot giao dịch hợp đồng tương lai VN30 (tháng gần nhất, F1M). **Lõi intraday** không giữ vị thế qua đêm.
+- Từ 03/12/2026 (người dùng quyết): được nghiên cứu và chạy chiến lược **nhiều ngày (giữ qua đêm)** trong module riêng,
+  theo luật mục 5b. Mặc định chỉ backtest/paper; bật live cho chiến lược nhiều ngày cần người dùng đồng ý **riêng**,
+  kể cả khi lõi intraday đã live.
 - Ưu tiên theo thứ tự: **(1) không mất tiền vì lỗi kỹ thuật → (2) đo lường trung thực → (3) lợi nhuận.**
 - Python 3.11+, chạy thật trên Windows trong `.venv`; CI chạy Linux. Async (`asyncio`) cho mọi I/O mạng.
 
@@ -73,17 +76,42 @@ Người dùng có hai máy (desktop + laptop) và thư mục dữ liệu của 
 - `max_daily_loss_points`: chạm ngưỡng → đóng hết vị thế, khoá bot đến hết ngày.
 - `max_trades_per_day`, `max_consecutive_losses`.
 - Không mở vị thế mới: trong `no_entry_open_minutes` đầu phiên, sau `last_entry_time`, trong ngày đáo hạn (trừ khi bật cờ riêng).
-- `flatten_time`: đóng mọi vị thế trước phiên ATC.
+- `flatten_time`: đóng mọi vị thế **intraday** trước phiên ATC. Vị thế của chiến lược nhiều ngày theo mục 5b.
 - `flatten_on_feed_silence_seconds`: đang có vị thế mà không có dữ liệu thị trường quá N giây trong phiên liên tục (nghỉ trưa không tính) → đóng hết bằng MTL (stop do bot giữ thì mất feed = stop mù). Lệch giá DNSE/SSI chỉ chặn mở vị thế mới.
+- Tiến trình bị treo (máy ngủ, console QuickEdit…) mà phần treo rơi vào phiên liên tục > `flatten_on_feed_silence_seconds` khi đang có vị thế → đóng hết bằng MTL; mọi lần treo > `monitoring.stall_alert_seconds` đều cảnh báo Telegram (`monitoring/stall.py`, `risk_manager.note_stall`).
 - Mọi lệnh vào phải có stop-loss tương ứng được đặt ngay sau khi khớp. Không có stop → huỷ vị thế.
 - Chống lệnh trùng: mỗi lệnh có `client_order_id` duy nhất, idempotent khi retry.
 - Mất kết nối broker > `broker_timeout_seconds` khi đang có vị thế → quy trình khẩn cấp (mục 3).
 - Kill-switch thủ công: file `KILL` trong thư mục gốc hoặc lệnh Telegram `/kill` → huỷ lệnh chờ, đóng vị thế, dừng.
 
+## 5b. Chiến lược nhiều ngày (giữ qua đêm) — luật bổ sung
+
+Mọi luật mục 5 vẫn áp dụng trong phiên, trừ `flatten_time`. Thêm (mỗi luật có unit test; giá trị trong `settings.yaml`,
+còn `null` ⇒ module nhiều ngày từ chối chạy):
+- Mỗi vị thế mang `strategy_id` và `holding: intraday | multiday`. `risk_manager` vẫn tính **net tổng** mọi chiến lược,
+  mọi broker theo `max_contracts`; riêng nhiều ngày có trần `multiday.max_contracts`.
+- **Ký quỹ:** IM/MM thật lấy từ broker mỗi phiên (không tự đoán theo tỷ lệ VSDC). Tài khoản phải còn
+  ≥ `multiday.margin_buffer` × IM; thiếu ⇒ không mở mới, cảnh báo, và giảm vị thế trước khi CTCK tự bán.
+- **Rủi ro gap:** stop không chặn được gap qua đêm. Trước khi mở và cuối mỗi phiên: lỗ nếu phiên sau chạm biên bất lợi
+  (±7 % giá tham chiếu) × số HĐ ≤ `multiday.max_gap_loss_pct` × vốn. Vượt ⇒ giảm vị thế trong phiên.
+- **Stop-loss** vẫn bắt buộc. Nếu broker không giữ lệnh điều kiện qua đêm (❓ kiểm trong `docs/broker_notes.md`) thì
+  bot đặt lại stop đầu mỗi phiên và xác nhận như `stop_grace_seconds`.
+- **Đáo hạn / roll:** không giữ qua phiên đáo hạn. Đóng hoặc roll trước `multiday.exit_days_before_expiry` phiên; roll là
+  hai lệnh riêng, mỗi lệnh qua `risk_manager`, có kiểm khớp từng chân.
+- **Sụt giảm:** `multiday.max_drawdown_pct` (từ đỉnh vốn của module) ⇒ đóng hết vị thế nhiều ngày và khoá module đến khi
+  người dùng mở lại bằng tay.
+- **Khởi động lại khi đang có vị thế** (bình thường với nhiều ngày): đối chiếu vị thế broker với `state_dir` trước mọi lệnh;
+  lệch ⇒ không giao dịch, cảnh báo Telegram, chờ người dùng.
+- Phí giữ vị thế qua đêm (VSD/CTCK) và lãi ký quỹ đặt trong `settings.yaml`; backtest bắt buộc dùng.
+- Ngoài phiên: mất feed / broker / máy ngủ không kích hoạt đóng lệnh (sàn đóng cửa) nhưng vẫn cảnh báo; quy tắc
+  feed-silence và `broker_timeout_seconds` áp dụng lại ngay khi phiên mở.
+
 ## 6. Backtest — chống tự lừa mình
 
 - Khớp lệnh theo bid/ask (mua khớp ask, bán khớp bid), cộng trượt giá ≥ `slippage_ticks`.
 - Tín hiệu tính trên bar đã **đóng**; lệnh khớp ở bar/tick **kế tiếp**. Cấm dùng giá đóng cửa của chính bar sinh tín hiệu.
+- Chiến lược nhiều ngày: tín hiệu tính sau đóng cửa ngày t, khớp sớm nhất ở ATO/mở cửa phiên t+1, theo giá phía bất lợi
+  (bid/ask hoặc mở cửa ± trượt). Tính phí qua đêm mỗi ngày giữ, gap qua đêm và roll đúng ngày đáo hạn thật.
 - Bar chứa cả TP lẫn SL: dùng `backtest.validation.bar_high_first` (cực trị gần giá mở chạm trước); không quyết được ⇒ SL thắng.
 - Chia dữ liệu: in-sample / out-of-sample / walk-forward. Báo cáo cả ba.
 - Báo cáo tối thiểu: số lệnh, win rate, avg win/loss, profit factor, max drawdown, P&L **sau phí**, P&L theo giờ trong ngày và theo ngày trong tuần, cùng `validate_trades()` (p-value sign-flip, CI Sharpe bootstrap, walk-forward).
