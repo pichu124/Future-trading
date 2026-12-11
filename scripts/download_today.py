@@ -156,7 +156,7 @@ def main(argv=None) -> int:
 
     from utils.backup import run_backup
     bdir = settings.get("paths.backup_dir")
-    bdir = Path(str(bdir).replace("{host}", host)) if bdir else None
+    bdir = Path(str(bdir).replace("{host}", host)).expanduser() if bdir else None
 
     def backup() -> Optional[str]:
         return run_backup(data_dir, bdir)
