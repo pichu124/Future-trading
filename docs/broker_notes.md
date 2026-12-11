@@ -185,6 +185,14 @@ Còn ❓ trên dây — downloader **tự kiểm, không đoán** (sai ⇒ báo 
     vị thế (openQuantity, side, costPrice, status) vẫn ❓ tới khi có vị thế thật (UAT);
   - secdef ⇒ DANH SÁCH một phần tử: `basicPrice`, `ceilingPrice`, `floorPrice` (điểm; ±7% đúng), `openInterestQuantity`,
     `symbolTradingSanctionStatusCode`, `time` (giờ VN, không có múi);
+  - **OI** (11/12/2026): `recorder/open_interest.py` chụp `openInterestQuantity` của mọi HĐ niêm yết mỗi lần
+    `download_today.py` chạy (~15:30) ⇒ `data/open_interest/YYYY-MM-DD.parquet`. ❓ OI lúc chụp thuộc phiên nào
+    (cập nhật trong phiên / cuối phiên / tối) chưa kiểm — file lưu kèm `basicPrice`, `time` và JSON thô để đối chiếu
+    với số HNX công bố. Tài liệu `get-symbol-secdef` không mô tả trường này.
+  - **Tự doanh phái sinh**: Open API KHÔNG có endpoint (sitemap developers.dnse.com.vn 11/12/2026: chỉ có
+    `GET /price/:symbol/foreign-trading` cho khối ngoại). Chỉ connector DNSE MCP có (`price_get_derivative_net_transaction`
+    / `_cumulative`, `transaction_statistic_type=proprietary_trading`) và cần đăng nhập tài khoản DNSE
+    ("Authentication is required for this capability") ⇒ chỉ dùng cho research, không vào bot.
   - header hạn mức `X-Ratelimit-Limit/Remaining/Reset`: nhóm /accounts 100.000, nhóm /price 10.000 (Reset = epoch giây).
 - ⚠️ Chữ ký: SDK ký `(request-target)` bằng **đường dẫn KHÔNG kèm query** (tham số gửi riêng), trái với dòng
   "path kèm query" ở §1.1 (lấy từ docstring SDK). Chưa biết server chấp nhận cách nào ❓.

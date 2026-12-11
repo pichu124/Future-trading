@@ -7,7 +7,8 @@ chạy ~15:30 mỗi ngày giao dịch (docs/runner.md "Tải lịch sử tự đ
   ⇒ tự bù ngày máy tắt; ngày trước roll tự thêm HĐ kế tiếp).
 - Kiểm lịch sử `history_download.history_days` phiên cho phiên KẾ TIẾP sau phiên tải cuối bằng đúng hàm runner dùng
   (`live.history.load_live_history`) ⇒ sáng mai runner không bị thoát vì thiếu dữ liệu.
-- Lỗi tải / hết hạn mức / lịch sử chưa đủ ⇒ Telegram `trading` + thoát 1 (hạn mức: 3). Ổn ⇒ im lặng, thoát 0.
+- Chụp OI các HĐTL VN30 (DNSE secdef) vào `<data_dir>/open_interest/` (`recorder/open_interest.py`, 11/12/2026).
+- Lỗi tải / hết hạn mức / lịch sử chưa đủ / chụp OI lỗi ⇒ Telegram `trading` + thoát 1 (hạn mức: 3). Ổn ⇒ im lặng, thoát 0.
 
     python scripts/download_today.py               # Task Scheduler
     python scripts/download_today.py --notify-ok   # thử: gửi cả khi ổn
@@ -40,7 +41,8 @@ def catchup_start(today: date, cal: TradingCalendar, n: int) -> date:
 
 def run(now: datetime, cal: TradingCalendar, *, downloader: Callable[[date, date], dict],
         checker: Callable[[date], Optional[str]], notify: Callable[[str], None], notify_ok: bool = False,
-        catchup_days: int = 5, not_before: time = time(14, 50)) -> int:
+        catchup_days: int = 5, not_before: time = time(14, 50),
+        oi_recorder: Optional[Callable[[datetime], Optional[str]]] = None) -> int:
     today = now.date()
     if cal.is_trading_day(today) and now.time() >= not_before:
         last = today
@@ -66,6 +68,13 @@ def run(now: datetime, cal: TradingCalendar, *, downloader: Callable[[date, date
         why = f"kiểm lịch sử lỗi: {type(exc).__name__}: {exc}"
     if why:
         problems.append(f"lịch sử cho phiên {nxt} CHƯA đủ: {why}")
+    if oi_recorder is not None:                    # chụp OI (recorder/open_interest.py) — lỗi chỉ báo, không chặn
+        try:
+            oi = oi_recorder(now)
+        except Exception as exc:
+            oi = f"OI lỗi: {type(exc).__name__}: {exc}"
+        if oi:
+            problems.append(oi)
     head = f"tải lịch sử {start}→{last}"
     if problems:
         notify(f"⚠️ {head}: " + "; ".join(problems))
@@ -130,9 +139,15 @@ def main(argv=None) -> int:
             return str(exc)
         return None
 
+    from recorder.open_interest import record as record_oi
+    data_dir = settings.path("paths.data_dir")
+
+    def oi_recorder(now: datetime) -> Optional[str]:
+        return record_oi(client.get, data_dir, now.date(), cal, now.replace(tzinfo=None))
+
     return run(to_vn(mclock.now()), cal, downloader=downloader, checker=checker, notify=notify,
                notify_ok=args.notify_ok, catchup_days=int(settings.require("history_download.catchup_days")),
-               not_before=_hhmm(settings.require("history_download.not_before")))
+               not_before=_hhmm(settings.require("history_download.not_before")), oi_recorder=oi_recorder)
 
 
 if __name__ == "__main__":

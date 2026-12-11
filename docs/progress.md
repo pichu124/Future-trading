@@ -1,5 +1,16 @@
 # Tiến độ
 
+## 2026-12-11 — Ghi OI hằng ngày (recorder/open_interest.py)
+
+- Không connector nào có OI; DNSE secdef có `openInterestQuantity`. `recorder/open_interest.py`: hỏi secdef mọi HĐ
+  niêm yết (F1M/F2M/F1Q/F2Q), khuôn lạ ⇒ lỗi (không đoán), ghi `data/open_interest/YYYY-MM-DD.parquet` tmp-rồi-tráo,
+  nối thêm + khử trùng (symbol, fetched_at). Gắn vào `scripts/download_today.py` (task 15:30 sẵn có): lỗi ⇒ Telegram.
+- Mục đích: có lịch sử OI cho thí nghiệm SAU kết luận 60 phiên regime shadow; KHÔNG thêm vào gói đang chốt.
+- Test: `tests/test_open_interest.py` (17), `tests/test_download_today.py` (+4).
+- Rủi ro / giả định: ❓ OI lúc 15:30 là của phiên nào — cần đối chiếu vài ngày với số HNX công bố; chưa gọi thật từ
+  container (openapi.dnse.com.vn không nằm trong allowlist) ⇒ lần chạy đầu trên laptop là lần kiểm thật.
+- Tự doanh phái sinh: Open API không có; chỉ DNSE MCP (cần đăng nhập) ⇒ chưa thu thập.
+
 ## 2026-12-03 — Mở rộng nghiên cứu: phái sinh ngoài intraday, vàng, dầu, tiền tệ (chỉ đọc)
 
 - `research/other_markets_2026-12.md`: kênh hợp pháp + 977 tóm tắt ⇒ 127 bài có nhãn (`research/papers_other_markets_2026-12.csv`).

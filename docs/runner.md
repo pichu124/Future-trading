@@ -124,6 +124,9 @@ roll tự tải thêm HĐ kế tiếp — vd 18/11/2026 tải cả VN30F2612), r
 runner dùng. Có lỗi / hết hạn mức / thiếu ⇒ ⚠️ Telegram; ổn ⇒ im lặng. Chạy bù buổi sáng (máy tắt lúc 15:30) hoặc
 ngày nghỉ ⇒ tải tới phiên trước và kiểm cho phiên sắp tới.
 
+Từ 11/12/2026 task này còn chụp OI các HĐTL VN30 (DNSE secdef, chỉ đọc) vào `data/open_interest/YYYY-MM-DD.parquet`
+(`recorder/open_interest.py`). Chụp lỗi ⇒ ⚠️ Telegram "OI lỗi: …", việc tải lịch sử vẫn chạy bình thường.
+
 Thử: `.venv\Scripts\python.exe scripts\download_today.py --notify-ok` (nhận "✅ tải lịch sử …").
 
 PowerShell **Run as administrator**:

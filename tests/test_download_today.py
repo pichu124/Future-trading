@@ -155,3 +155,32 @@ def test_main_wires_downloader_and_runner_history_check(monkeypatch, tmp_path):
     why = captured["checker"](date(2026, 11, 19))
     assert why and "lịch sử" in why.lower()
     assert captured["catchup_days"] == 5 and captured["not_before"] == time(14, 50)
+
+
+# ---- chụp OI (open interest) HĐTL VN30 — 11/12/2026, recorder/open_interest.py ----
+
+def test_oi_recorder_called_once_ok_stays_silent():
+    r, seen = Rig(), []
+    now = datetime(2026, 11, 12, 15, 30)
+    assert r.run(now, oi_recorder=lambda t: seen.append(t)) == 0
+    assert seen == [now] and r.sent == []
+
+
+def test_oi_problem_is_reported_and_exit_1_but_history_still_checked():
+    r = Rig()
+    assert r.run(datetime(2026, 11, 12, 15, 30), oi_recorder=lambda t: "OI lỗi: 41I1GC000 HTTP 404") == 1
+    assert r.checks == [date(2026, 11, 16)]
+    assert len(r.sent) == 1 and "41I1GC000 HTTP 404" in r.sent[0]
+
+
+def test_oi_exception_does_not_crash():
+    def boom(t):
+        raise RuntimeError("bug")
+    r = Rig()
+    assert r.run(datetime(2026, 11, 12, 15, 30), oi_recorder=boom) == 1
+    assert "OI" in r.sent[0] and "RuntimeError" in r.sent[0]
+
+
+def test_quota_exit_code_wins_over_oi_problem():
+    r = Rig(summary={"written": 0, "skipped": 0, "errors": 0, "stopped": "429"})
+    assert r.run(datetime(2026, 11, 12, 15, 30), oi_recorder=lambda t: "OI lỗi") == 3
