@@ -196,6 +196,9 @@ Còn ❓ trên dây — downloader **tự kiểm, không đoán** (sai ⇒ báo 
     phiên (~15:25)**: bản `time` 08:00 = OI cuối D-1, bản `time` ≥ 14:45 ngày D = OI cuối D. Khi dùng: gán OI theo
     `source_time`, KHÔNG theo ngày file. ⚠️ Task 15:30 chỉ cách mốc cập nhật ~5 phút — hôm nào DNSE cập nhật muộn thì
     lần chụp đó vẫn là OI D-1 (nhận ra nhờ `source_time` 08:00).
+    Dự phòng: `scripts/record_oi.py` chụp thêm 08:15 mỗi ngày giao dịch (task "VN30F Morning OI"); `daily_oi` gộp
+    theo phiên, `check_session` báo thiếu / lệch. ❓ Bản 08:00 sáng D+1 có đúng bằng bản 15:25 ngày D không — kiểm
+    lần đầu sáng 14/12/2026 (lệch ⇒ ⚠️ Telegram).
   - **Tự doanh phái sinh**: Open API KHÔNG có endpoint (sitemap developers.dnse.com.vn 11/12/2026: chỉ có
     `GET /price/:symbol/foreign-trading` cho khối ngoại). Chỉ connector DNSE MCP có (`price_get_derivative_net_transaction`
     / `_cumulative`, `transaction_statistic_type=proprietary_trading`) ⇒ chỉ dùng cho research, không vào bot.

@@ -24,7 +24,7 @@ cafef/vnexpress/MarketWatch) cùng nhận định. Đây là bản lưu tin bu�
 |---|---|---|
 | `data/raw/YYYY-MM-DD/` | Tick + bid/ask (feed DNSE) | `recorder/tick_recorder.py` (task Recorder 08:20) |
 | `data/history/` | Nến 1 phút DNSE | `scripts/download_today.py` (15:30) |
-| `data/open_interest/` | OI từng HĐ (DNSE secdef) | `recorder/open_interest.py` qua `download_today.py` |
+| `data/open_interest/` | OI từng HĐ (DNSE secdef) | `recorder/open_interest.py` qua `download_today.py` (15:30) + `record_oi.py` (08:15, dự phòng); đọc bằng `daily_oi` |
 | `data/ext/` | Basis ngày (Entrade, từ 2018), khối ngoại rổ VN30 (CafeF, từ 2012), dữ liệu ngoài khác | script `import_*.py`, chạy tay — tải lại được |
 
 **Bản sao:** `download_today.py` sao lưu một chiều `data/` → `paths.backup_dir` mỗi chiều (`utils/backup.py`: chép file

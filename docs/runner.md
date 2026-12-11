@@ -141,6 +141,25 @@ Register-ScheduledTask -TaskName "VN30F Download History" -Action $act -Trigger 
 
 `LastTaskResult`: `0` ổn · `1` có vấn đề (đã báo Telegram) · `2` thiếu khoá · `3` hết hạn mức DNSE (chạy lại sau mốc reset).
 
+### Chụp OI buổi sáng (dự phòng, thêm 11/12/2026)
+
+DNSE cập nhật OI một lần sau phiên (~15:25), task 15:30 chỉ cách ~5 phút. `scripts/record_oi.py` chụp lại lúc 08:15
+(secdef `time` 08:00 = OI cuối phiên trước) ⇒ bù khi lần 15:30 lỡ, và đối chiếu hai bản của cùng phiên: thiếu HĐ / hai
+bản lệch ⇒ ⚠️ Telegram "OI sáng: …"; ổn ⇒ im lặng. Ngày nghỉ ⇒ thoát ngay, không gọi API. Gán OI theo `source_time`
+(`recorder.open_interest.daily_oi`), không theo ngày file.
+
+Thử: `.venv\Scripts\python.exe scripts\record_oi.py --notify-ok` (nhận "✅ OI sáng …").
+
+```powershell
+$repo = "D:\Future-trading"
+$act = New-ScheduledTaskAction -Execute "$repo\.venv\Scripts\pythonw.exe" -Argument "`"$repo\scripts\record_oi.py`"" -WorkingDirectory $repo
+$trg = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At 08:15
+$set = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName "VN30F Morning OI" -Action $act -Trigger $trg -Settings $set -Force
+```
+
+`LastTaskResult`: `0` ổn / ngày nghỉ · `1` có vấn đề (đã báo Telegram) · `2` thiếu khoá.
+
 ## Điều khiển
 - Telegram (chỉ từ đúng `TELEGRAM_TRADING_CHAT_ID`): `/kill`, `/status`, `/pnl`, `/help`.
 - File `KILL` ở thư mục gốc repo ⇒ như `/kill`. Kill-switch và khoá khẩn cấp **không tự mở** — xoá

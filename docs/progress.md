@@ -1,5 +1,18 @@
 # Tiến độ
 
+## 2026-12-11 — Chụp OI buổi sáng làm dự phòng (scripts/record_oi.py)
+
+- Kiểm thật 11/12: secdef cập nhật OI một lần sau phiên (~15:25) ⇒ task 15:30 chỉ dư ~5 phút. Thêm task 08:15 T2–T6
+  (`scripts/record_oi.py`, "VN30F Morning OI" — docs/runner.md): chụp lại (`time` 08:00 = OI cuối phiên trước), rồi
+  kiểm phiên trước đủ mọi HĐ niêm yết và hai bản không lệch; lỗi / thiếu / lệch ⇒ Telegram. Ngày nghỉ ⇒ không gọi API.
+- `recorder/open_interest.py`: `session_of` (gán phiên theo `source_time` + `session.close` + lịch nghỉ), `daily_oi`
+  (gộp mọi file ⇒ một dòng / (phiên, HĐ), giữ bản muộn nhất, cờ `conflict`), `check_session`.
+- Test: `tests/test_open_interest.py` (+15), `tests/test_record_oi.py` (5).
+- Rủi ro / giả định: ❓ bản 08:00 D+1 bằng bản 15:25 ngày D — kiểm lần đầu sáng 14/12; hai task cùng ghi một file nếu
+  máy tắt cả buổi rồi bật lúc 15:30 (StartWhenAvailable) ⇒ có thể mất một lần chụp (đọc-gộp-ghi không khoá), lần kia
+  vẫn còn. Phiên đáo hạn: nếu lỡ lần 15:30 ngày đáo hạn thì OI cuối HĐ đó không bù được (sáng hôm sau HĐ đã hết niêm yết).
+- Việc người dùng: `git pull`, rồi đăng ký task bằng lệnh trong docs/runner.md (PowerShell Run as administrator).
+
 ## 2026-12-11 — Lưu trữ mọi dữ liệu phân tích (docs/data_inventory.md)
 
 - Người dùng yêu cầu: mọi dữ liệu dùng để phân tích phải có bản lưu dùng lại được. Kiểm kê + chỗ lưu: `docs/data_inventory.md`.

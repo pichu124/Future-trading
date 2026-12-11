@@ -145,3 +145,74 @@ def test_record_write_error_is_reported_not_raised(tmp_path, monkeypatch):
     monkeypatch.setattr(OI, "write_table_atomic", boom)
     why = OI.record(FakeGet({}), tmp_path, D, CAL, AT)
     assert why and "disk full" in why
+
+
+# --- gán OI theo phiên (11/12/2026): secdef cập nhật ~15:25 sau phiên ⇒ `time` 08:00 = OI cuối phiên trước ---------
+from datetime import time as _t  # noqa: E402
+
+CLOSE = _t(14, 45)
+CAL_H = TradingCalendar.from_dates([date(2026, 12, 14)])   # giả lập: thứ Hai 14/12 nghỉ
+
+
+@pytest.mark.parametrize("src, want", [
+    ("2026-12-11 15:25:47.120", date(2026, 12, 11)),       # sau phiên ⇒ chính ngày đó
+    ("2026-12-11 08:00:06", date(2026, 12, 10)),           # sáng ⇒ phiên trước
+    ("2026-12-11 14:45:00", date(2026, 12, 11)),           # đúng giờ đóng cửa
+    ("2026-12-11T10:00:00", date(2026, 12, 10)),           # trong phiên ⇒ chưa phải OI cuối phiên này
+    ("2026-12-12 09:00:00", date(2026, 12, 11)),           # thứ Bảy ⇒ thứ Sáu
+    ("2026-12-15 08:00:00", date(2026, 12, 11)),           # sáng sau ngày nghỉ thứ Hai ⇒ thứ Sáu
+    ("2026-12-14 16:00:00", date(2026, 12, 11)),           # ngày nghỉ, kể cả sau 14:45
+])
+def test_session_of(src, want):
+    assert OI.session_of(src, CAL_H, CLOSE) == want
+
+
+@pytest.mark.parametrize("src", [None, "", "không phải giờ", "15:25:47"])
+def test_session_of_unparseable_is_none(src):
+    assert OI.session_of(src, CAL_H, CLOSE) is None
+
+
+def _rows(d, at, src, ois):
+    return [{"date": d, "fetched_at": at, "label": f"L{i}", "symbol": s, "contract": contracts.symbol_contract(s),
+             "open_interest": v, "basic_price": 1.0, "source_time": src, "raw": "{}"} for i, (s, v) in enumerate(ois.items())]
+
+
+def test_daily_oi_merges_files_by_source_time(tmp_path):
+    a, b = "41I1GC000", "41I1H1000"
+    OI.write_snapshot(tmp_path, _rows(date(2026, 12, 11), datetime(2026, 12, 11, 8, 15), "2026-12-11 08:00:06",
+                                      {a: 31451, b: 2597}))
+    OI.write_snapshot(tmp_path, _rows(date(2026, 12, 11), datetime(2026, 12, 11, 15, 31), "2026-12-11 15:25:47",
+                                      {a: 30556, b: 3168}))
+    OI.write_snapshot(tmp_path, _rows(date(2026, 12, 12), datetime(2026, 12, 12, 8, 15), "2026-12-12 08:00:05",
+                                      {a: 30556, b: 3168}))
+    got = {(r["session"], r["symbol"]): r for r in OI.daily_oi(tmp_path, CAL, CLOSE)}
+    assert got[(date(2026, 12, 10), a)]["open_interest"] == 31451
+    r = got[(date(2026, 12, 11), a)]
+    assert (r["open_interest"], r["n_snapshots"], r["conflict"]) == (30556, 2, False)
+    assert r["contract"] == contracts.symbol_contract(a)
+    assert len(got) == 4
+
+
+def test_daily_oi_flags_conflict_and_keeps_latest(tmp_path):
+    a = "41I1GC000"
+    OI.write_snapshot(tmp_path, _rows(date(2026, 12, 11), datetime(2026, 12, 11, 15, 31), "2026-12-11 15:25:47", {a: 30556}))
+    OI.write_snapshot(tmp_path, _rows(date(2026, 12, 12), datetime(2026, 12, 12, 8, 15), "2026-12-12 08:00:05", {a: 30600}))
+    (r,) = OI.daily_oi(tmp_path, CAL, CLOSE)
+    assert (r["session"], r["open_interest"], r["conflict"], r["values"]) == (date(2026, 12, 11), 30600, True, [30556, 30600])
+
+
+def test_daily_oi_skips_unparseable_source_time_and_empty_dir(tmp_path):
+    assert OI.daily_oi(tmp_path, CAL, CLOSE) == []
+    OI.write_snapshot(tmp_path, _rows(date(2026, 12, 11), datetime(2026, 12, 11, 8, 15), None, {"41I1GC000": 1}))
+    assert OI.daily_oi(tmp_path, CAL, CLOSE) == []
+
+
+def test_check_session_missing_and_conflict():
+    p = date(2026, 12, 10)
+    rows = [{"session": p, "symbol": "41I1GC000", "contract": "VN30F2612", "open_interest": 1, "values": [1, 2],
+             "conflict": True, "n_snapshots": 2}]
+    probs = OI.check_session(rows, p, ["41I1GC000", "41I1H1000"])
+    assert any("41I1H1000" in x and "thiếu" in x for x in probs)
+    assert any("VN30F2612" in x and "lệch" in x for x in probs)
+    rows[0]["conflict"] = False
+    assert OI.check_session(rows, p, ["41I1GC000"]) == []

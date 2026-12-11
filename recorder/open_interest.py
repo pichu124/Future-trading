@@ -9,16 +9,19 @@ LẠI ở đây cho thí nghiệm sau, không đưa vào gói đang chạy.
   Một HĐ lỗi không chặn HĐ khác nhưng được báo.
 - Ghi `<data_dir>/open_interest/YYYY-MM-DD.parquet` (ngày chụp, giờ VN) bằng tmp-rồi-tráo; chụp nhiều lần trong
   ngày ⇒ nối thêm, khử trùng theo (symbol, fetched_at).
-- ❓ OI lúc chụp thuộc phiên nào (cập nhật trong phiên, cuối phiên hay tối/sáng hôm sau) chưa kiểm ⇒ lưu kèm
-  `basic_price` (đổi khi sang phiên mới), `source_time` (trường `time` của secdef) và JSON thô để đối chiếu sau.
+- Lưu kèm `basic_price`, `source_time` (trường `time` của secdef) và JSON thô để đối chiếu.
+- OI thuộc phiên nào (kiểm 11/12/2026, docs/broker_notes.md): secdef cập nhật OI MỘT lần sau phiên (~15:25) ⇒
+  `source_time` ≥ giờ đóng cửa của ngày giao dịch D = OI cuối D; sớm hơn (vd 08:00) hoặc ngày nghỉ = OI cuối phiên
+  trước. `session_of` / `daily_oi` gán theo `source_time`, KHÔNG theo ngày file. Task 15:30 + chụp sáng hôm sau
+  (`scripts/record_oi.py`) ⇒ mỗi phiên có hai bản; `check_session` báo thiếu / lệch.
 """
 from __future__ import annotations
 
 import json
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, time
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -129,3 +132,52 @@ def record(get: Getter, data_dir: Path | str, d: date, calendar: TradingCalendar
     except Exception as exc:
         problems.append(f"ghi file lỗi: {type(exc).__name__}: {str(exc)[:160]}")
     return ("OI lỗi: " + "; ".join(problems)) if problems else None
+
+
+def session_of(source_time: Optional[str], calendar: TradingCalendar, close: time) -> Optional[date]:
+    """Phiên mà OI trong secdef thuộc về, theo `source_time` (giờ VN). Không đọc được ⇒ None."""
+    if not source_time or not isinstance(source_time, str):
+        return None
+    try:
+        ts = datetime.fromisoformat(source_time.strip())
+    except ValueError:
+        return None
+    d = ts.date()
+    if calendar.is_trading_day(d) and ts.time() >= close:
+        return d
+    return calendar.previous_trading_day(d)
+
+
+def daily_oi(data_dir: Path | str, calendar: TradingCalendar, close: time) -> list[dict]:
+    """Gộp mọi file `open_interest/*.parquet` ⇒ một dòng mỗi (phiên, symbol).
+
+    `open_interest` = bản chụp muộn nhất; `values` = các giá trị khác nhau theo thứ tự chụp; `conflict` = có hơn một
+    giá trị (secdef đổi OI của một phiên đã qua ⇒ cần xem). Dòng có `source_time` không đọc được bị bỏ qua.
+    """
+    folder = Path(data_dir) / SUBDIR
+    rows = []
+    for f in sorted(folder.glob("*.parquet")) if folder.exists() else []:
+        rows.extend(pq.read_table(f, schema=SCHEMA).to_pylist())
+    out: dict[tuple, dict] = {}
+    for r in sorted(rows, key=lambda r: (r["fetched_at"], r["symbol"])):
+        s = session_of(r["source_time"], calendar, close)
+        if s is None:
+            continue
+        cur = out.setdefault((s, r["symbol"]), {"session": s, "symbol": r["symbol"], "contract": r["contract"],
+                                                "values": [], "n_snapshots": 0})
+        cur["n_snapshots"] += 1
+        cur["open_interest"], cur["source_time"], cur["fetched_at"] = r["open_interest"], r["source_time"], r["fetched_at"]
+        if r["open_interest"] not in cur["values"]:
+            cur["values"].append(r["open_interest"])
+    for cur in out.values():
+        cur["conflict"] = len(cur["values"]) > 1
+    return sorted(out.values(), key=lambda r: (r["session"], r["symbol"]))
+
+
+def check_session(rows: Iterable[dict], session: date, symbols: Iterable[str]) -> list[str]:
+    """Phiên `session` thiếu OI của HĐ nào / có HĐ nào bị secdef trả hai giá trị khác nhau."""
+    have = {r["symbol"]: r for r in rows if r["session"] == session}
+    probs = [f"OI phiên {session} thiếu {s}" for s in symbols if s not in have]
+    probs += [f"OI phiên {session} {r['contract']} lệch giữa các lần chụp: {r['values']}"
+              for r in have.values() if r["conflict"]]
+    return probs
