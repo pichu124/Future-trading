@@ -9,7 +9,8 @@
 - Test: `tests/test_open_interest.py` (17), `tests/test_download_today.py` (+4).
 - Rủi ro / giả định: ❓ OI lúc 15:30 là của phiên nào — cần đối chiếu vài ngày với số HNX công bố; chưa gọi thật từ
   container (openapi.dnse.com.vn không nằm trong allowlist) ⇒ lần chạy đầu trên laptop là lần kiểm thật.
-- Tự doanh phái sinh: Open API không có; chỉ DNSE MCP (cần đăng nhập) ⇒ chưa thu thập.
+- Tự doanh phái sinh: Open API không có; DNSE MCP có (cần `investorId` production), chỉ 20 phiên gần nhất ⇒ chưa
+  lưu định kỳ. `foreign_block` của DNSE MCP toàn 0 ⇒ không dùng (docs/broker_notes.md).
 
 ## 2026-12-03 — Mở rộng nghiên cứu: phái sinh ngoài intraday, vàng, dầu, tiền tệ (chỉ đọc)
 

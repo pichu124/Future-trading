@@ -191,8 +191,15 @@ Còn ❓ trên dây — downloader **tự kiểm, không đoán** (sai ⇒ báo 
     với số HNX công bố. Tài liệu `get-symbol-secdef` không mô tả trường này.
   - **Tự doanh phái sinh**: Open API KHÔNG có endpoint (sitemap developers.dnse.com.vn 11/12/2026: chỉ có
     `GET /price/:symbol/foreign-trading` cho khối ngoại). Chỉ connector DNSE MCP có (`price_get_derivative_net_transaction`
-    / `_cumulative`, `transaction_statistic_type=proprietary_trading`) và cần đăng nhập tài khoản DNSE
-    ("Authentication is required for this capability") ⇒ chỉ dùng cho research, không vào bot.
+    / `_cumulative`, `transaction_statistic_type=proprietary_trading`) ⇒ chỉ dùng cho research, không vào bot.
+    Kiểm 11/12/2026: `investor_id` phải là `investorId` THẬT của tài khoản production (lấy từ `GET /accounts`, file
+    trong `data/probe/`; KHÔNG ghi vào repo). `"me"` hoặc id Sandbox ⇒ "Authentication is required for this capability".
+    - Chỉ trả **20 phiên gần nhất**, không có tham số ngày ⇒ muốn có lịch sử phải lưu ít nhất mỗi 20 phiên.
+    - `net_transaction` theo `contract_type` (VN30F1M…) = mua/bán/ròng theo NGÀY (nối HĐ khi roll);
+      `cumulative` cần mã **KRX** (`41I1GC000`; `VN30F2612` ⇒ toàn 0) = luỹ kế từ niêm yết (12/11 đã −606).
+      Hai chuỗi khớp nhau từng ngày từ 20/11 (sau roll sang F2612) ✅.
+    - ⚠️ `foreign_block` trả **toàn 0** ở cả hai tool trong khi SSI ghi F2612 ròng −763 HĐ ngày 10/12 ⇒ số khối ngoại
+      DNSE MCP KHÔNG dùng được. Số tự doanh chưa đối chiếu được với nguồn độc lập ❓.
   - header hạn mức `X-Ratelimit-Limit/Remaining/Reset`: nhóm /accounts 100.000, nhóm /price 10.000 (Reset = epoch giây).
 - ⚠️ Chữ ký: SDK ký `(request-target)` bằng **đường dẫn KHÔNG kèm query** (tham số gửi riêng), trái với dòng
   "path kèm query" ở §1.1 (lấy từ docstring SDK). Chưa biết server chấp nhận cách nào ❓.
