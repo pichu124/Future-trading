@@ -57,6 +57,11 @@ class DayReport:
     extras: dict[str, dict] = field(default_factory=dict)     # HĐ ghi thêm (ngày trước roll): chỉ đếm
     issues: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    incomplete: list[str] = field(default_factory=list)      # nguồn có khoảng trống/hụt KL vượt ngưỡng trên HĐ chính
+    ref_price: Optional[float] = None
+    ref_price_source: Optional[str] = None
+    reference_path: Optional[str] = None
+    bars_written: Optional[dict] = None                      # file bar đã ghi + nguồn (recorder / nến sở)
 
     def to_dict(self) -> dict:
         return {
@@ -66,8 +71,15 @@ class DayReport:
             "divergence": self.divergence, "reference": self.reference,
             "bars": {k: len(v) for k, v in self.bars.items()},
             "extras": self.extras,
-            "issues": self.issues, "notes": self.notes,
+            "issues": self.issues, "notes": self.notes, "incomplete": self.incomplete,
+            "ref_price": self.ref_price, "ref_price_source": self.ref_price_source,
+            "reference_path": self.reference_path, "bars_written": self.bars_written,
         }
+
+    def _bar_count(self, source: str) -> str:
+        bars = self.bars.get(source, [])
+        extra = sum(1 for b in bars if b.symbol in self.extras)
+        return f"{len(bars) - extra} bar" + (f" (+{extra} bar HĐ ghi thêm)" if extra else "")
 
     def summary(self) -> str:
         lines = [f"Kiểm định dữ liệu {self.day}"]
@@ -80,7 +92,7 @@ class DayReport:
                 f"{s.first_ts:%H:%M:%S}→{s.last_ts:%H:%M:%S}; {len(s.gaps)} khoảng trống "
                 f"(tổng {gap_total:.0f}s); bid > ask {s.crossed_quotes}; ngoài biên độ "
                 f"{'—' if s.out_of_band is None else s.out_of_band}; giá nhảy {s.jumps}; {vol_txt}; "
-                f"{len(self.bars.get(name, []))} bar")
+                f"{self._bar_count(name)}")
         if self.divergence:
             d = self.divergence
             lines.append(f"- lệch hai nguồn: so {d['seconds_compared']} giây, tối đa {d['max_ticks']:.1f} "
@@ -224,7 +236,7 @@ def validate_day(day_dir: Path, *, segments: Sequence[Segment], tick_size: float
     trước roll) chỉ được đếm và dựng bar. Không truyền mà dữ liệu có nhiều HĐ ⇒ báo lỗi (kiểm lẫn HĐ là sai)."""
     all_ticks = load_ticks(Path(day_dir)) if Path(day_dir).exists() else []
     day = all_ticks[0].ts.date() if all_ticks else None
-    rep = DayReport(day)
+    rep = DayReport(day, ref_price=ref_price)
     if not all_ticks:
         rep.issues.append(f"không có dữ liệu trong {day_dir}")
         return rep
@@ -269,6 +281,7 @@ def validate_day(day_dir: Path, *, segments: Sequence[Segment], tick_size: float
         rep.sources[src] = s
 
         if s.gaps:
+            rep.incomplete.append(src)
             rep.issues.append(f"{src}: {len(s.gaps)} khoảng trống > {gap_seconds:g}s trong phiên "
                               f"(dài nhất {max(g.seconds for g in s.gaps):.0f}s)")
         if s.crossed_quotes:
@@ -282,6 +295,8 @@ def validate_day(day_dir: Path, *, segments: Sequence[Segment], tick_size: float
             limit = max(float(volume_gap_alert_contracts), volume_gap_alert_frac * abs(s.volume["implied"]))
             text = f"{src}: hụt {s.volume['missing']} HĐ khớp lệnh so với KL luỹ kế (feed rơi message)"
             if abs(s.volume["missing"]) > limit:
+                if src not in rep.incomplete:
+                    rep.incomplete.append(src)
                 rep.issues.append(text)
             else:
                 rep.notes.append(f"{text} — dưới ngưỡng cảnh báo {limit:g} HĐ")
