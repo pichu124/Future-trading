@@ -45,4 +45,5 @@ không vi phạm mục 3b. Ổ chưa gắn / sai đường dẫn ⇒ Telegram "s
 ## Chưa có nguồn
 
 - Tự doanh phái sinh trước 12/11/2026 (DNSE chỉ trả 20 phiên).
-- OI trước 11/12/2026 (bắt đầu chụp từ hôm đó; ❓ OI lúc 15:30 thuộc phiên nào).
+- OI trước 11/12/2026 (bắt đầu chụp từ hôm đó). OI DNSE cập nhật ~15:25 sau phiên: gán theo `source_time`
+  (08:00 ⇒ OI D-1; ≥ 14:45 ⇒ OI D) — docs/broker_notes.md.

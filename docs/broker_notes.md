@@ -191,7 +191,11 @@ Còn ❓ trên dây — downloader **tự kiểm, không đoán** (sai ⇒ báo 
     với số HNX công bố. Tài liệu `get-symbol-secdef` không mô tả trường này.
     Lần chụp thật đầu (laptop 11/12/2026 11:42): 4 HĐ OK — F2612 31.451, F2701 2.597, F2703 354, F2706 164; `time` =
     08:00:06 sáng D và `basicPrice` = giá tham chiếu D ⇒ bản secdef phát đầu ngày, KHÔNG đổi trong phiên ⇒ nhiều khả năng
-    OI cuối phiên D-1. Còn ❓: fixture 09/11 có `time` 19:58 (= lúc gọi) ⇒ có thể được cập nhật buổi tối; so bản 15:30.
+    OI cuối phiên D-1. Lần chụp 15:30 cùng ngày: `time` = 15:25:47 (cập nhật SAU phiên, `basicPrice` giữ nguyên),
+    F2612 31.451 → 30.556, F2701 2.597 → 3.168, F2703 354 → 352, F2706 164 → 169 ✅ ⇒ **secdef cập nhật OI một lần sau
+    phiên (~15:25)**: bản `time` 08:00 = OI cuối D-1, bản `time` ≥ 14:45 ngày D = OI cuối D. Khi dùng: gán OI theo
+    `source_time`, KHÔNG theo ngày file. ⚠️ Task 15:30 chỉ cách mốc cập nhật ~5 phút — hôm nào DNSE cập nhật muộn thì
+    lần chụp đó vẫn là OI D-1 (nhận ra nhờ `source_time` 08:00).
   - **Tự doanh phái sinh**: Open API KHÔNG có endpoint (sitemap developers.dnse.com.vn 11/12/2026: chỉ có
     `GET /price/:symbol/foreign-trading` cho khối ngoại). Chỉ connector DNSE MCP có (`price_get_derivative_net_transaction`
     / `_cumulative`, `transaction_statistic_type=proprietary_trading`) ⇒ chỉ dùng cho research, không vào bot.
