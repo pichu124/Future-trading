@@ -116,6 +116,40 @@ def test_cli_accepts_bars_instead_of_ticks(tmp_path, capsys):
     assert rc == 0 and "n_trials = 9" in out and CHUA_DU in out and "0 lệnh" in out
 
 
+def test_cli_random_entry_flag_prints_descriptive_control(tmp_path, capsys):
+    import pandas as pd
+
+    from backtest.pooled import main
+    d = date(2026, 1, 5)
+    rows = [{"symbol": "VN30F2601", "start": datetime(d.year, d.month, d.day, 9, m), "open": 1800.0, "high": 1801.0,
+             "low": 1799.0, "close": 1800.5, "volume": 10, "interval_s": 60, "volume_reliable": False}
+            for m in range(0, 30)]
+    p = tmp_path / "ohlc1m" / "VN30F2601" / f"{d}.parquet"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rows).to_parquet(p)
+    rc = main(["--bars", str(tmp_path / "ohlc1m"), "--strategy", "tests.test_pooled_oos:_NeverTrades",
+               "--window", "2026-01-01:", "--n-trials", "9", "--random-entry"])
+    out = capsys.readouterr().out
+    assert rc == 0 and "CHỈ MÔ TẢ" in out and "không có lệnh" in out
+
+
+def test_random_entry_control_reads_window_and_cost_from_settings():
+    from backtest.random_entry import random_entry_control
+    from backtest.report import TradeRecord
+    from backtest.signal_study import round_trip_cost_points
+    from core.models import Bar
+    from core.settings import load_settings
+    s = load_settings()
+    d = date(2026, 1, 5)
+    bars = [Bar("F", datetime(2026, 1, 5, 10, m), 1800.0 + m, 1800.0 + m, 1800.0 + m, 1800.0 + m, 1)
+            for m in range(30)]
+    t = TradeRecord("F", "LONG", 1, datetime(2026, 1, 5, 10, 5), 0, datetime(2026, 1, 5, 10, 8), 0, "exit",
+                    3.0, 0.0, 0.0, 3.0 - round_trip_cost_points(s))
+    r = random_entry_control([t], bars, s, n_sim=200)
+    assert r["n_used"] == 1 and d == t.entry_ts.date()
+    assert r["same_day"]["sim_mean"] == pytest.approx(t.pnl_points)
+
+
 def test_cli_requires_exactly_one_source(capsys):
     from backtest.pooled import main
     with pytest.raises(SystemExit):

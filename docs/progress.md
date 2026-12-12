@@ -1,5 +1,19 @@
 # Tiến độ
 
+## 2026-12-12 — Đối chứng vào lệnh ngẫu nhiên khớp cặp (backtest/random_entry.py) — chỗ hở 3/3
+
+- arXiv 2612.14486 §8.1 / 2612.13072: tách kỹ năng chọn thời điểm khỏi "thiên một phía + drift". Mỗi lệnh thật ⇒ lệnh
+  cùng chiều, cùng số HĐ, cùng số nến giữ, cùng chi phí khứ hồi (`round_trip_cost_points`), vào ở nến ngẫu nhiên trong
+  giờ được vào, ra trước `flatten_time`. `same_day` (cùng ngày, cùng HĐ ⇒ chỉ kỹ năng chọn giờ) và `any_day` (ngày
+  ngẫu nhiên ⇒ chọn ngày + giờ). In TB, 5–95 %, phân vị của P&L thật và p một phía.
+- `python -m backtest.pooled --bars … --random-entry`: in thêm sau kết luận, chỉ lệnh và nến trong các cửa sổ OOS.
+  CHỈ MÔ TẢ: không vào luật kết luận, không cộng `n_trials` (vẫn 15).
+- Test: `tests/test_random_entry.py` (8), `tests/test_pooled_oos.py` (+2).
+- Rủi ro / giả định: giá vào/ra lệnh ngẫu nhiên là open của nến, còn lệnh thật khớp bid/ask + trượt và stop giữa nến ⇒
+  chi phí hai bên tương đương nhưng không y hệt; lệnh qua đêm (module §5b) bị bỏ — cần bản riêng theo phiên nếu dùng
+  cho chiến lược nhiều ngày; chế độ `--ticks` chưa hỗ trợ. Chưa chạy trên chiến lược thật (không mở dữ liệu OOS chỉ để
+  thử công cụ).
+
 ## 2026-12-12 — Regime shadow: chẩn đoán phụ thuộc theo ngày + hiệu chỉnh lại (chỉ mô tả) — chỗ hở 2/3
 
 - `scripts/score_regime_calls.py`: `dependence` (ρ₁ của chuỗi Brier baseline tốt hơn − tranh luận, ngưỡng 2/√n, p lật

@@ -1155,3 +1155,12 @@ tranh luận về climatology, λ chọn nửa đầu cửa sổ, chấm nửa s
 luận, chỉ in khi đủ phiên. Luật kết luận 16/11/2026 KHÔNG đổi (vẫn p lật từng ngày); không cộng `n_trials` (vẫn 15); không
 dùng để cứu một kết luận âm. Lưu ý: 60 phiên ⇒ 12 khối ⇒ p theo khối nhỏ nhất ≈ 1/4096, đủ phân giải.
 
+## 2026-12-12 — Công cụ mô tả cho kiểm định (không phải lần thử, `n_trials` giữ 15)
+
+Từ hai bài đọc 12/12 (arXiv 2612.14486, 2612.08019): (1) `scripts/audit_revisions.py` — kiểm dữ liệu bị nguồn sửa ngược
+trên kho lưu trữ; lần chạy đầu thấy SSI đã sửa nến 1 phút VN30F2612 ngày 04/12 (58/241 nến, ≤ 0,5 điểm) và VN30F2701 ngày
+20/11 (2 nến) ⇒ backtest mô phỏng "cái thấy lúc đó" nên dùng bản lưu sớm nhất; (2) `backtest/random_entry.py` — đối chứng
+vào lệnh ngẫu nhiên khớp cặp (`same_day`, `any_day`), in kèm `pooled --random-entry`. Cả hai CHỈ MÔ TẢ: không đổi luật
+kết luận nào, không dùng để cứu một kết luận âm. Nếu sau này muốn đưa đối chứng ngẫu nhiên vào luật thì phải đăng ký
+TRƯỚC khi chạy lần thử tương ứng.
+

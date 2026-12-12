@@ -113,6 +113,7 @@ def render(r: dict, title: str) -> str:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    from backtest.random_entry import render as render_random
     from backtest.engine import BacktestEngine, bars_from_ticks
     from backtest.robustness import count_logged_trials, with_overrides
     from backtest.ticks import TickStore
@@ -127,6 +128,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--window", action="append", required=True, help="YYYY-MM-DD:YYYY-MM-DD hoặc YYYY-MM-DD: (tới nay)")
     ap.add_argument("--n-trials", type=int, default=None, help="mặc định = số dòng cấu hình trong research/log.md")
     ap.add_argument("--slippage-stress-ticks", type=int, default=2)
+    ap.add_argument("--random-entry", action="store_true",
+                    help="in thêm đối chứng vào lệnh ngẫu nhiên khớp cặp (chỉ mô tả, chỉ với --bars)")
     args = ap.parse_args(argv)
     try:
         windows = [parse_window(w) for w in args.window]
@@ -161,6 +164,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     n_trials = args.n_trials or count_logged_trials()
     title = getattr(strat_cls, "TITLE", cls)
     print(render(pooled_verdict(base, slip, windows, n_trials, n_trials_now=count_logged_trials()), title))
+    if args.random_entry:
+        if not args.bars:
+            print("(đối chứng vào lệnh ngẫu nhiên chỉ có ở chế độ --bars)")
+        else:
+            from backtest.random_entry import random_entry_control
+            in_w = lambda d: any(_in(d, w) for w in windows)          # noqa: E731
+            print(render_random(random_entry_control([t for t in base if in_w(t.entry_ts.date())],
+                                                     [b for b in bars if in_w(b.start.date())], settings)))
     return 0
 
 
