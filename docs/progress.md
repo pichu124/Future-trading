@@ -1,5 +1,21 @@
 # Tiến độ
 
+## 2026-12-12 — Kiểm dữ liệu bị nguồn sửa ngược (scripts/audit_revisions.py) — chỗ hở 1/3
+
+- Bài học arXiv 2612.08019 §5.2: bảng lịch sử tải lại có thể đã bị nguồn ghi đè ⇒ backtest dùng số khác cái bot thấy
+  lúc đó. `scripts/audit_revisions.py` (CHỈ MÔ TẢ, không sửa file): so cùng dòng (mã, ngày) giữa các snapshot liên tiếp
+  của kho `claude/ssi-bar-archive` (`ssi_daily`, `dnse_prop` — khử luỹ kế, `market_daily` chỉ số / tỷ giá / khối ngoại
+  Finhay), tách riêng dòng "cùng ngày" (số còn được hoàn thiện); `--git` so mọi phiên bản parquet `ssi/**` trong git
+  theo `start`.
+- Chạy thật 12/12: snapshot ngày chưa có sửa ngược (178 dòng so, mới một ngày lưu trữ). Git: SSI đã sửa
+  `ohlc1m/VN30F2612/2026-12-04` (58/241 nến; open 20, close 40; lệch ≤ 0,4 / 0,5 điểm — lớn hơn ước 0,1–0,3 hôm qua) và
+  `ohlc1m/VN30F2701/2026-11-20` (2/96 nến, 0,1 điểm). High/low/volume không đổi.
+- Thêm bước chạy vào quy trình thứ Bảy (docs/ssi_archive.md, bước 5–6).
+- Test: `tests/test_audit_revisions.py` (8).
+- Rủi ro / giả định: chỉ thấy sửa giữa HAI lần ta lấy — sửa trước lần lấy đầu không thấy; sửa open/close 1 phút ≤ 0,5
+  điểm nhỏ so với trượt giá giả định nhưng đủ làm đổi tín hiệu biên (ví dụ chạm mức) ⇒ backtest nên dùng bản lưu sớm
+  nhất khi muốn mô phỏng "cái thấy lúc đó". Snapshot không có `asOfUtc` (dnse_prop, Finhay) xếp theo tên file trong ngày.
+
 ## 2026-12-11 — Chụp OI buổi sáng làm dự phòng (scripts/record_oi.py)
 
 - Kiểm thật 11/12: secdef cập nhật OI một lần sau phiên (~15:25) ⇒ task 15:30 chỉ dư ~5 phút. Thêm task 08:15 T2–T6

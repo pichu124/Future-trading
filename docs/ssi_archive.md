@@ -49,5 +49,12 @@ git -C ../ssi-archive push -u origin claude/ssi-bar-archive
 
    Không có gì mới (cả tuần nghỉ) ⇒ không commit.
 
+   Sau commit, kiểm dữ liệu bị nguồn sửa ngược (chỉ đọc, thêm 12/12/2026):
+
+```bash
+python scripts/audit_revisions.py --archive ../ssi-archive --git
+```
+
 6. Báo 3–5 dòng: mỗi mã bao nhiêu tick / ngày; ngày giao dịch trong tuần thiếu nến chỉ số hoặc thiếu HĐ F1M; push có
-   thành công không. Mã chỉ số trả rỗng cả tuần trong khi có ngày giao dịch ⇒ nói rõ (có thể SSI đổi chính sách).
+   thành công không; `audit_revisions` có lần sửa MỚI nào (file, số nến, lệch lớn nhất) — chỉ báo, không sửa
+   file. Mã chỉ số trả rỗng cả tuần trong khi có ngày giao dịch ⇒ nói rõ (có thể SSI đổi chính sách).
