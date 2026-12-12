@@ -224,6 +224,9 @@ def main(argv=None) -> int:
         pass
     from monitoring.logger import setup_logging
     setup_logging(settings.path("paths.log_dir"), prefix="record")   # logs/record_YYYY-MM-DD.jsonl
+    from utils.win_console import guard_process   # QuickEdit / máy ngủ làm treo cả recorder (sự cố 01/12/2026)
+    for line in guard_process():
+        log.info(line)
 
     mclock = MarketClock.from_settings(settings)
     start, stop = _hhmm(settings.require("recorder.start")), _hhmm(settings.require("recorder.stop"))

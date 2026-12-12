@@ -1632,3 +1632,39 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
   - #14 dùng chỉ số làm giá trước 2018 (giả lập HĐTL, bỏ basis);
   - nến 1 phút Entrade thủng 03–09/2023 (rỗng 04, 06, 07; tháng 3/5/8/9 thưa) — nằm trong 125 ngày thiếu.
   - `n_trials` 15 áp cho mọi kết luận dương sau này (luật 1); #12 vẫn `--legacy-rules --n-trials 12`.
+
+## 11/12/2026 — Sửa kiểm định dữ liệu cuối ngày (3 lỗi từ báo cáo 01–10/12)
+
+- **Lỗi 1 — chưa từng kiểm biên độ ±% và so OHLC**: `validate_day.run` chỉ có giá tham chiếu khi truyền tay `--ref-price`, bar
+  tham chiếu chỉ tìm ở `data/imported/` (không còn). Nay `recorder/reference.py` tự tìm:
+  - giá tham chiếu = secdef DNSE `basic_price` (`data/open_interest/<ngày>`, chỉ bản có `source_time` đúng ngày), không có thì
+    giá đóng cửa phiên trước từ nến sở (đối chiếu: đóng cửa 10/12 = 1770,0 = `basicPrice` 11/12);
+  - bar tham chiếu = `data/imported/<ngày>` nếu có, không thì `data/history/ohlc1m/<HĐ>/<ngày>`;
+  - báo cáo JSON ghi thêm `ref_price`, `ref_price_source`, `reference_path`, `incomplete`, `bars_written`.
+- **Lỗi 2 — 241 → 346–396 bar/ngày từ 02/12**: không trộn giá (bar gom theo (HĐ, phút)), không thêm ATO/ATC (241 = 150 + 90 +
+  bar ATC 14:45 như trước). Nguyên nhân: `recorder.also_record` ghi thêm VN30F2701 và bar của nó được ghi CHUNG vào
+  `data/bars/<ngày>.parquet`. Nay `data/bars/<ngày>` chỉ HĐ giao dịch; HĐ ghi thêm ⇒ `data/bars/extra/<ngày>` (bộ đọc bar đọc
+  đệ quy ⇒ runner/backtest vẫn thấy). Dòng tóm tắt in tách "241 bar (+105 bar HĐ ghi thêm)".
+- **Lỗi 3 — 01/12 mất ~83 phút, hụt 75.425 HĐ**: log cho thấy CẢ tiến trình recorder đứng yên 10:05→11:15:53 và 11:18→12:11
+  (không có cả dòng thống kê mỗi phút) ⇒ QuickEdit console (đã ghi trong `monitoring/stall.py`, trước chỉ cảnh báo).
+  - chặn nguyên nhân: `utils/win_console.py` tắt QuickEdit + `SetThreadExecutionState` chống ngủ, gọi đầu `main()` của
+    `record_today.py` và `live/runner.py`;
+  - sửa dữ liệu: recorder hụt (khoảng trống / hụt KL vượt ngưỡng) mà có nến sở ⇒ `data/bars/<ngày>` ghi NGUYÊN NGÀY nến sở
+    (`source = history`), không ghép; vấn đề recorder vẫn được báo.
+- `scripts/download_today.py` (~15:30, sau tải nến sở + chụp secdef): kiểm định lại các phiên trong cửa sổ tải có `data/raw`
+  mà báo cáo còn thiếu giá/bar tham chiếu hoặc còn nến recorder bị hụt (`needs_revalidation`); chỉ sai lệch OHLC / ngoài
+  biên độ mới lên Telegram (khoảng trống đã báo lúc 14:46).
+- Thử trên bản sao dữ liệu thật: 01/12 ⇒ giá tham chiếu 1761,0, 0 tick ngoài biên độ, 3 sai lệch OHLC (đều ở nến 11:15 —
+  phút feed vừa về), `bars/2026-12-01` = 241 nến sở; 02/12 ⇒ 241 phút khớp tham chiếu, 0 sai lệch, 241 + 105 bar tách hai file.
+- Review độc lập, đã sửa:
+  - secdef chụp buổi tối ngày D đã mang giá của phiên D+1 ⇒ chỉ nhận `source_time` trước giờ đóng cửa; nhiều giá ⇒ bỏ secdef;
+  - một ngày lỗi không còn chặn cả vòng kiểm định lại;
+  - nến sở ít nến hơn recorder (tải giữa phiên) ⇒ không thay;
+  - `download_today` chạy trước `recorder.stop` + 10 phút ⇒ không kiểm định lại hôm nay (recorder còn ghi raw).
+- Test viết cùng module: `tests/test_validate_references.py` (26 test). `python -m pytest -q`: 2183 passed.
+- Cần chạy lại sau khi cập nhật code: `validate_day.py` cho 01/12 → 10/12 (ghi lại `data/bars`, `data/bars/extra`,
+  `data/validation`); file `data/bars/<ngày>` cũ đang gộp hai HĐ.
+- Rủi ro / giả định còn lại:
+  - giá tham chiếu dự phòng = đóng cửa phiên trước, giả định bằng giá thanh toán của sở (đúng ở 1 ngày đối chiếu);
+  - tắt QuickEdit chỉ có tác dụng khi chạy trong cửa sổ console; vẫn nên không bấm vào cửa sổ recorder;
+  - ngày đáo hạn / roll: giá tham chiếu tra theo HĐ giao dịch của ngày (`contracts.trading_contract`), chưa thử trên ngày roll thật.

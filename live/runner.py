@@ -740,6 +740,9 @@ def main(argv=None) -> int:
     except ValueError as exc:
         log.error("%s", exc)
         return 2
+    from utils.win_console import guard_process      # QuickEdit / máy ngủ treo cả vòng an toàn (sự cố 01/12/2026)
+    for line in guard_process():
+        log.info(line)
     try:
         machine = check_allowed_machine(settings.get("live.allowed_machine"))
     except MachineNotAllowed as exc:
