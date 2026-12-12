@@ -403,3 +403,67 @@ def test_window_descriptive_uses_verdict_window_and_previous_trading_day(cal, sc
         == RULES.min_days * sum(len(c) for c in QUESTIONS.values())
     out = render(rep)
     assert "Bám phiên trước" in out and "Hiệu chỉnh" in out
+
+
+# ------------- chẩn đoán CHỈ MÔ TẢ thêm 12/12/2026 (arXiv 2612.14486 §8, 2612.08019 §5.1) — không đổi kết luận ----
+
+def _drow(p_right, right, clim=0.5):
+    """Một ngày day_type: debate gán `p_right` cho lớp nó chọn; `right` ⇒ lớp đó xảy ra."""
+    pick, other = ("trend", "range")
+    outcome = pick if right else other
+    return _row({pick: 0.5, other: 0.5}, {pick: p_right, other: 1 - p_right}, outcome,
+                clim={pick: clim, other: 1 - clim})
+
+
+def test_dependence_flags_autocorrelated_daily_differences():
+    from scripts.score_regime_calls import dependence
+    pattern = [True] * 5 + [False] * 2 + [True] * 3        # theo cụm: ngày tốt/xấu dính nhau
+    rows = [_drow(0.8, r) for _ in range(4) for r in sorted(pattern, reverse=True)]
+    d = dependence(rows, "day_type")
+    assert d["n"] == 40 and d["best_baseline"] in ("climatology", "markov")
+    assert d["rho1"] > d["rho1_threshold"] == pytest.approx(2 / 40 ** 0.5)
+    assert d["flagged"] is True
+    assert d["p_iid"] is not None and d["p_block"] is not None
+    assert d["block"] == 5
+
+
+def test_dependence_few_rows_is_empty():
+    from scripts.score_regime_calls import dependence
+    d = dependence([_drow(0.8, True), _drow(0.8, False)], "day_type")
+    assert d["rho1"] is None and d["p_block"] is None and d["flagged"] is False
+
+
+def test_recalibration_finds_overconfident_but_informative_forecaster():
+    from scripts.score_regime_calls import recalibration
+    ten = [True, True, False, True, True, False, True, True, False, True]     # đúng 7/10, tự tin 0,95
+    rows = [_drow(0.95, r) for r in ten + ten]
+    rc = recalibration(rows, "day_type")
+    assert rc["n_fit"] == 10 and rc["n_eval"] == 10
+    assert 0.3 <= rc["lambda"] <= 0.6                     # tối ưu lý thuyết ≈ 0,44
+    b = rc["brier_eval"]
+    assert b["debate"] > b["climatology"]                 # thô: thua climatology vì quá tự tin
+    assert b["recal"] < b["climatology"] and b["recal"] < b["debate"]   # trộn về climatology: có thông tin thật
+
+
+def test_recalibration_noise_forecaster_shrinks_to_climatology():
+    from scripts.score_regime_calls import recalibration
+    rows = [_drow(0.9, i % 2 == 0) for i in range(20)]
+    rc = recalibration(rows, "day_type")
+    assert rc["lambda"] == 0.0
+    assert rc["brier_eval"]["recal"] == pytest.approx(rc["brier_eval"]["climatology"])
+
+
+def test_recalibration_too_few_rows():
+    from scripts.score_regime_calls import recalibration
+    assert recalibration([_drow(0.9, True)] * 3, "day_type")["lambda"] is None
+
+
+def test_window_descriptive_has_dependence_and_recalibration_but_verdict_unchanged(cal, schedule):
+    ds, truth, labels, _ = _world(cal, schedule, RULES.min_days + 5)
+    rep = score([call(d, 0.9 if truth[d] else 0.1) for d in ds], labels, RULES, cal)
+    assert rep["verdict"] == "CÓ GIÁ TRỊ"
+    wd = rep["window_descriptive"]
+    assert wd["dependence"]["day_type"]["n"] == RULES.min_days
+    assert wd["recalibration"]["day_type"]["n_fit"] + wd["recalibration"]["day_type"]["n_eval"] == RULES.min_days
+    out = render(rep)
+    assert "Phụ thuộc theo ngày" in out and "Hiệu chỉnh lại" in out

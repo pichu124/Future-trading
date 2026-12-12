@@ -1145,3 +1145,13 @@ Chỉ backtest. Không paper/live cho tới khi có kết luận dương + kiể
 - Mô tả: 60/159 sự kiện vào thứ Hai — đã kiểm không phải lỗi dữ liệu: đóng thứ Hai − đóng thứ Sáu gồm biến động cuối tuần nên
   dễ vượt ngưỡng tính theo biên độ trong ngày. Thứ Hai TB +3,30 điểm, các thứ khác âm (mô tả, không kiểm định).
 - Không đổi quy tắc, không lập "#15 sửa" (luật 2). Cùng với #7, đảo chiều sau phiên giảm mạnh trên VN30F không có bằng chứng.
+
+## 2026-12-12 — Regime shadow: thêm hai chỉ số MÔ TẢ (phụ thuộc theo ngày, hiệu chỉnh lại) — không đổi luật kết luận
+
+Từ hai bài đọc 12/12 (arXiv 2612.14486 §8: kiểm định coi ngày độc lập lạc quan khi sai số dính cụm; 2612.08019 §5.1: mô hình
+quá tự tin có thể có thông tin mà vẫn thua baseline theo Brier). Chốt hôm nay, TRƯỚC khi có cửa sổ 60 phiên và chưa ai xem
+các số này: (1) ρ₁ của chuỗi (Brier baseline tốt hơn − Brier tranh luận) theo ngày + p lật theo khối 5 ngày; (2) trộn
+tranh luận về climatology, λ chọn nửa đầu cửa sổ, chấm nửa sau. Định nghĩa: `research/regime_shadow.md` §3. Chỉ cửa sổ kết
+luận, chỉ in khi đủ phiên. Luật kết luận 16/11/2026 KHÔNG đổi (vẫn p lật từng ngày); không cộng `n_trials` (vẫn 15); không
+dùng để cứu một kết luận âm. Lưu ý: 60 phiên ⇒ 12 khối ⇒ p theo khối nhỏ nhất ≈ 1/4096, đủ phân giải.
+

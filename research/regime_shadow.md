@@ -223,6 +223,16 @@ không cộng `n_trials`, không đụng gói dữ liệu hay các nhận địn
 - **Hiệu chỉnh** (`debate`, `single`): gộp mọi lớp của cả ba câu hỏi; nhóm xác suất [0; 0,25) · [0,25; 0,40) ·
   [0,40; 0,55) · [0,55; 1]; mỗi nhóm in n, TB xác suất, tần suất thực tế. 60 phiên ⇒ ít mẫu mỗi nhóm, chỉ tham khảo.
 
+Thêm 12/12/2026 (cùng điều kiện: chỉ cửa sổ kết luận, chỉ in khi đủ phiên, không đổi/cứu kết luận, không cộng
+`n_trials`; chốt TRƯỚC khi có cửa sổ 60 phiên):
+- **Phụ thuộc theo ngày** (arXiv 2612.14486 §8): chuỗi d = Brier baseline tốt hơn − Brier `debate`; in ρ₁, ngưỡng 2/√n,
+  p lật từng ngày (= p của luật kết luận) và p lật theo khối 5 ngày. |ρ₁| > ngưỡng ⇒ p của kết luận có thể lạc quan; ghi
+  điều đó cạnh kết luận khi báo cáo, nhưng luật kết luận vẫn dùng p lật từng ngày như đã đăng ký.
+- **Hiệu chỉnh lại** (arXiv 2612.08019 §5.1): p_λ = λ·`debate` + (1−λ)·`climatology`, λ ∈ {0; 0,1; …; 1} chọn trên nửa
+  đầu cửa sổ (Brier nhỏ nhất, hoà ⇒ λ lớn hơn), in Brier nửa sau của p_λ, `debate` thô và hai baseline; kèm λ chọn trên cả
+  cửa sổ (trong mẫu). λ = 0 ⇒ tranh luận không thêm gì so với tần suất nền; 0 < λ < 1 và p_λ < baseline trong khi
+  `debate` thô thua ⇒ có thông tin nhưng quá tự tin — chỉ là gợi ý cho một thí nghiệm MỚI, không đổi kết luận này.
+
 ## 4. Thử đường ống
 
 `python scripts/regime_call.py --payload x.json --dry-run` bỏ chốt giờ và ghi vào `research/regime_calls/dryrun/`. Bản

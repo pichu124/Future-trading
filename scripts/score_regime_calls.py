@@ -15,11 +15,14 @@ CHỈ NGHIÊN CỨU. Luật ĐĂNG KÝ TRƯỚC 16/11/2026 (research/log.md, "Nh
   quả ⇒ không "ngó rồi dừng lúc đẹp"). CÓ GIÁ TRỊ ⇔ Brier tranh luận < CẢ HAI baseline và p sign-flip một phía của
   (Brier baseline tốt hơn − Brier tranh luận) < `p_threshold`.
 - Chỉ số MÔ TẢ chốt 05/12/2026 (arXiv 2612.04972), CHỈ trên cửa sổ kết luận và chỉ in khi cửa sổ đó đủ phiên:
-  "bám phiên trước" (`persistence`) và "hiệu chỉnh" (`calibration`). Không dùng trong kết luận.
+  "bám phiên trước" (`persistence`) và "hiệu chỉnh" (`calibration`); thêm 12/12/2026 (arXiv 2612.14486, 2612.08019):
+  "phụ thuộc theo ngày" (`dependence`: ρ₁ + p lật theo khối) và "hiệu chỉnh lại" (`recalibration`: trộn về
+  climatology, chọn λ nửa đầu, chấm nửa sau). Không dùng trong kết luận.
 """
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from dataclasses import dataclass
 from datetime import date
@@ -37,6 +40,8 @@ from scripts.regime_call import FORECASTERS, QUESTIONS, load_calls   # noqa: E40
 BASELINES = ("climatology", "markov")
 SIGN_FLIP_SIMS = 10_000
 CAL_BINS = (0.0, 0.25, 0.40, 0.55, 1.0)      # nhóm xác suất của bảng hiệu chỉnh: [lo, hi), nhóm cuối gồm cả 1,0
+DEP_BLOCK = 5                                # khối lật dấu của chẩn đoán phụ thuộc (= luật 4 backtest)
+RECAL_GRID = tuple(i / 10 for i in range(11))   # λ của chẩn đoán hiệu chỉnh lại
 
 
 @dataclass(frozen=True)
@@ -238,6 +243,54 @@ def calibration(rows: Sequence[dict], who: str, questions: Sequence[str] = tuple
              "freq": sum(o for _, o in a) / len(a) if a else None} for i, a in enumerate(acc)]
 
 
+def dependence(rows: Sequence[dict], q: str, block: int = DEP_BLOCK) -> dict:
+    """Phụ thuộc theo ngày (CHỈ MÔ TẢ, thêm 12/12/2026 — arXiv 2612.14486 §8, giống luật 4 của backtest): chuỗi
+    d_t = Brier baseline tốt hơn − Brier tranh luận. p kết luận lật dấu TỪNG NGÀY coi d_t độc lập; nếu |ρ₁| > 2/√n thì
+    ngày tốt/xấu dính cụm và p đó lạc quan ⇒ in thêm p lật theo khối `block` ngày. KHÔNG đổi kết luận."""
+    from backtest.validation import block_sign_flip_pvalue, lag1_autocorr
+    n = len(rows)
+    out: dict = {"n": n, "block": block, "best_baseline": None, "rho1": None,
+                 "rho1_threshold": 2 / math.sqrt(n) if n else None, "flagged": False, "p_iid": None, "p_block": None}
+    if not n:
+        return out
+    best = min(BASELINES, key=lambda b: sum(r[q]["brier"][b] for r in rows))
+    diffs = [r[q]["brier"][best] - r[q]["brier"]["debate"] for r in rows]
+    rho = lag1_autocorr(diffs)
+    out.update(best_baseline=best, rho1=rho, p_iid=sign_flip_pvalue(diffs),
+               p_block=block_sign_flip_pvalue(diffs, block, SIGN_FLIP_SIMS) if n >= 3 else None)
+    out["flagged"] = rho is not None and abs(rho) > out["rho1_threshold"]
+    return out
+
+
+def _mix(debate: Mapping[str, float], clim: Mapping[str, float], lam: float) -> dict[str, float]:
+    return {c: lam * debate.get(c, 0.0) + (1 - lam) * clim.get(c, 0.0) for c in set(debate) | set(clim)}
+
+
+def recalibration(rows: Sequence[dict], q: str, grid: Sequence[float] = RECAL_GRID) -> dict:
+    """Hiệu chỉnh lại (CHỈ MÔ TẢ, thêm 12/12/2026 — arXiv 2612.08019 §5.1: mô hình quá tự tin có thể CÓ thông tin mà
+    vẫn thua baseline theo Brier). p_λ = λ·debate + (1−λ)·climatology; chọn λ trên NỬA ĐẦU (Brier nhỏ nhất, hoà ⇒ λ lớn
+    hơn), chấm trên NỬA SAU cùng với debate thô và hai baseline. λ = 0 ⇒ tranh luận không thêm gì so với tần suất nền;
+    0 < λ < 1 và `recal` < baseline ⇒ có tín hiệu nhưng quá tự tin. KHÔNG đổi kết luận, không phải một lần thử."""
+    n = len(rows)
+    h = n // 2
+    out: dict = {"n_fit": h, "n_eval": n - h, "lambda": None, "brier_eval": None, "lambda_full": None}
+    if h < 2:
+        return out
+
+    def mean_brier(sub, lam):
+        return sum(brier(_mix(r[q]["probs"]["debate"], r[q]["probs"]["climatology"], lam), r[q]["outcome"])
+                   for r in sub) / len(sub)
+
+    pick = lambda sub: min(grid, key=lambda lam: (round(mean_brier(sub, lam), 12), -lam))   # noqa: E731
+    lam = pick(rows[:h])
+    ev = rows[h:]
+    out["lambda"] = lam
+    out["lambda_full"] = pick(rows)
+    out["brier_eval"] = {"recal": mean_brier(ev, lam),
+                         **{w: sum(r[q]["brier"][w] for r in ev) / len(ev) for w in ("debate",) + BASELINES}}
+    return out
+
+
 def score(calls: Sequence[Mapping], labels: Mapping[date, Mapping[str, str]], rules: Rules,
           calendar: TradingCalendar) -> dict:
     calls = sorted(calls, key=lambda c: c["trade_date"])
@@ -284,7 +337,9 @@ def score(calls: Sequence[Mapping], labels: Mapping[date, Mapping[str, str]], ru
     window = eligible[:rules.min_days]
     rep["verdict_window"] = {q: _summary(window, q) for q in QUESTIONS}
     rep["window_descriptive"] = {"persistence": {q: persistence(window, q) for q in QUESTIONS},
-                                 "calibration": {who: calibration(window, who) for who in FORECASTERS}}
+                                 "calibration": {who: calibration(window, who) for who in FORECASTERS},
+                                 "dependence": {q: dependence(window, q) for q in QUESTIONS},
+                                 "recalibration": {q: recalibration(window, q) for q in QUESTIONS}}
     w = rep["verdict_window"][rules.primary_question]
     for b in BASELINES:
         if not w["brier"]["debate"] < w["brier"][b]:
@@ -360,6 +415,26 @@ def render(rep: dict) -> str:
             cells = ", ".join(f"[{b['lo']:.2f}–{b['hi']:.2f}) n={b['n']} p̄={f(b['mean_p'])} thực tế={f(b['freq'])}"
                               for b in wd["calibration"][who])
             lines.append(f"  {who}: {cells}")
+        g = lambda x: "—" if x is None else f"{x:.3f}"                  # noqa: E731
+        lines.append(f"Phụ thuộc theo ngày — cửa sổ kết luận (chỉ mô tả, thêm 12/12/2026; d = Brier baseline tốt hơn − "
+                     f"tranh luận; |ρ₁| > 2/√n ⇒ p lật từng ngày lạc quan, xem p theo khối {DEP_BLOCK} ngày):")
+        lines.append("  câu hỏi      n   ρ₁      ngưỡng  p từng ngày  p theo khối")
+        for q in QUESTIONS:
+            dp = wd["dependence"][q]
+            flag = "  ← dính cụm" if dp["flagged"] else ""
+            rho = "—" if dp["rho1"] is None else f"{dp['rho1']:+.2f}"
+            lines.append(f"  {q:<10} {dp['n']:>3}   {rho:>5}   {f(dp['rho1_threshold']):>5}   {g(dp['p_iid']):>10}"
+                         f"  {g(dp['p_block']):>11}{flag}")
+        lines.append("Hiệu chỉnh lại — λ·tranh luận + (1−λ)·climatology, λ chọn nửa đầu, Brier nửa sau (chỉ mô tả, "
+                     "thêm 12/12/2026; λ=0 ⇒ không thêm gì so với tần suất nền):")
+        lines.append("  câu hỏi    n chọn/chấm  λ    λ cả cửa sổ  hiệu chỉnh  tranh luận  climatology  markov")
+        for q in QUESTIONS:
+            rc = wd["recalibration"][q]
+            b = rc["brier_eval"] or {}
+            lam = "—" if rc["lambda"] is None else f"{rc['lambda']:.1f}"
+            lamf = "—" if rc["lambda_full"] is None else f"{rc['lambda_full']:.1f}"
+            lines.append(f"  {q:<10} {rc['n_fit']:>4}/{rc['n_eval']:<6} {lam:>4} {lamf:>11}  {g(b.get('recal')):>10}"
+                         f"  {g(b.get('debate')):>10}  {g(b.get('climatology')):>11}  {g(b.get('markov')):>6}")
     lines.append(f"KẾT LUẬN: {rep['verdict']}" + (" — " + "; ".join(rep["reasons"]) if rep["reasons"] else ""))
     return "\n".join(lines)
 

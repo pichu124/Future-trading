@@ -1,5 +1,16 @@
 # Tiến độ
 
+## 2026-12-12 — Regime shadow: chẩn đoán phụ thuộc theo ngày + hiệu chỉnh lại (chỉ mô tả) — chỗ hở 2/3
+
+- `scripts/score_regime_calls.py`: `dependence` (ρ₁ của chuỗi Brier baseline tốt hơn − tranh luận, ngưỡng 2/√n, p lật
+  từng ngày và theo khối 5 ngày — dùng lại `backtest.validation`) và `recalibration` (λ·tranh luận + (1−λ)·climatology,
+  λ chọn nửa đầu cửa sổ, Brier nửa sau). Vào `window_descriptive`: chỉ cửa sổ kết luận, chỉ in khi đủ 60 phiên.
+- Luật kết luận 16/11/2026 KHÔNG đổi; `n_trials` giữ 15. Định nghĩa: `research/regime_shadow.md` §3; nhật ký:
+  `research/log.md` 12/12.
+- Test: `tests/test_score_regime_calls.py` (+6).
+- Rủi ro / giả định: nửa chọn λ chỉ 30 phiên ⇒ λ nhiễu; trộn tuyến tính về climatology chỉ là một cách hiệu chỉnh (không
+  thử cách khác để khỏi chọn cách đẹp nhất). Khối 5 ngày cố định theo luật 4 backtest, không dò khối.
+
 ## 2026-12-12 — Kiểm dữ liệu bị nguồn sửa ngược (scripts/audit_revisions.py) — chỗ hở 1/3
 
 - Bài học arXiv 2612.08019 §5.2: bảng lịch sử tải lại có thể đã bị nguồn ghi đè ⇒ backtest dùng số khác cái bot thấy
