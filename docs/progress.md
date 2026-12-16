@@ -1693,3 +1693,42 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
   - giá tham chiếu dự phòng = đóng cửa phiên trước, giả định bằng giá thanh toán của sở (đúng ở 1 ngày đối chiếu);
   - tắt QuickEdit chỉ có tác dụng khi chạy trong cửa sổ console; vẫn nên không bấm vào cửa sổ recorder;
   - ngày đáo hạn / roll: giá tham chiếu tra theo HĐ giao dịch của ngày (`contracts.trading_contract`), chưa thử trên ngày roll thật.
+
+## 16/12/2026 — Recorder: gộp/đọc tick cả ngày hết RAM (MemoryError)
+- Sự cố: 15:00 ngày 16/12, `compact_day` (lúc `recorder.close()`) và `validate_day` (`load_ticks`) đều MemoryError trên laptop
+  (Python 3.13.5 64-bit, 15,4 GB RAM). Feed KHÔNG chết; 1.504.238 tick trong 3.218 part vẫn còn nguyên trên đĩa.
+  - Nguyên nhân: bản cũ dựng một dict Python cho mỗi dòng (`to_pylist`), rồi tập `seen`, rồi sort Python ⇒ ≈ 1 KB/tick.
+  - Tái hiện với ngày giả 1,5 triệu tick / 3.218 part: gộp +1,95 GB, nạp +1,7 GB, kiểm định +1,7 GB.
+  - Lúc 15:00 máy chỉ còn < 2 GB bộ nhớ cam kết trống ⇒ ứng dụng khác (hoặc chính recorder) đang chiếm phần lớn RAM.
+- Sửa `recorder/tick_recorder.py`:
+  - `_read_table`: đọc mọi file thành bảng Arrow. Khử trùng (session, rx_seq), bản thấy TRƯỚC thắng, và sắp
+    (ts, recv_ts, session, rx_seq) bằng numpy `lexsort`, `session` đổi thành mã nguyên cùng thứ tự.
+  - Khoá có null (file lạ) ⇒ đường lui thuần Arrow (`group_by` + `sort_indices`).
+  - `compact_day` ghi thẳng bảng, không qua đối tượng Python.
+  - `load_ticks(day_dir, symbol=None)`: lọc HĐ trên bảng trước khi dựng Tick. Dựng theo lô 65.536 dòng; cột ít giá trị
+    (symbol, source, giá, KL) dùng chung một đối tượng cho mỗi giá trị (≈ −25 % RAM/Tick).
+  - Có `assert` thứ tự trường Tick khớp `_TICK_FIELDS`. Thêm `day_symbols()`.
+- Đo lại cùng dữ liệu giả (peak RSS tăng thêm):
+
+  | Bước | Trước | Sau | Thời gian |
+  |---|---|---|---|
+  | Gộp | 1,95 GB | 0,66 GB | 18 s → 6,5 s |
+  | Nạp | 1,7 GB | 0,72 GB | |
+  | Kiểm định | 1,7 GB | 0,74–0,76 GB | |
+
+  File gộp 1,5 triệu dòng giống hệt bản cũ từng dòng.
+- `monitoring/procmem.py` (mới, không thêm thư viện): RAM tiến trình + RAM/commit còn trống của máy.
+  - Windows: ctypes `K32GetProcessMemoryInfo` / `GlobalMemoryStatusEx`; Linux: `resource` + `/proc`.
+  - Lỗi ⇒ `{}`, không bao giờ văng.
+  - `record_today.py` ghi "bộ nhớ trước khi gộp: …" và thêm bộ nhớ vào dòng `recorder: {...}` cuối ngày ⇒ biết recorder có tự
+    phình trong ngày không.
+- Test viết trước:
+  - `tests/test_recorder_memory.py` (12): y hệt thuật toán cũ trên dữ liệu lộn xộn (bản gộp + part chồng lấn, ts trùng,
+    None, khoá trùng khác nội dung); lọc HĐ; RAM Python/dòng; hai đường numpy/Arrow cho cùng kết quả; khoá null không sập.
+  - `tests/test_procmem.py` (3).
+  - `python -m pytest`: 2241 passed.
+- Cần làm trên laptop: pull, gộp lại và kiểm định lại 16/12 (cả hai idempotent).
+- Rủi ro / giả định còn lại:
+  - nhánh Windows của `procmem` chưa chạy thật (chỉ thử là được bọc lỗi);
+  - kiểm định vẫn dựng Tick cho cả ngày (≈ 230 B/tick + bảng Arrow) — ngày 3 triệu tick ≈ 1,5 GB;
+  - nếu máy vẫn cạn RAM lúc 15:00 thì phải tìm ứng dụng đang chiếm (xem dòng bộ nhớ trong log).

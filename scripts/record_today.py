@@ -36,6 +36,7 @@ from core import contracts  # noqa: E402
 from core.calendar import TradingCalendar  # noqa: E402
 from core.clock import MarketClock, SessionState  # noqa: E402
 from feeds.base import DataFeed  # noqa: E402
+from monitoring.procmem import memory_summary  # noqa: E402
 from monitoring.stall import StallDetector, stall_message  # noqa: E402
 from monitoring.telegram import notify  # noqa: E402
 from recorder.tick_recorder import TickRecorder  # noqa: E402
@@ -147,13 +148,14 @@ async def record_session(feed: DataFeed, recorder: TickRecorder, mclock: MarketC
         if not feed_task.done():
             feed_task.cancel()
         await asyncio.gather(feed_task, return_exceptions=True)
+        log.info("bộ nhớ trước khi gộp: %s", memory_summary())
         try:
             await recorder.close()
         except Exception:
             log.exception("recorder: flush/gộp cuối ngày thất bại — part đã ghi vẫn còn trên đĩa")
             code = code or 1
         await asyncio.gather(flusher, *alerts, return_exceptions=True)
-        log.info("recorder: %s", recorder.stats())
+        log.info("recorder: %s; bộ nhớ: %s", recorder.stats(), memory_summary())
     return code
 
 
