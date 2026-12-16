@@ -36,6 +36,11 @@ def _free_bytes(path: Path) -> int:
     return shutil.disk_usage(p).free
 
 
+def _root_exists(p: Path) -> bool:
+    """Ổ/gốc của đường dẫn có không (Windows: "G:\\" mất khi Google Drive for desktop không chạy)."""
+    return Path(p.anchor).exists() if p.anchor else True
+
+
 def _skip(name: str) -> bool:
     return ".tmp" in name or name.startswith("~")
 
@@ -86,6 +91,9 @@ def backup_tree(src: Path | str, dst: Path | str, *, min_free_bytes: int = 0) ->
         raise ValueError(f"thư mục sao lưu phải là đường dẫn tuyệt đối: {dst}")
     if not src.is_dir():
         raise FileNotFoundError(f"không có thư mục nguồn {src}")
+    if not _root_exists(dst):                               # 16/12/2026: G: mất ⇒ disk_usage báo WinError 3 khó hiểu
+        raise FileNotFoundError(f"ổ đích {dst.anchor} không có — Google Drive for desktop chưa chạy/chưa đăng nhập? "
+                                f"(đích {dst}); lần chạy sau sẽ chép bù")
     rs, rd = src.resolve(), dst.resolve()
     if rs == rd or _inside(rd, rs) or _inside(rs, rd):
         raise ValueError(f"thư mục sao lưu {dst} trùng hoặc lồng với nguồn {src}")

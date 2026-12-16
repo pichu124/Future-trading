@@ -151,3 +151,13 @@ def test_run_backup_reports_not_enough_space(tree, monkeypatch):
     monkeypatch.setattr(B, "_free_bytes", lambda p: 0)
     why = B.run_backup(src, dst, min_free_gb=5)
     assert why and "dung lượng" in why
+
+
+def test_missing_destination_drive_is_reported_clearly(tree, monkeypatch):
+    """16/12/2026: ổ G: (Google Drive for desktop) không có ⇒ trước đây chỉ báo "[WinError 3] The system cannot find the
+    path specified" (từ shutil.disk_usage), không rõ đường dẫn nào. Nay báo rõ ổ đích và không chép gì."""
+    src, dst = tree
+    monkeypatch.setattr(B, "_root_exists", lambda p: False)
+    msg = B.run_backup(src, dst)
+    assert msg is not None and "Google Drive" in msg and str(dst) in msg
+    assert not dst.exists()

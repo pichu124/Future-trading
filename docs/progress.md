@@ -1737,3 +1737,7 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
   Đã chạy thật trên laptop: số liệu khớp `Win32_PerfFormattedData_PerfOS_Memory`. Gộp lại 16/12 trên laptop (commit trống
   ~2,5 GB): 1.504.238 dòng, không lỗi. Trước khi live: tìm thủ phạm (số handle theo tiến trình / poolmon) — máy cạn commit làm
   tiến trình bot khựng hoặc MemoryError giữa phiên.
+- 16/12 15:30 "sao lưu lỗi: FileNotFoundError [WinError 3]": Google Drive for desktop trên laptop hỏng/không mở lại được
+  (rất có thể do máy cạn commit) ⇒ ổ G: mất ⇒ `shutil.disk_usage("G:\\")` báo lỗi khó hiểu. `utils/backup.py` nay kiểm ổ đích
+  trước và báo rõ "ổ đích G:\ không có — Google Drive for desktop chưa chạy…" (test `test_missing_destination_drive_is_reported_clearly`).
+  Không chép gì khi ổ mất; lần chạy sau chép bù. `python -m pytest`: 2242 passed.
