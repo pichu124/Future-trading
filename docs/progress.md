@@ -1723,7 +1723,7 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
   - `record_today.py` ghi "bộ nhớ trước khi gộp: …" và thêm bộ nhớ vào dòng `recorder: {...}` cuối ngày ⇒ biết recorder có tự
     phình trong ngày không.
 - Test viết trước:
-  - `tests/test_recorder_memory.py` (12): y hệt thuật toán cũ trên dữ liệu lộn xộn (bản gộp + part chồng lấn, ts trùng,
+  - `tests/test_recorder_memory.py` (11): y hệt thuật toán cũ trên dữ liệu lộn xộn (bản gộp + part chồng lấn, ts trùng,
     None, khoá trùng khác nội dung); lọc HĐ; RAM Python/dòng; hai đường numpy/Arrow cho cùng kết quả; khoá null không sập.
   - `tests/test_procmem.py` (3).
   - `python -m pytest`: 2241 passed.
