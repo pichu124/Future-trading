@@ -1732,3 +1732,8 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
   - nhánh Windows của `procmem` chưa chạy thật (chỉ thử là được bọc lỗi);
   - kiểm định vẫn dựng Tick cho cả ngày (≈ 230 B/tick + bảng Arrow) — ngày 3 triệu tick ≈ 1,5 GB;
   - nếu máy vẫn cạn RAM lúc 15:00 thì phải tìm ứng dụng đang chiếm (xem dòng bộ nhớ trong log).
+- Bổ sung cùng ngày: laptop có paged pool nhân **26,6 GB**, non-paged 2,5 GB, commit 44,2/46,7 GB, RAM trống ~0,9 GB
+  ⇒ driver hoặc tiến trình rò rỉ handle, không phải recorder. `procmem` (Windows) thêm `kernel_paged_mb`, `kernel_nonpaged_mb`,
+  `sys_commit_mb`, `sys_commit_limit_mb`, `sys_handles`, `proc_handles` vào log cuối ngày để theo dõi rò rỉ theo ngày.
+  Chưa chạy thật trên Windows. Trước khi live: tìm thủ phạm (số handle theo tiến trình / poolmon) — máy cạn commit làm
+  tiến trình bot khựng hoặc MemoryError giữa phiên.
