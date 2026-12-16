@@ -1741,3 +1741,6 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
   (rất có thể do máy cạn commit) ⇒ ổ G: mất ⇒ `shutil.disk_usage("G:\\")` báo lỗi khó hiểu. `utils/backup.py` nay kiểm ổ đích
   trước và báo rõ "ổ đích G:\ không có — Google Drive for desktop chưa chạy…" (test `test_missing_destination_drive_is_reported_clearly`).
   Không chép gì khi ổ mất; lần chạy sau chép bù. `python -m pytest`: 2242 passed.
+- Mốc sau khởi động lại laptop (16/12 tối): paged pool 856 MB, non-paged 764 MB, commit 10,5/31,6 GB, RAM trống 5,6 GB,
+  135.718 handle. Trước khởi động lại (máy chạy từ 02/12, 14 ngày): paged 26,6 GB ⇒ rò rỉ ≈ 1,8 GB/ngày. Sao lưu bù sang
+  Google Drive: OK. Theo dõi dòng "bộ nhớ trước khi gộp" trong log recorder mỗi ngày để đo tốc độ rò rỉ.
