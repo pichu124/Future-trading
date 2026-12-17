@@ -16,7 +16,8 @@ Nhánh `claude/ssi-bar-archive` (chỉ dữ liệu, không code):
 
 Nhánh `claude/regime-shadow-calls`: `research/regime_calls/YYYY-MM-DD.json` — mỗi sáng lưu NGUYÊN VĂN gói dữ liệu
 trước giờ mở (`inputs.data_pack`: OHLC 10 phiên, basis, khối ngoại, tin 15:00 D-1→sáng, thế giới qua đêm, tin
-cafef/vnexpress/MarketWatch) cùng nhận định. Đây là bản lưu tin buổi tối/sáng.
+cafef/vnexpress/MarketWatch) cùng nhận định. Đây là bản lưu tin buổi tối/sáng. Từ 18/12/2026 (gói v2) có thêm tự doanh
+VN30F1M 10 phiên (DNSE); bản thô nguyên văn của số đó nằm ở `dnse_prop/` nhánh lưu trữ.
 
 ## B. Trên máy chạy bot (laptop) — `paths.data_dir`
 
