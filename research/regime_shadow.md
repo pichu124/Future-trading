@@ -57,6 +57,8 @@ nhận định. Khác `0` ⇒ kết thúc ngay, không làm gì thêm.
 
 **Gói dữ liệu đã CHỐT ngày 19/11/2026** (research/log.md): không thêm/bớt/đổi nguồn cho tới khi có kết luận 60 phiên
 tính từ 20/11/2026. Nguồn hỏng một ngày ⇒ ghi vào `inputs.missing`, không thay nguồn khác.
+**Ngoại lệ duy nhất — gói v2 từ phiên 18/12/2026** (người dùng quyết 17/12/2026, research/log.md): thêm mục 5c (tự doanh
+DNSE). 19 phiên 20/11→17/12 dùng gói v1. Luật kết luận và cửa sổ 60 phiên KHÔNG đổi; khi báo kết luận ghi rõ hai giai đoạn.
 
 Ký hiệu: D0 = hôm nay, D-1 = phiên giao dịch liền trước (lấy từ dữ liệu, đừng tự trừ 1 ngày lịch). Công thức đã kiểm
 bằng gọi thử ngày 16/11/2026 (trong phiên — hành vi lúc sáng sớm chưa kiểm, nên luôn tự lọc theo ngày):
@@ -93,7 +95,19 @@ bằng gọi thử ngày 16/11/2026 (trong phiên — hành vi lúc sáng sớm 
    phiên từ D0, in: vị thế ròng ước tính từng HĐ (Σ mua − bán từ phiên niêm yết, cách của vnstock-dashboard; nguồn
    KHÔNG có OI), ròng 5 phiên gần nhất, tổng mọi HĐ và tổng không tính HĐ đáo hạn hôm nay. Quanh ngày đáo hạn đọc cả hai
    tháng: khối ngoại chuyển vị thế sang tháng sau (17/11/2026: F2611 ròng −1.538 nhưng F2612 +1.150). Script in
-   "CẢNH BÁO … còn trang" ⇒ tải tiếp trang rồi chạy lại. OI và tự doanh không có ⇒ ghi vào `inputs.missing`.
+   "CẢNH BÁO … còn trang" ⇒ tải tiếp trang rồi chạy lại. OI không có ⇒ ghi vào `inputs.missing`. Script in "N phiên
+   khối ngoại không giao dịch (… sai số tối đa ±X HĐ)" ⇒ KHÔNG phải thiếu dữ liệu (SSI bỏ trường khi khối ngoại không
+   giao dịch, kiểm 17/12/2026); chỉ "phiên thiếu số khối ngoại" mới ghi vào `inputs.missing`.
+5c. **Tự doanh trên phái sinh (DNSE, từ 18/12/2026 — gói v2):**
+   `mcp__DNSE_MCP__price_get_derivative_net_transaction` với `contract_type:"VN30F1M"`,
+   `transaction_statistic_type:"proprietary_trading"`, gọi hai lần `statistic_type:"volume"` và `"value"`;
+   `investor_id` = id production ghi trong prompt của tác vụ hẹn giờ ("me" hay id Sandbox ⇒ lỗi xác thực).
+   **KHÔNG ghi investor_id vào gói dữ liệu, file hay commit.** Kết quả: chuỗi `x` (ngày) và ba chuỗi `y` (mua, bán, ròng) —
+   kiểm cùng độ dài và mua − bán = ròng. Đưa vào gói 10 phiên gần nhất trước D0 (KL ròng + giá trị ròng tỷ đồng) và tổng
+   5 phiên. Ngày cuối của `x` phải là D-1 (đã kiểm 17/12/2026 lúc 08:07: có phiên 16/12; lúc 15:55 ngày D thì chưa có
+   phiên D) ⇒ chưa có D-1 thì ghi "tự doanh D-1 chưa cập nhật" vào `inputs.missing` và vẫn đưa các phiên trước. Ngày
+   đáo hạn: DNSE vẫn gắn "VN30F1M" cho HĐ đáo hạn tới hết phiên đó ⇒ ghi rõ chuỗi là của HĐ nào. Chỉ đọc; không gọi
+   tool strategy_* / lệnh / tài khoản.
 6. `mcp__SSI_MCP__marketdata_list_foreign_currency_converter {"bank":"VCB","range":"1w"}` — dòng
    `currency_name = "VCB_VND-USD"` (kết quả xếp ngày TĂNG dần, các cặp tiền xáo trộn, có thể có cả dòng D0): lấy
    dòng mới nhất và dòng liền trước; ghi rõ ngày của số đang dùng.
@@ -124,7 +138,8 @@ bằng gọi thử ngày 16/11/2026 (trong phiên — hành vi lúc sáng sớm 
 Cạm bẫy đã gặp: SSI trả mảng RỖNG kèm `status: ok` khi tham số không hợp (kiểm số dòng); `range:"1d"` không kèm ngày
 vào thứ Hai trả rỗng; Finhay `get_index_history` có đỉnh/đáy sai và trả cả dòng hôm nay dở dang ⇒ không dùng;
 DNSE `price_get_history` không nhận mã phái sinh; DNSE `price_get_derivatives` dừng ở 27/10 rồi trả số 0; các tool khối
-ngoại phái sinh của DNSE cần đăng nhập. Mỗi lần chạy kiểm lại ngày/`updated_at` của dữ liệu trước khi tin.
+ngoại/tự doanh phái sinh của DNSE cần `investor_id` production khớp phiên đăng nhập (mục 5c; khối ngoại phái sinh vẫn lấy
+từ SSI ở mục 5b, không đổi). Mỗi lần chạy kiểm lại ngày/`updated_at` của dữ liệu trước khi tin.
 
 Bước này không quá ~12 phút. Nên giao cả bước cho MỘT agent phụ (kết quả các tool rất dài) và chỉ nhận về gói dữ
 liệu. Viết gói dữ liệu thành MỘT khối văn bản (số liệu + ngày của từng số + những gì thiếu) để

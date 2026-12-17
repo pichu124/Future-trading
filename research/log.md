@@ -429,3 +429,19 @@ chạy được trên cloud; chế độ nến bi quan hơn tick ~0,2 điểm/l�
   `inputs.missing` của ngày đó và chạy tiếp, KHÔNG thay nguồn khác và KHÔNG dời mốc. Ý tưởng nguồn mới (OI, tự doanh…)
   ghi lại để dùng cho thí nghiệm SAU, không chen vào thí nghiệm đang chạy.
 
+
+## 2026-12-17 — Regime shadow: gói dữ liệu v2 (thêm tự doanh DNSE) — người dùng quyết; không đổi luật kết luận
+- Người dùng yêu cầu 17/12/2026 bổ sung dữ liệu tự doanh vào gói buổi sáng, dù gói đã chốt 19/11 tới kết luận 60 phiên.
+  Đây là thay đổi gói giữa cửa sổ, ghi lại để báo cáo trung thực:
+  - v1 = 19 phiên 20/11 → 17/12/2026; v2 = từ phiên 18/12/2026 (mục 5c `research/regime_shadow.md`: DNSE
+    `price_get_derivative_net_transaction` VN30F1M, tự doanh, KL + giá trị, 10 phiên gần nhất trước D0).
+  - Luật kết luận, ngưỡng và cửa sổ 60 phiên tính từ 20/11 KHÔNG đổi. Thêm thông tin vào gói áp dụng cho cả `single` lẫn
+    `debate`, nên không thiên vị so sánh giữa hai cách. Khi báo kết luận: in thêm (mô tả, không dùng để đổi/cứu kết luận)
+    Brier của từng giai đoạn v1/v2 và ghi rõ gói đã đổi giữa chừng.
+  - Không cộng `n_trials` (không phải lần thử chiến lược).
+- Kiểm nguồn trước khi thêm: 17/12/2026 08:07 DNSE đã có phiên 16/12 (ròng +723 HĐ); lúc 15:55 ngày 16/12 chưa có phiên
+  16/12 ⇒ số D-1 có trước giờ chạy 07:50. investor_id chỉ nằm trong prompt tác vụ hẹn giờ, không ghi vào file.
+- Cùng ngày, sửa cách đọc khối ngoại thiếu ở `scripts/foreign_futures_position.py`: 325/325 dòng SSI CÓ trường khối ngoại
+  đều có mua hoặc bán > 0 ⇒ SSI bỏ trường khi khối ngoại không giao dịch. 6 phiên "thiếu" (F2612: 21/04, 22/04, 09/06;
+  F2706: 21/10, 23/10, 04/11) đều KL khớp cả phiên 3–18 HĐ ⇒ in "khối ngoại không giao dịch" kèm sai số tối đa (±40 và
+  ±30 HĐ). Số vị thế KHÔNG đổi (vốn đã tính 0); chỉ không còn bị ghi là thiếu dữ liệu.
