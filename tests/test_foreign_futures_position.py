@@ -4,7 +4,9 @@ Cách tính giống `vnstock_futures_foreign_view.py` của vnstock-dashboard: v
 khối ngoại từ phiên niêm yết; nguồn SSI `marketdata_list_daily_stock_infor` theo mã KRX (nguồn không có OI).
 - Mỗi ngày SSI trả 2 dòng giống nhau ⇒ chỉ giữ dòng có `close_raw` ≠ "0".
 - Chỉ dùng phiên TRƯỚC ngày D0 (dòng ngày ≥ D0 bị bỏ — không nhìn trước).
-- Dòng thiếu trường khối ngoại ⇒ tính 0 và đếm "thiếu".
+- Dòng thiếu trường khối ngoại ⇒ tính 0. Có `total_match_volume` ⇒ "khối ngoại không giao dịch" (kiểm 17/12/2026: 325/325
+  dòng CÓ trường đều có mua hoặc bán > 0 ⇒ SSI bỏ trường khi = 0), kèm sai số tối đa = Σ KL khớp các phiên đó;
+  không có cả KL khớp ⇒ đếm "thiếu".
 - HĐ đáo hạn ĐÚNG D0 ⇒ đánh dấu (vị thế tự đóng cuối phiên); in tổng có và không có HĐ đó.
 - Một mã trả đúng bội số `page_size` dòng ⇒ cảnh báo có thể còn trang (lịch sử chưa đủ).
 - `--plan`: mã KRX của mọi HĐ đang lưu hành ở D0 + toDate = phiên liền trước.
@@ -17,8 +19,10 @@ import pytest
 from scripts.foreign_futures_position import compute, main, plan, render
 
 
-def row(sym, d, buy, sell, raw=True, foreign=True):
+def row(sym, d, buy, sell, raw=True, foreign=True, vol=None):
     r = {"symbol": sym, "trading_date": d.strftime("%d/%m/%Y"), "close": "1800", "close_raw": "1800" if raw else "0"}
+    if vol is not None:
+        r["total_match_volume"] = str(vol)
     if foreign:
         r.update(foreign_buy_volume_total=str(buy), foreign_sell_volume_total=str(sell))
     return r
@@ -93,3 +97,19 @@ def test_cli(tmp_path, capsys, cal, monkeypatch):
     assert "VN30F2612" in capsys.readouterr().out
     assert main(["--plan", "--date", "2026-11-20"]) == 0
     assert "41I1H1000 1y 19/11/2026" in capsys.readouterr().out
+
+
+def test_absent_foreign_fields_with_volume_mean_no_foreign_trades(tmp_path, cal):
+    """SSI bỏ trường khối ngoại khi khối ngoại không giao dịch ⇒ không phải 'thiếu số'; báo kèm sai số tối đa."""
+    f = raw(tmp_path, "a.json", [
+        row("41I1GC000", date(2026, 11, 18), 10, 30, vol=500),
+        row("41I1GC000", date(2026, 11, 17), 0, 0, foreign=False, vol=18),
+        row("41I1GC000", date(2026, 11, 16), 0, 0, foreign=False, vol=5),
+        row("41I1GC000", date(2026, 11, 13), 0, 0, foreign=False),          # không có cả KL ⇒ thiếu thật
+    ])
+    (c,) = compute([f], D0, cal)
+    assert c["position"] == -20 and c["sessions"] == 4
+    assert c["no_foreign"] == 2 and c["no_foreign_volume"] == 23 and c["missing"] == 1
+    text = render([c], D0)
+    assert "2 phiên khối ngoại không giao dịch (SSI bỏ trường khi = 0; tính 0, sai số tối đa ±23 HĐ" in text
+    assert "1 phiên thiếu số khối ngoại" in text

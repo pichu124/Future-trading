@@ -2,7 +2,8 @@
 
 Cách tính giống `vnstock_futures_foreign_view.py` (vnstock-dashboard): vị thế ròng một HĐ = Σ (KL mua − KL bán) của khối
 ngoại từ phiên niêm yết. Nguồn: SSI `marketdata_list_daily_stock_infor` theo mã KRX — nguồn KHÔNG có OI, nên đây là ước
-tính, đúng khi không thiếu phiên và khối ngoại bắt đầu từ 0 lúc niêm yết. Đối chiếu 19/11/2026: VN30F2612 từ SSI riêng
+tính, đúng khi không thiếu phiên và khối ngoại bắt đầu từ 0 lúc niêm yết. Dòng không có trường khối ngoại nhưng có KL khớp
+= khối ngoại không giao dịch (SSI bỏ trường khi = 0), không phải thiếu số. Đối chiếu 19/11/2026: VN30F2612 từ SSI riêng
 (147 phiên) = +1.642, khớp seed dashboard + SSI.
 
     python scripts/foreign_futures_position.py --plan --date 2026-11-20      # mã cần tải (mỗi mã: range 1y, pageSize 200)
@@ -47,7 +48,8 @@ def compute(files: Iterable[Path], d0: date, calendar: TradingCalendar, page_siz
         name = contracts.symbol_contract(r.get("symbol"))
         if not name:
             continue
-        c = per.setdefault(name, {"contract": name, "days": {}, "missing_days": set(), "truncated": False})
+        c = per.setdefault(name, {"contract": name, "days": {}, "missing_days": set(), "no_foreign_days": {},
+                                  "truncated": False})
         if counts[r.get("symbol")] % page_size == 0:
             c["truncated"] = True
         if str(r.get("close_raw")) == "0":
@@ -57,7 +59,13 @@ def compute(files: Iterable[Path], d0: date, calendar: TradingCalendar, page_siz
             continue
         if "foreign_buy_volume_total" not in r:
             c["days"][d] = 0
-            c["missing_days"].add(d)
+            # SSI bỏ hẳn trường khối ngoại khi khối ngoại không giao dịch phiên đó (kiểm 17/12/2026: 325/325 dòng CÓ
+            # trường đều có mua hoặc bán > 0). Có KL khớp ⇒ coi là 0, sai số tối đa = KL khớp; không có ⇒ thiếu thật.
+            vol = r.get("total_match_volume")
+            if vol not in (None, ""):
+                c["no_foreign_days"][d] = int(float(vol))
+            else:
+                c["missing_days"].add(d)
             continue
         c["days"][d] = int(float(r["foreign_buy_volume_total"])) - int(float(r.get("foreign_sell_volume_total") or 0))
     out = []
@@ -67,7 +75,8 @@ def compute(files: Iterable[Path], d0: date, calendar: TradingCalendar, page_siz
         if not days:
             continue
         out.append({"contract": name, "position": sum(c["days"].values()), "sessions": len(days),
-                    "missing": len(c["missing_days"]), "first": days[0], "last": days[-1],
+                    "missing": len(c["missing_days"]), "no_foreign": len(c["no_foreign_days"]),
+                    "no_foreign_volume": sum(c["no_foreign_days"].values()), "first": days[0], "last": days[-1],
                     "recent": [(d, c["days"][d]) for d in days[-5:]],
                     "expires_today": contracts.contract_expiry(name, calendar) == d0,
                     "maybe_truncated": c["truncated"]})
@@ -85,6 +94,10 @@ def render(cs: Sequence[dict], d0: date) -> str:
         flags = []
         if c["expires_today"]:
             flags.append("đáo hạn hôm nay — vị thế tự đóng cuối phiên")
+        if c.get("no_foreign"):
+            bound = f"{c['no_foreign_volume']:,}".replace(",", ".")
+            flags.append(f"{c['no_foreign']} phiên khối ngoại không giao dịch (SSI bỏ trường khi = 0; tính 0, sai số tối đa "
+                         f"±{bound} HĐ = tổng KL khớp các phiên đó)")
         if c["missing"]:
             flags.append(f"{c['missing']} phiên thiếu số khối ngoại")
         if c["maybe_truncated"]:
