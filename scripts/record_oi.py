@@ -62,11 +62,10 @@ def run(now: datetime, cal: TradingCalendar, *, recorder: Callable[[datetime], O
 
 
 def main(argv=None) -> int:
-    from core import contracts
     from core.clock import MarketClock, to_vn
     from core.settings import REPO_ROOT, load_settings
     from monitoring.telegram import notify as tg_notify
-    from recorder.open_interest import daily_oi, record
+    from recorder.open_interest import daily_oi, expected_symbols, record
     from scripts.download_history import HistoryClient
 
     ap = argparse.ArgumentParser(description="Chụp OI buổi sáng (dự phòng cho task 15:30)")
@@ -98,12 +97,9 @@ def main(argv=None) -> int:
     client = HistoryClient(key, secret)
     data_dir = settings.path("paths.data_dir")
 
-    def symbols_for(d: date) -> list:
-        return [contracts.krx_symbol(*contracts.contract_ym(n)) for n in contracts.listed_contracts(d, cal).values()]
-
     return run(now, cal, recorder=lambda at: record(client.get, data_dir, at.date(), cal, at.replace(tzinfo=None)),
-               loader=lambda: daily_oi(data_dir, cal, close), symbols_for=symbols_for, notify=notify,
-               notify_ok=args.notify_ok)
+               loader=lambda: daily_oi(data_dir, cal, close), symbols_for=lambda d: expected_symbols(d, cal),
+               notify=notify, notify_ok=args.notify_ok)
 
 
 if __name__ == "__main__":

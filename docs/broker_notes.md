@@ -200,6 +200,9 @@ Còn ❓ trên dây — downloader **tự kiểm, không đoán** (sai ⇒ báo 
     theo phiên, `check_session` báo thiếu / lệch. ✅ Bản 08:00 sáng D+1 bằng bản 15:25 ngày D (kiểm 14/12/2026 trên
     laptop: phiên 11/12 có 3 lần chụp, cả 4 HĐ trùng nhau — F2612 30.556, F2701 3.168, F2703 352, F2706 169). Vẫn để
     `check_session` báo lệch nếu có ngày khác đi.
+    Ngày đáo hạn (kiểm 17–18/12/2026): secdef cập nhật MUỘN (lúc 15:30 vẫn `time` 08:00; F2612 `time` 16:14:08) và HĐ đáo
+    hạn trả `openInterestQuantity` = null ⇒ không có OI cuối phiên đáo hạn của HĐ đó (`expected_symbols` bỏ qua). HĐ mới
+    niêm yết phiên đầu cũng trả null (F2702 sáng 18/12) ⇒ `snapshot` bỏ qua, không báo lỗi.
   - **Tự doanh phái sinh**: Open API KHÔNG có endpoint (sitemap developers.dnse.com.vn 11/12/2026: chỉ có
     `GET /price/:symbol/foreign-trading` cho khối ngoại). Chỉ connector DNSE MCP có (`price_get_derivative_net_transaction`
     / `_cumulative`, `transaction_statistic_type=proprietary_trading`) ⇒ chỉ dùng cho research, không vào bot.

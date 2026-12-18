@@ -242,3 +242,18 @@ def test_check_session_missing_and_conflict():
     assert any("VN30F2612" in x and "lệch" in x for x in probs)
     rows[0]["conflict"] = False
     assert OI.check_session(rows, p, ["41I1GC000"]) == []
+
+
+# ------------------------------------------------------ expected_symbols ----
+# Kiểm thật 18/12/2026: secdef VN30F2612 (đáo hạn 17/12) cập nhật lúc 16:14 ngày đáo hạn với openInterestQuantity = None
+# (đã thanh toán), lúc 15:30 vẫn là bản 08:00 ⇒ OI cuối phiên đáo hạn của HĐ đáo hạn không bao giờ chụp được.
+
+def test_expected_symbols_skip_contract_expiring_that_session():
+    got = OI.expected_symbols(date(2026, 12, 17), CAL)
+    krx = lambda n: contracts.krx_symbol(*contracts.contract_ym(n))
+    assert got == [krx("VN30F2701"), krx("VN30F2703"), krx("VN30F2706")]
+
+
+def test_expected_symbols_normal_day_is_every_listed_contract():
+    want = [contracts.krx_symbol(*contracts.contract_ym(n)) for n in contracts.listed_contracts(D, CAL).values()]
+    assert OI.expected_symbols(D, CAL) == want

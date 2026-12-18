@@ -187,6 +187,16 @@ def daily_oi(data_dir: Path | str, calendar: TradingCalendar, close: time) -> li
     return sorted(out.values(), key=lambda r: (r["session"], r["symbol"]))
 
 
+def expected_symbols(session: date, calendar: TradingCalendar) -> list[str]:
+    """Mã KRX phải có OI cuối phiên `session`: mọi HĐ niêm yết, TRỪ HĐ đáo hạn đúng phiên đó.
+
+    Kiểm thật 18/12/2026: secdef VN30F2612 (đáo hạn 17/12) cập nhật lúc 16:14 ngày đáo hạn với
+    `openInterestQuantity` = None (đã thanh toán); lúc 15:30 vẫn là bản 08:00 ⇒ không có OI cuối phiên đáo hạn để chụp.
+    """
+    return [contracts.krx_symbol(*contracts.contract_ym(n)) for n in contracts.listed_contracts(session, calendar).values()
+            if contracts.contract_expiry(n, calendar) != session]
+
+
 def check_session(rows: Iterable[dict], session: date, symbols: Iterable[str]) -> list[str]:
     """Phiên `session` thiếu OI của HĐ nào / có HĐ nào bị secdef trả hai giá trị khác nhau."""
     have = {r["symbol"]: r for r in rows if r["session"] == session}

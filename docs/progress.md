@@ -1752,8 +1752,11 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
   `recorder/open_interest.snapshot`: HĐ không niêm yết ở phiên liền trước + secdef đúng khuôn, đúng mã, chỉ thiếu OI
   ⇒ bỏ qua có log, không báo lỗi. HĐ cũ thiếu OI hoặc HĐ mới sai khuôn vẫn là lỗi. Test `tests/test_open_interest.py` (+3).
   `python -m pytest`: 2246 passed.
-- Cùng tin: "OI phiên 2026-12-17 thiếu 41I1GC000" — OI cuối phiên đáo hạn của F2612 không có (sáng 18/12 secdef không còn
-  F2612; bản 15:30 ngày 17/12 chưa rõ vì sao thiếu — đang kiểm file `open_interest/2026-12-17.parquet` và log tải 15:30).
+- Cùng tin: "OI phiên 2026-12-17 thiếu 41I1GC000". Kiểm trên laptop: task 15:30 ngày 17/12 chạy OK (mã 0) nhưng secdef cả
+  4 HĐ vẫn `time` 08:00 (ngày đáo hạn DNSE cập nhật muộn); gọi tay secdef F2612 sáng 18/12 ⇒ `time` 2026-12-17 16:14:08,
+  `openInterestQuantity` = None (đã thanh toán) ⇒ OI cuối phiên đáo hạn của HĐ đáo hạn KHÔNG chụp được. HĐ khác có đủ nhờ
+  bản 08:00 sáng 18/12 (F2701 9.495 → 19.350 do roll). `open_interest.expected_symbols(session)` = HĐ niêm yết trừ HĐ đáo
+  hạn đúng phiên đó; `record_oi` dùng nó cho `check_session`. Test +2. `python -m pytest`: 2248 passed.
 - Recorder 17/12 (code gộp mới): 1.293.533 dòng, 3.229 part, gộp xong 19 s, kiểm định sạch (0 khoảng trống, 241 bar
   F2701 + 241 bar F2612 ghi thêm). Bộ nhớ: tiến trình đỉnh commit 1.128 MB; paged pool 922 MB (mốc sau khởi động lại 856)
   ⇒ chưa thấy rò rỉ nhân; nhưng commit toàn máy 25,9/31,6 GB, RAM trống 1,0–1,5 GB do ứng dụng thường (không phải nhân).
