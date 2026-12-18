@@ -85,14 +85,27 @@ def parse_secdef(body: Any, krx: str) -> dict:
             "raw": json.dumps(row, ensure_ascii=False, sort_keys=True)}
 
 
+def _no_oi_yet(body: Any, krx: str) -> bool:
+    """Đúng khuôn secdef, đúng mã, chỉ thiếu OI (`openInterestQuantity` = None)."""
+    return (isinstance(body, list) and len(body) == 1 and isinstance(body[0], dict)
+            and str(body[0].get("symbol") or "").strip().upper() == krx
+            and body[0].get("openInterestQuantity") is None)
+
+
 def snapshot(get: Getter, d: date, calendar: TradingCalendar, fetched_at: datetime) -> tuple[list[dict], list[str]]:
     """Hỏi secdef mọi HĐ niêm yết ngày `d`. Trả (dòng, lỗi) — lỗi là chuỗi đọc được, mỗi HĐ hỏng một chuỗi."""
     rows: list[dict] = []
     errors: list[str] = []
+    prev_listed = set(contracts.listed_contracts(calendar.previous_trading_day(d), calendar).values())
     for label, name in contracts.listed_contracts(d, calendar).items():
         krx = contracts.krx_symbol(*contracts.contract_ym(name))
         try:
-            r = parse_secdef(get(f"/price/{krx}/secdef", {"boardId": "G1"}), krx)
+            body = get(f"/price/{krx}/secdef", {"boardId": "G1"})
+            if name not in prev_listed and _no_oi_yet(body, krx):
+                # HĐ niêm yết phiên đầu (sau đáo hạn): chưa giao dịch phiên nào ⇒ secdef chưa có OI (18/12/2026)
+                log.info("OI: %s (%s) mới niêm yết, secdef chưa có OI ⇒ bỏ qua", krx, name)
+                continue
+            r = parse_secdef(body, krx)
         except Exception as exc:                                    # một HĐ hỏng không chặn HĐ khác
             errors.append(f"{krx} ({name}): {type(exc).__name__}: {str(exc)[:160]}")
             continue

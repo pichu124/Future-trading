@@ -98,6 +98,32 @@ def test_snapshot_one_contract_failing_keeps_others_and_reports():
     assert any(f2m in e and "404" in e for e in errors) and any(f1q in e for e in errors)
 
 
+# 18/12/2026 (sau đáo hạn F2612): VN30F2702 niêm yết phiên đầu, secdef 08:00 trả openInterestQuantity = None
+# (chưa có phiên nào ⇒ chưa có OI). Không phải khuôn lạ ⇒ bỏ qua có log, không báo lỗi; HĐ cũ thiếu OI vẫn là lỗi.
+D_NEW = date(2026, 12, 18)
+AT_NEW = datetime(2026, 12, 18, 8, 15, 3)
+
+
+def test_snapshot_new_listing_without_oi_is_skipped_not_error():
+    new = contracts.krx_symbol(*contracts.contract_ym("VN30F2702"))
+    assert "VN30F2702" not in contracts.listed_contracts(date(2026, 12, 17), CAL).values()
+    rows, errors = OI.snapshot(FakeGet({new: secdef(new, oi=None)}), D_NEW, CAL, AT_NEW)
+    assert errors == []
+    assert new not in {r["symbol"] for r in rows} and len(rows) == 3
+
+
+def test_snapshot_existing_contract_without_oi_is_still_error():
+    old = contracts.krx_symbol(*contracts.contract_ym("VN30F2701"))
+    rows, errors = OI.snapshot(FakeGet({old: secdef(old, oi=None)}), D_NEW, CAL, AT_NEW)
+    assert len(errors) == 1 and old in errors[0] and len(rows) == 3
+
+
+def test_snapshot_new_listing_with_wrong_shape_is_still_error():
+    new = contracts.krx_symbol(*contracts.contract_ym("VN30F2702"))
+    rows, errors = OI.snapshot(FakeGet({new: []}), D_NEW, CAL, AT_NEW)
+    assert len(errors) == 1 and new in errors[0]
+
+
 # ------------------------------------------------------------------ write ----
 
 def test_write_creates_day_file_and_appends_dedup(tmp_path):

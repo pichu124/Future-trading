@@ -1744,3 +1744,16 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
 - Mốc sau khởi động lại laptop (16/12 tối): paged pool 856 MB, non-paged 764 MB, commit 10,5/31,6 GB, RAM trống 5,6 GB,
   135.718 handle. Trước khởi động lại (máy chạy từ 02/12, 14 ngày): paged 26,6 GB ⇒ rò rỉ ≈ 1,8 GB/ngày. Sao lưu bù sang
   Google Drive: OK. Theo dõi dòng "bộ nhớ trước khi gộp" trong log recorder mỗi ngày để đo tốc độ rò rỉ.
+
+## 18/12/2026 — OI: HĐ mới niêm yết chưa có OI không còn báo lỗi; theo dõi bộ nhớ 17/12
+
+- Telegram 08:15 18/12 "OI lỗi: 41I1H2000 (VN30F2702): SecdefShapeError: openInterestQuantity không hợp lệ: None":
+  VN30F2702 niêm yết phiên đầu (sau đáo hạn F2612), chưa giao dịch phiên nào ⇒ secdef chưa có OI. Sẽ lặp lại mỗi tháng.
+  `recorder/open_interest.snapshot`: HĐ không niêm yết ở phiên liền trước + secdef đúng khuôn, đúng mã, chỉ thiếu OI
+  ⇒ bỏ qua có log, không báo lỗi. HĐ cũ thiếu OI hoặc HĐ mới sai khuôn vẫn là lỗi. Test `tests/test_open_interest.py` (+3).
+  `python -m pytest`: 2246 passed.
+- Cùng tin: "OI phiên 2026-12-17 thiếu 41I1GC000" — OI cuối phiên đáo hạn của F2612 không có (sáng 18/12 secdef không còn
+  F2612; bản 15:30 ngày 17/12 chưa rõ vì sao thiếu — đang kiểm file `open_interest/2026-12-17.parquet` và log tải 15:30).
+- Recorder 17/12 (code gộp mới): 1.293.533 dòng, 3.229 part, gộp xong 19 s, kiểm định sạch (0 khoảng trống, 241 bar
+  F2701 + 241 bar F2612 ghi thêm). Bộ nhớ: tiến trình đỉnh commit 1.128 MB; paged pool 922 MB (mốc sau khởi động lại 856)
+  ⇒ chưa thấy rò rỉ nhân; nhưng commit toàn máy 25,9/31,6 GB, RAM trống 1,0–1,5 GB do ứng dụng thường (không phải nhân).
