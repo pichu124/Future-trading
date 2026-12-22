@@ -573,3 +573,67 @@ def test_start_before_open_does_not_load(session_cfg, cal, tmp_path):
     r = Rig(session_cfg, cal, tmp_path, start=datetime(2026, 11, 9, 8, 40))
     r.runner.today_bars_loader = lambda day, sym: called.append(1) or []
     assert r.start() is None and called == []
+
+
+# ------------------------------------------------------------------ sự cố 21/12/2026 ----
+# 13:01:29 getUpdates treo 10 s giữa ping broker và risk.check ⇒ risk tưởng broker mất kết nối (10,0 s > 10 s) ⇒ hedge
+# khẩn cấp huỷ stop ⇒ vị thế đóng sau 42 s, và KHÔNG có tin Telegram nào nói lý do.
+
+def _slow_commands(r, seconds):
+    async def slow():
+        r.clock.set(r.clock.now() + timedelta(seconds=seconds))     # một await chậm bên trong vòng
+        return []
+    r.runner.fetch_commands = slow
+
+
+def test_slow_await_in_step_does_not_fake_broker_down(rig):
+    rig.start()
+    rig.open_position()
+    _slow_commands(rig, 11)
+    rig.at(T0 + timedelta(seconds=63))
+    rig.trade(1350.5)
+    rig.step()
+    kinds = [e.kind for e in rig.runner.execution.events]
+    assert "broker_down" not in kinds and not any("EMERGENCY" in e.message for e in rig.runner.execution.events)
+    assert rig.state.net_qty(SYM) == 1
+    assert [o.tag for o in rig.state.working_orders.values()] == ["stop"]       # stop vẫn còn
+
+
+def test_slow_step_with_broker_really_down_still_triggers_emergency(rig):
+    rig.start()
+    rig.open_position()
+    _slow_commands(rig, 11)
+
+    async def down():
+        return False
+    rig.at(T0 + timedelta(seconds=63))
+    rig.trade(1350.5)
+    rig.broker.ping = down
+    rig.step()
+    assert any("EMERGENCY_HEDGE" in e.message for e in rig.runner.execution.events)
+
+
+def test_forced_flatten_is_alerted_once_with_reason(rig):
+    rig.start()
+    rig.open_position()                                      # tick cuối 10:01:02
+    for s in (93, 94, 95):                                   # feed im > 30 s, nhiều vòng liên tiếp
+        rig.at(T0 + timedelta(seconds=s))
+        rig.step()
+    alerts = [n for n in rig.notes if n.startswith("🚨") and "Mất dữ liệu thị trường" in n]
+    assert len(alerts) == 1 and "FLATTEN_ALL" in alerts[0]
+    assert "Mất dữ liệu thị trường" in rig.runner.daily_report("test")
+
+
+def test_broker_down_emergency_is_alerted(rig):
+    rig.start()
+    rig.open_position()
+
+    async def down():
+        return False
+    rig.broker.ping = down
+    for s in (75, 76):                                       # > 10 s từ lần ping tốt cuối (10:01:02)
+        rig.at(T0 + timedelta(seconds=s))
+        rig.trade(1350.5)
+        rig.step()
+    text = "\n".join(n for n in rig.notes if n.startswith("🚨"))
+    assert text.count("EMERGENCY_HEDGE") == 1 and "mất kết nối" in text

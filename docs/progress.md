@@ -1760,3 +1760,34 @@ Vàng: chạy lệnh tương tự với `--symbol XAUUSD --bars data\ext\dukasco
 - Recorder 17/12 (code gộp mới): 1.293.533 dòng, 3.229 part, gộp xong 19 s, kiểm định sạch (0 khoảng trống, 241 bar
   F2701 + 241 bar F2612 ghi thêm). Bộ nhớ: tiến trình đỉnh commit 1.128 MB; paged pool 922 MB (mốc sau khởi động lại 856)
   ⇒ chưa thấy rò rỉ nhân; nhưng commit toàn máy 25,9/31,6 GB, RAM trống 1,0–1,5 GB do ứng dụng thường (không phải nhân).
+
+## 22/12/2026 — Runner: Telegram treo làm risk tưởng broker chết ⇒ đóng vị thế paper sau 42 s (sự cố 21/12)
+
+**Diễn biến 21/12 (log `bot_2026-12-21.jsonl` trên laptop):** máy khởi động lại ⇒ runner/recorder chạy từ 09:02.
+13:01:00 chiến lược #3 vào SHORT 1 @1727,4, stop 1734,5 đặt ngay. 13:01:29→13:01:39 `getUpdates` Telegram treo 10 s
+(ConnectTimeout) NGAY TRONG `step()`, giữa lần ping broker đầu vòng và `risk.check` ⇒ "Broker 'dnse' mất kết nối
+(10,0 s > 10 s) khi đang có vị thế" ⇒ EMERGENCY_HEDGE (paper không có broker dự phòng ⇒ đóng hết) ⇒ huỷ stop, "broker
+mất kết nối ⇒ không gửi flatten" ⇒ vòng sau "Net −1 không có stop/kế hoạch ⇒ đóng" ⇒ MTL @1728,6, lỗ −166.700 VNĐ.
+Broker không hề chết: báo động giả do chính bot chậm. Không tin Telegram nào nói lý do (chỉ ghi log).
+
+**Sửa (`live/runner.py`, mới `live/telegram_io.py`, +14 test):**
+- `TelegramIO`: gửi tin và đọc lệnh Telegram ở tác vụ nền (luồng phụ); `notify()` chỉ xếp hàng, `fetch_commands()`
+  trả lệnh đã đọc sẵn ⇒ vòng giao dịch không bao giờ chờ mạng Telegram. Hàng đợi có trần (bỏ tin cũ nhất). Tác vụ chạy
+  suốt đời runner, kể cả lúc `startup()` chờ /otp (`_run_with_telegram`); thoát ⇒ gửi nốt hàng đợi (báo cáo cuối ngày)
+  trong 20 s. Lỗi sau khi vòng sự kiện đã đóng ⇒ gửi thẳng.
+- Phòng thủ thêm: vòng chạy quá `reping_after_s` (1 s) ⇒ ping broker lại ngay trước `risk.check`; ping thất bại thì
+  giữ mốc cũ (broker chết thật vẫn kích hoạt khẩn cấp — có test).
+- Risk ép hành động (FLATTEN_ALL / FLATTEN_SYMBOL / KILL / EMERGENCY_HEDGE) và "broker chết lúc cần đóng" ⇒ Telegram
+  🚨 kèm lý do + vào báo cáo cuối ngày; cùng nội dung (bỏ số giây) chỉ báo lại sau 60 s.
+
+**Các cảnh báo khác ngày 21/12 — không cần sửa:** "Nạp lại nến hôm nay chưa đủ" (09:02:46, recorder mới chạy từ
+09:02:35 nên chưa có nến 09:00–09:01; #3 dùng mở nến 09:02 = 1743,1 thay cho 09:00 — vẫn trong cửa sổ 5 phút, m = −15,6
+≫ ngưỡng 5,8 nên quyết định không đổi). Khoảng trống 155 s của recorder = 09:00:00→09:02:35 (khởi động muộn). Hai sai
+lệch OHLC đều ở nến 09:02 (recorder bắt đầu giữa nến). `data/bars/2026-12-21.parquet` đã dùng nến sở (241 nến `history`).
+
+**Rủi ro/giả định còn lại:**
+- Khi broker thật sự mất kết nối mà KHÔNG có broker dự phòng, quy trình khẩn cấp huỷ stop rồi đóng khi broker sống lại
+  (đúng thiết kế mục 3/5). Báo động giả kiểu 21/12 giờ đã được chặn, nhưng `broker_timeout_seconds` = 10 s vẫn chặt;
+  chưa đổi (đổi = quyết định của người dùng).
+- Luồng phụ đang treo ở Telegram lúc thoát có thể giữ tiến trình thêm tới thời hạn request (`asyncio.run` chờ executor).
+- Lệnh /kill qua Telegram trễ tối đa ~3 s + thời gian request (trước đây cũng vậy); file `KILL` không phụ thuộc mạng.

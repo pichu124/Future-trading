@@ -34,6 +34,7 @@ import asyncio
 import inspect
 import logging
 import os
+import re
 import sys
 from collections import Counter, deque
 from dataclasses import dataclass, replace
@@ -78,6 +79,8 @@ class RunnerConfig:
     bar_grace_s: float = 0.5
     max_consecutive_errors: int = 5
     otp_wait_s: float = 600.0          # live: chờ /otp cho broker cần token trước khi đối soát
+    reping_after_s: float = 1.0        # vòng đã chạy lâu hơn ⇒ ping broker lại ngay trước risk.check (sự cố 21/12/2026)
+    alert_repeat_s: float = 60.0       # cùng một hành động risk ép (đóng/hedge/broker chết) báo lại tối đa mỗi N giây
 
 
 class Runner:
@@ -128,6 +131,7 @@ class Runner:
         self._kill_seen_at: Optional[datetime] = None
         self._kill_paused = False                      # /kill ngoài phiên liên tục: tạm dừng đếm giờ
         self._events_seen = 0                          # số sự kiện execution đã xem (chuyển 'deferred' lên Telegram)
+        self._alerted_at: dict[tuple[str, str], datetime] = {}   # hành động risk đã báo Telegram (chống lặp)
         self._alerts: list[str] = []
         self._halted = False
         self._reported = False
@@ -159,12 +163,34 @@ class Runner:
             log.exception("runner: gửi thông báo lỗi")
 
     async def _forward_deferred(self) -> None:
-        """Execution hoãn đóng (ngoài phiên liên tục) ⇒ báo Telegram (mỗi lần hoãn chỉ có MỘT sự kiện)."""
+        """Sự kiện execution cần người biết ⇒ Telegram (và báo cáo cuối ngày):
+        - hoãn đóng ngoài phiên liên tục (mỗi lần hoãn chỉ có MỘT sự kiện);
+        - risk ÉP hành động (FLATTEN_ALL / FLATTEN_SYMBOL / KILL / EMERGENCY_HEDGE) và broker chết lúc cần đóng — trước
+          21/12/2026 chỉ ghi log nên lệnh bị đóng sau 42 s mà Telegram im lặng. risk phát lại cùng hành động mỗi vòng
+          (số giây trong lý do tăng dần) ⇒ cùng nội dung (bỏ số) chỉ báo lại sau `alert_repeat_s`."""
         events = self.execution.events
         for e in events[self._events_seen:]:
             if e.kind == "deferred":
                 await self._say(f"⚠️ {e.symbol}: {e.message}")
+            elif e.kind in ("action", "broker_down"):
+                key = (e.kind, re.sub(r"\d+(?:[.,]\d+)?", "#", e.message) + "|" + (e.symbol or ""))
+                last = self._alerted_at.get(key)
+                if last is not None and (e.ts - last).total_seconds() < self.config.alert_repeat_s:
+                    continue
+                self._alerted_at[key] = e.ts
+                where = f" [{e.symbol}]" if e.symbol else ""
+                await self._say(f"🚨 Risk/khớp lệnh{where}: {e.message}")
         self._events_seen = len(events)
+
+    async def _reping_if_slow(self, step_start: datetime) -> None:
+        """Sự cố 21/12/2026: một await chậm GIỮA lần ping đầu vòng và `risk.check` (getUpdates Telegram treo 10 s) làm
+        lần-thấy-broker cũ đi ⇒ risk tưởng broker mất kết nối dù broker vẫn sống. Vòng đã chạy quá `reping_after_s` ⇒
+        ping lại; ping thất bại thì giữ mốc cũ (broker chết thật vẫn kích hoạt quy trình khẩn cấp)."""
+        if (self.clock.now() - step_start).total_seconds() < self.config.reping_after_s:
+            return
+        for name, b in self.brokers.items():
+            if await self._ping(b):
+                self.state.broker_last_seen[name] = self.clock.now()
 
     def _flat(self) -> bool:
         return (not any(p.qty != 0 for p in self.state.positions.values())
@@ -386,6 +412,7 @@ class Runner:
 
         await self.execution.maintain()
         await self.execution.drain()
+        await self._reping_if_slow(now)
         actions = self.risk.check(self.state)
         for a in actions:
             log_event(log, "risk_action", level=logging.WARNING, kind=a.kind, reason=a.reason, symbol=a.symbol,
@@ -682,6 +709,18 @@ class Runner:
 
 # ----------------------------------------------------------------------- CLI ----
 
+async def _run_with_telegram(runner: Runner, tg_io) -> int:
+    """Tác vụ Telegram chạy SUỐT đời runner — kể cả lúc `startup()` chờ /otp (tác vụ nền của runner chỉ bắt đầu sau
+    startup). Runner xong ⇒ huỷ: `run_sender` gửi nốt hàng đợi (báo cáo cuối ngày) trong hạn rồi mới thoát."""
+    tasks = [asyncio.create_task(f()) for f in tg_io.tasks()]
+    try:
+        return await runner.run()
+    finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 def _today_bars_sources(settings) -> Callable[[date, str], list]:
     """Nguồn nến hôm nay cho khởi động giữa phiên: recorder trên máy này trước (nhanh, không tốn API), thiếu thì khớp
     lệnh lịch sử DNSE (cần DNSE_API_KEY/SECRET; tốn vài trăm request trong hạn mức 10.000/ngày)."""
@@ -751,21 +790,27 @@ def main(argv=None) -> int:
     from core import contracts
     from monitoring import telegram
 
+    from live.telegram_io import TelegramIO
+
     tg_token, tg_chat = telegram.credentials("trading")
     offset: dict = {"v": None}
 
-    async def notify(text: str):
+    def send_now(text: str) -> None:
         if tg_token and tg_chat:
-            await asyncio.to_thread(telegram.notify, text, "trading", parse_mode="")
+            telegram.notify(text, "trading", parse_mode="")
 
-    async def fetch_commands() -> list[str]:
-        if not (tg_token and tg_chat):
-            return []
-        updates = await asyncio.to_thread(telegram.fetch_updates, offset["v"], "trading")
+    def fetch_now() -> list[str]:
+        updates = telegram.fetch_updates(offset["v"], "trading")
         cmds, nxt = telegram.parse_commands(updates, tg_chat)
         if nxt is not None:
             offset["v"] = nxt
         return cmds
+
+    # Telegram chạy ở tác vụ nền: vòng giao dịch KHÔNG BAO GIỜ chờ mạng Telegram (sự cố 21/12/2026: getUpdates treo
+    # 10 s trong step() ⇒ risk tưởng broker mất kết nối ⇒ đóng vị thế). notify() chỉ xếp hàng; lệnh đọc sẵn ở nền.
+    tg_io = TelegramIO(send=send_now, fetch=fetch_now if (tg_token and tg_chat) else None, poll_s=3.0)
+    notify = tg_io.notify
+    fetch_commands = tg_io.fetch_commands
 
     try:
         mclock = MarketClock.from_settings(settings)
@@ -888,13 +933,13 @@ def main(argv=None) -> int:
             runner.queue_alert(text)
         alert_sink["fn"] = runner.queue_alert
         try:
-            return asyncio.run(runner.run())
+            return asyncio.run(_run_with_telegram(runner, tg_io))
         except Exception as exc:
             # chạy bằng pythonw (Task Scheduler) thì traceback không hiện ở đâu ⇒ ghi log + cố báo Telegram (02/12/2026)
             log.exception("runner: dừng vì lỗi không xử lý")
             try:
-                asyncio.run(notify(f"🚨 Runner {mode}@{machine} dừng vì lỗi: {type(exc).__name__}: {exc} — xem "
-                                   "logs/bot_<ngày>.jsonl"))
+                send_now(f"🚨 Runner {mode}@{machine} dừng vì lỗi: {type(exc).__name__}: {exc} — xem "
+                         "logs/bot_<ngày>.jsonl")         # vòng sự kiện đã đóng ⇒ gửi thẳng, không qua hàng đợi
             except Exception:
                 pass
             return 1
