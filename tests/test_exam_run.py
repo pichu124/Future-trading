@@ -459,10 +459,10 @@ class TestANumberIsUsedOnce:
         assert w.run("001") == KHONG
 
     def test_an_older_python_does_not_finish_the_work(self, w, monkeypatch):
-        """Ý dùng hàm mà Python cũ không có thì hỏng vì máy, không phải vì ý."""
-        lock.acquire(w.place, "001", git(w.place.root, "rev-parse", "HEAD"), {**w.note("001"), "python": "3.11"})
+        """Ý dùng hàm mà Python cũ không có thì hỏng vì máy, không phải vì ý. 3.10: dự án không hỗ trợ, nên không trùng bản đang chạy test."""
+        lock.acquire(w.place, "001", git(w.place.root, "rev-parse", "HEAD"), {**w.note("001"), "python": "3.10"})
         w.no_child()
-        with pytest.raises(R.NotGraded, match=r"3\.11"):
+        with pytest.raises(R.NotGraded, match=r"3\.10"):
             w.run("001")
 
 

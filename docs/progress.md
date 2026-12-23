@@ -39,7 +39,8 @@
   `git pull` mà vẫn quay vòng khi máy này và GitHub cùng có commit mới ⇒ `git pull --rebase`; (5) một ngày gõ sai trong `holidays.yaml` làm máy ném traceback ⇒ nêu đúng
   file, đúng chữ đã gõ; (6) code đổi sau khi đăng ký thì tới lúc thi mới bị từ chối, người dùng phải duyệt hai lần ⇒ `approve` từ chối luôn.
 - Mô phỏng hai, ba máy trên nhiều nhánh với đồng hồ lệch nhau: hơn 2,1 triệu chuỗi thao tác (đăng ký, duyệt, đẩy, lấy về, gộp) đi qua chính hàm quyết định của máy, 0 lần
-  khoá nhầm bản, 0 lần kẹt không lối ra. 38 ý thật thà chạy trong tiến trình riêng ra đúng từng tín hiệu như chạy thẳng, trên Python 3.12 và 3.13.
+  khoá nhầm bản, 0 lần kẹt không lối ra. Thêm 171 chuỗi bằng git thật: bị từ chối thì làm theo lời báo nhiều nhất hai lần là thi được.
+- 38 ý thật thà chạy trong tiến trình riêng ra đúng từng tín hiệu như chạy thẳng, trên Python 3.12 và 3.13.
 - Một máy chấm viết lại từ đầu, không dùng code repo, chơi 5 lượt trên nến giả: 1.612 lệnh, 0 lệnh lệch, cùng chữ cuối. Phép ĐẠT/KHÔNG viết lại độc lập: 64 bộ lãi lỗ, 0 chữ lệch.
 - Cài 630 lỗi cố ý vào code phòng thi qua các bản: 591 làm test đỏ ngay; 23 lúc đầu lọt, đã thêm test bắt được; 2 làm test treo nên bị giới hạn giờ bắt; 1 bị một lớp
   khác chặn; 7 chỉ ra đoạn thừa (đã bỏ); 6 không đổi hành vi nào.
@@ -53,8 +54,8 @@
 - Đi trọn đường trên kho nến giả cỡ thật (1.341 phiên thi có đủ tật): đăng ký ~3 phút, cả lượt thi ~14 phút, chạy lại ra đúng chữ cũ.
 - **Chưa làm và chưa mở gì:** chưa chấm ý nào, chưa đọc nến phòng thi, `n_trials` giữ 15. Đăng ký còn bị chặn tới khi kiểm toán chi phí lần 2 điền
   `exam.fill_cost` và `exam.stop_fill`.
-- Test: `tests/test_exam_*.py`, `tests/test_fence*.py`, `tests/test_stop_depth.py`, `tests/test_import_entrade_1m.py`. CI chia hai phần chạy song song (test phòng
-  thi / phần còn lại) trên Linux và Windows, giới hạn 20 phút.
+- Test: `tests/test_exam_*.py`, `tests/test_fence*.py`, `tests/test_stop_depth.py`, `tests/test_import_entrade_1m.py`; cả bộ chạy được trên Python 3.11, 3.12, 3.13. CI
+  chia hai phần chạy song song (test phòng thi / phần còn lại) trên Linux và Windows, giới hạn 20 phút.
 - `scripts/import_entrade_1m.py` hỏi lại tháng nào file rỗng hoặc hỏng, và tháng tải khi chưa hết tháng; nguồn vẫn rỗng thì giữ nguyên file cũ.
 - Ý không thi được ở đây: ý theo ngày trong tháng, theo tháng, theo tuần đáo hạn; ý cần khối lượng, basis hay chỉ số VN30. Bảy chiến lược có sẵn muốn thi phải chép
   sang một file riêng, số đặt ngay trong file (nay chúng đọc số từ `settings.yaml`).
