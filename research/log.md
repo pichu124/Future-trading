@@ -1260,9 +1260,10 @@ Cách chấm:
   `VN30F`. Cùng đường giá sân tập nằm ở mức giá từ 650 tới 1.550 thì lệnh vào không được khác quá 10 % (cùng chiều và lệch không quá 15 phút là cùng một lệnh; thử cả cách
   cộng và cách nhân, đạt một là được: ngưỡng theo điểm, theo phần trăm hay theo ADR đều qua). Hệ quả: ý theo ngày trong tháng, theo tháng hay theo tuần đáo hạn không thi
   được.
-- **Code** không được gọi tên một ngày, đọc file, đọc đồng hồ, đọc cấu hình, nhớ dữ liệu qua biến chung, hay chứa quá 60 con số và chữ (cộng mọi file nó import; số dài quá
-  4 chữ số, chữ dài quá 12 ký tự tính thành nhiều). Ý chạy trong tiến trình riêng, mọi file của nó được nạp lại mỗi sáng như bot khởi động lại: thứ cũ hơn hôm nay chỉ có
-  trong lịch sử nó xin (tối đa 60 phiên).
+- **Code** không được gọi tên một ngày, đọc file, đọc đồng hồ, đọc cấu hình, nhớ dữ liệu qua biến chung, hay chứa quá 60 con số và chữ (cộng mọi file nó import; cứ 4 chữ
+  số hoặc 4 ký tự tính là 1; bảng viết bằng tên hay `True`/`False` thì mỗi ô tính là 1, một lệnh gọi có hơn 9 đối số cũng tính như một dòng bảng), hay một câu lệnh có quá
+  100 tên và số. Ý chạy trong tiến trình riêng, mọi file của nó được nạp lại mỗi sáng như bot khởi động lại, và gắn dữ liệu vào thư viện hay lớp dùng chung thì sáng
+  sau máy báo lỗi: thứ cũ hơn hôm nay chỉ có trong lịch sử nó xin (tối đa 60 phiên).
 - **Một luật thi một lần:** bỏ tên, con số và chú thích đi mà file chính của ý trùng một file của ý đã có chữ ĐẠT/KHÔNG, hoặc ngược lại ⇒ từ chối. Trùng từ 80 % lệnh sân
   tập (cùng ngày, cùng chiều) với một ý khác ⇒ máy nói rõ trong hồ sơ để người duyệt quyết.
 - **Phiên chưa đủ lịch sử** mà ý xin thì máy không hỏi ý, ở sân tập lẫn phòng thi: trong kỳ thi chỉ quãng sau chỗ thiếu dữ liệu 04–09/2023 mới như thế, nên số phiên
@@ -1270,6 +1271,10 @@ Cách chấm:
 - **Kho nến tải dở** ⇒ từ chối cả ở sân tập lẫn phòng thi: phiên có nến mà đứt trước 14:25, hoặc lúc đổi hợp đồng chỉ một trong hai chuỗi có nến nên không đo được chênh
   giá. Đếm trên nhãn giờ của kho thật (không đọc giá, 23/12/2026): kho tải đủ không có chỗ nào như vậy; sáu lần đổi hợp đồng không đo được đều nằm trong quãng
   04–09/2023 mà nguồn không có nến của cả hai chuỗi.
+- **Hai máy, nhiều nhánh:** mỗi bản đăng ký ghi lại các bản khác cùng số mà nó thấy trên GitHub, kể cả lời duyệt của chúng, tức là các bản nó thay. Trước khi duyệt và
+  trước khi khoá, trên GitHub có bản cùng số hay lời duyệt của một bản khác mà bản ở đây chưa thấy ⇒ từ chối (trừ bản chưa ai duyệt ở một nhánh đã gộp vào đây). Bản nào
+  thay bản nào thì xem chỗ ghi đó, không xem giờ, vì đồng hồ hai máy có thể lệch nhau.
+- **Đổi code, cấu hình, lịch nghỉ hoặc bản kê nến sau khi đăng ký** ⇒ hồ sơ hết hiệu lực: `approve` và `run` đều từ chối cho tới khi đăng ký lại (miễn phí).
 
 Lúc thi:
 - **Trước khi khoá** máy diễn tập trọn đường chấm trên nến giả hai lượt; khác nhau, lỗi, hoặc dưới 20 lệnh trên hơn năm năm nến giả ⇒ từ chối. Kho nến phải vừa được đối

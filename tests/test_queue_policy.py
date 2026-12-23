@@ -165,3 +165,37 @@ def test_cli_marks_seen_data(tmp_path, capsys):
 
 def test_cli_no_data(tmp_path, capsys):
     assert P.main(["--raw", str(tmp_path), "--from", "2026-12-01", "--to", "2026-12-05"]) == 2
+
+
+def test_cli_without_dates_stops_at_the_last_day_p1_may_read(tmp_path, capsys, monkeypatch):
+    class Later(date):
+        @classmethod
+        def today(cls):
+            return cls(2027, 4, 2)
+    for d in (date(2027, 3, 31), date(2027, 4, 1)):                                        # 01/04/2027: phiên mới, P1 không được đọc
+        _write_day(tmp_path, d, _symbol(d))
+    monkeypatch.setattr(P, "date", Later)
+    assert P.main(["--raw", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "1 phiên" in out and "2027-03-31" in out and "2027-04-01" not in out
+
+
+def test_cli_after_the_window_of_p1_says_so(tmp_path, capsys, monkeypatch):
+    """Từ 01/04/2027, `--from` mà thiếu `--to`: khoảng ngày bị cắt thành ngược, máy từng báo như thể recorder mất dữ liệu."""
+    class Later(date):
+        @classmethod
+        def today(cls):
+            return cls(2027, 4, 5)
+    monkeypatch.setattr(P, "date", Later)
+    assert P.main(["--raw", str(tmp_path), "--from", "2027-04-01"]) == 2
+    out = capsys.readouterr().out
+    assert "niêm phong" in out and "2027-03-31" in out and "không có dữ liệu" not in out
+
+
+def test_cli_refuses_a_sealed_day_in_one_line_and_opens_nothing(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(P, "load_day", lambda *a, **k: pytest.fail("đã mở tick"))
+    for d in ("2027-03-31", "2027-04-01"):
+        (tmp_path / d).mkdir()
+    assert P.main(["--raw", str(tmp_path), "--from", "2027-03-31", "--to", "2027-04-01"]) == 2
+    out = capsys.readouterr().out.strip()
+    assert out.startswith("❌") and "\n" not in out and "2027-04-01" in out and "2026-03-25 → 2027-03-31" in out

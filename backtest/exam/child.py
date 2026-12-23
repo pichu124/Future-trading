@@ -43,7 +43,7 @@ def _grade(idea: str, store: Path, want: Optional[dict]):
     from core.calendar import TradingCalendar
     from core.settings import load_settings
     x, cal, settings = registry.load(ROOT, idea), TradingCalendar.default(), load_settings()
-    bars.check_manifest(store, want or json.loads((ROOT / registry.MANIFEST).read_text(encoding="utf-8")))
+    bars.check_manifest(store, want or registry.bars_manifest(ROOT))
     data = bars.load(store, RULES.first_day, RULES.last_day, cal, "exam", settings.require("contract.roll_days_before_expiry"))
     played = _twice(lambda: room.play(lambda: idea_process.start(ROOT, x["strategy"]), data, room.exam_settings(settings), cal))
     return x, played, verdict(played.scores)

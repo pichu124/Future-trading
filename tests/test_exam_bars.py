@@ -68,7 +68,7 @@ class TestLoad:
             B.load(tmp_path / "không-có-thật", EVE, EXPIRY, CAL, purpose="research")
 
     def test_missing_store_is_a_clear_error(self, tmp_path):
-        with pytest.raises(B.BarsError, match="VN30F1M"):
+        with pytest.raises(B.BarsError, match=r"Không có file VN30F1M .*python scripts/import_entrade_1m\.py --symbol VN30F1M"):
             B.load(tmp_path, EVE, EXPIRY, CAL, purpose="exam")
 
     @pytest.mark.parametrize("col,wrong", [("close", float("nan")), ("open", -1.0), ("high", 1.0), ("low", 9e6)])

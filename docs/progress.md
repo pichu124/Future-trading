@@ -10,7 +10,7 @@
   (chạy code của ý trong tiến trình riêng; ý chỉ thấy ngày GIẢ), `room` (máy chấm dùng chung cho sân tập, diễn tập, thi), `registry` (sổ ý), `lock` (tag trên
   GitHub, một lần), `run` + `child` (chạy trọn đường). Lệnh: `python -m backtest.exam register|approve|run|list|bars`.
 - Engine: giới hạn lỗ ngày riêng từng phiên, `stop_depth`; paper broker: thuế theo giá. Mặc định giữ hành vi cũ. Lịch nghỉ 08/2018–2024.
-- Bốn vòng phản biện độc lập (năm, năm, bốn, ba người), chỉ trên nến giả. Vòng một nêu 36 lỗi: sửa 34. Hai cái còn
+- Sáu vòng phản biện độc lập (năm, năm, bốn, ba, ba, ba người), chỉ trên nến giả. Vòng một nêu 36 lỗi: sửa 34. Hai cái còn
   lại đụng luật đã duyệt: nến chứa cả stop lẫn chốt lời thì đo lại thấy không cần đổi (mục dưới); ý vào lệnh quá thưa thì **chờ người dùng quyết**.
 - Vòng hai nêu 38 lỗi (34 sau khi gộp chỗ trùng): sửa 33, một lỗi nhỏ (soi tiến trình chấm tắt sớm hay muộn thì đoán được ý hỏng hay thua) chỉ dặn trong hướng dẫn. Bốn
   lỗi nặng: (1) bảng thuộc lòng 90 ngày biến một luật lỗ thành ĐẠT ⇒ nay ý không bao giờ thấy ngày
@@ -25,17 +25,32 @@
   nay mỗi ô tính 1; (3) hai nhánh cùng ghi sổ sân tập thì luôn xung đột ⇒ `.gitattributes` tự gộp; hồ sơ hay sổ còn dấu xung đột làm máy ném traceback ⇒ nêu đúng file,
   đúng nhánh; (4) bộ soát từ chối oan vài cách viết thường (lớp trạng thái của riêng ý, `math.inf`, `Counter.most_common`) ⇒ cho phép. So bộ soát cũ và mới trên 580 file
   ý mà các vòng trước để lại: không mẫu gian lận nào lọt thêm.
-- Một máy chấm viết lại từ đầu, không dùng code repo, chơi 5 lượt trên nến giả: 1.612 lệnh, 0 lệnh lệch, cùng chữ cuối.
-- Cài 407 lỗi cố ý vào code phòng thi qua các bản: 400 làm test đỏ, 2 làm test treo nên bị giới hạn giờ bắt, 1 bị một lớp khác chặn, 1 chỉ ra một đoạn thừa (đã bỏ),
-  3 không đổi hành vi nào.
+- Vòng năm nêu 25 lỗi, đã sửa hết. Hai lỗi nặng cùng một gốc: vòng ba và bốn nhận ra "bản duyệt sau cùng" nhờ giờ ghi trong hồ sơ, nên lời duyệt lại mà quên
+  commit, hoặc bản chưa đẩy được cộng đồng hồ lệch, vẫn làm máy khoá bản cũ ⇒ bỏ hẳn việc so giờ: mỗi bản đăng ký ghi lại các bản nó đã thấy trên GitHub (`seen`),
+  `approve` và `run` từ chối khi trên GitHub có bản mà bản ở đây chưa thấy. Các lỗi khác đáng kể: (1) git đang rebase hay gộp dở, bản kê, `settings.yaml`, hồ sơ hay
+  code của ý khác bị hỏng làm máy ném traceback hoặc chỉ đường vòng ⇒ mỗi thứ một dòng báo nêu đúng file và cách gỡ; (2) ý vẫn nhớ được qua đêm nhờ gắn dữ liệu
+  vào thư viện dùng chung ⇒ mỗi sáng máy so lại, thấy là báo lỗi; (3) bảng thuộc lòng viết bằng phép nối, đối số hàm hay tên trường né được trần 60 ⇒ một câu lệnh
+  không quá 100 tên và số, một lớp không quá 60 dòng khai báo; (4) bộ soát từ chối oan 10 trong 24 ý thật thà ở ngay lần viết đầu (trường tên `open`, `today`…) ⇒ nay chỉ
+  còn 1, có lời báo rõ. So trên 676 file mẫu cũ: không mẫu gian lận nào lọt thêm.
+- Vòng sáu, chỉ soi các chỗ vòng năm vừa sửa, nêu 13 lỗi (12 sau khi gộp chỗ trùng), đã sửa hết. Lỗi nặng lại do chính một chỗ sửa ở vòng năm sinh ra: lời duyệt đến
+  sau lúc bản ở đây được đăng ký thì bị bỏ qua im lặng, máy khoá bản duyệt trước ⇒ `seen` ghi cả lời duyệt, gặp lời duyệt chưa thấy thì từ chối. Các lỗi khác đáng kể:
+  (1) gộp nhánh mà giữ nhầm hồ sơ cũ thì bản mới bị che ⇒ soi cả các nhánh đã gộp; (2) ý vẫn nhớ được qua đêm nhờ gắn dữ liệu vào `typing` ⇒ mỗi sáng so lại mọi thư
+  viện mà ý được import; (3) bảng viết mỗi hàng một lệnh gọi hàm thì 305 ô chỉ bị đếm là 22 ⇒ lệnh gọi có hơn 9 đối số tính như một hàng của bảng; (4) làm đúng lời báo
+  `git pull` mà vẫn quay vòng khi máy này và GitHub cùng có commit mới ⇒ `git pull --rebase`; (5) một ngày gõ sai trong `holidays.yaml` làm máy ném traceback ⇒ nêu đúng
+  file, đúng chữ đã gõ; (6) code đổi sau khi đăng ký thì tới lúc thi mới bị từ chối, người dùng phải duyệt hai lần ⇒ `approve` từ chối luôn.
+- Mô phỏng hai, ba máy trên nhiều nhánh với đồng hồ lệch nhau: hơn 2,1 triệu chuỗi thao tác (đăng ký, duyệt, đẩy, lấy về, gộp) đi qua chính hàm quyết định của máy, 0 lần
+  khoá nhầm bản, 0 lần kẹt không lối ra. 38 ý thật thà chạy trong tiến trình riêng ra đúng từng tín hiệu như chạy thẳng, trên Python 3.12 và 3.13.
+- Một máy chấm viết lại từ đầu, không dùng code repo, chơi 5 lượt trên nến giả: 1.612 lệnh, 0 lệnh lệch, cùng chữ cuối. Phép ĐẠT/KHÔNG viết lại độc lập: 64 bộ lãi lỗ, 0 chữ lệch.
+- Cài 630 lỗi cố ý vào code phòng thi qua các bản: 591 làm test đỏ ngay; 23 lúc đầu lọt, đã thêm test bắt được; 2 làm test treo nên bị giới hạn giờ bắt; 1 bị một lớp
+  khác chặn; 7 chỉ ra đoạn thừa (đã bỏ); 6 không đổi hành vi nào.
 - Kho Entrade thật chỉ đếm nhãn giờ, không xem giá: F1M 474.589 nến, F2M 296.420 nến, không nến nào hỏng, không phút nào trùng; phần thi có 1.321/1.450 phiên
   (thiếu 129, gần hết ở 03–09/2023), lỗ dài nhất trong một phiên 35 phút.
 - Vì sao cần mức tối thiểu số ngày có lệnh trong kỳ thi: ý thắng nhỏ thua to mà vào lệnh thưa thì lọt nhờ chưa kịp gặp lần thua. Mô phỏng giá không xu hướng, trả đủ
   phí 0,57 điểm, chốt lời 0,7 điểm / stop 14 điểm: có lệnh ở 1 / 4 / 8 / 15 / 28 % số phiên ⇒ ĐẠT 52 / 22 / 6 / 0,5 / 0,05 % (mức định 0,256 %); chốt lời 3 / stop 3 thì
-  luôn 0. Sân tập chỉ canh được tần suất ở sân tập. Đề nghị: mỗi cửa sổ phải có lệnh ở ít nhất 28 % số phiên (212 ngày từ 2022, 351 ngày từ 2020), thưa hơn ⇒ KHÔNG.
+  luôn 0. Sân tập chỉ canh được tần suất ở sân tập. Đề nghị: mỗi cửa sổ phải có lệnh ở ít nhất 28 % số phiên (212 ngày từ 2022, 352 ngày từ 2020), thưa hơn ⇒ KHÔNG.
 - Hiệu chuẩn trên lãi lỗ giả (20.000 bộ mỗi kịch bản, mức định 0,256 %): không lợi thế 0,20–0,23 %; đuôi dày 0,27 %; hai lệnh tương quan một ngày 0,26 %;
   ngày dính nhau 0,35 %; thắng 3 thua 15 0,49 %. Lực: +1,5 điểm/lệnh đều đặn ở 0,56 lệnh/phiên 79 %; +1,0 điểm ở 1 lệnh/phiên 61 %.
-- Đi trọn đường trên kho nến giả cỡ thật (1.337 phiên thi có đủ tật): đăng ký ~3 phút, cả lượt thi ~13 phút, chạy lại ra đúng chữ cũ.
+- Đi trọn đường trên kho nến giả cỡ thật (1.341 phiên thi có đủ tật): đăng ký ~3 phút, cả lượt thi ~14 phút, chạy lại ra đúng chữ cũ.
 - **Chưa làm và chưa mở gì:** chưa chấm ý nào, chưa đọc nến phòng thi, `n_trials` giữ 15. Đăng ký còn bị chặn tới khi kiểm toán chi phí lần 2 điền
   `exam.fill_cost` và `exam.stop_fill`.
 - Test: `tests/test_exam_*.py`, `tests/test_fence*.py`, `tests/test_stop_depth.py`, `tests/test_import_entrade_1m.py`. CI chia hai phần chạy song song (test phòng

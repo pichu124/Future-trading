@@ -124,7 +124,7 @@ class TestRegister:
     def test_code_with_a_shortcut_is_refused_even_in_a_helper_module(self, root):
         _write(root, "strategy/helper.py", HELPER + "\nseen = {}\n")
         _commit(root)
-        with pytest.raises(G.NotAllowed, match=r"strategy/helper.py.*biến chung"):
+        with pytest.raises(G.NotAllowed, match=r"strategy/helper.py.*ở mức module"):
             _registered(root)
 
     def test_a_class_written_in_another_file_of_the_idea_is_its_own_too(self, root):
@@ -205,7 +205,7 @@ class TestRegister:
         _write(root, "strategy/helper.py", HELPER + "\nseen = {}\n")
         _commit(root)
         _write(root, "strategy/helper.py", HELPER)
-        assert any("biến chung" in p for p in G.code_problems(root, SPEC))
+        assert any("ở mức module" in p for p in G.code_problems(root, SPEC))
 
     @pytest.mark.parametrize("spec", ["strategy.first_hour", "backtest.x:Y", "strategy.nope:Y", "strategy.first_hour:Nope",
                                       "strategy.first_hour:half", "strategy.base:StrategyContext"])
@@ -215,7 +215,7 @@ class TestRegister:
 
     def test_a_file_that_is_not_here_yet_says_how_to_fetch_it(self, root):
         """AI viết file trong phiên của nó rồi đẩy; người dùng gõ `register` trên máy mình khi chưa lấy file về."""
-        with pytest.raises(G.NotAllowed, match="chưa có strategy/y_moi.py.*git pull.*git switch"):
+        with pytest.raises(G.NotAllowed, match="chưa có strategy/y_moi.py.*git pull --rebase.*git switch"):
             _registered(root, spec="strategy.y_moi:YMoi")
 
     @pytest.mark.parametrize("name,text", [("strategy/first_hour.py", IDEA + "# sửa\n"), ("core/new.py", "x = 1\n")])
@@ -228,6 +228,33 @@ class TestRegister:
         _approved(root)
         _registered(root)
         assert G.load(root, "001")["approval"] is None
+
+    def test_the_versions_known_when_registering_are_part_of_the_record(self, root):
+        """Bản nào mới hơn thì xem bản nào biết bản nào, không xem giờ: danh sách đó sửa được sau khi duyệt thì vô nghĩa."""
+        G.register(root, "001", SPEC, TEXT, YARD, 0.56, datetime(2027, 1, 4, 8, 30), G.ready(root, "001", SPEC), seen={"bb", "aa"})
+        x = G.load(root, "001")
+        assert x["seen"] == ["aa", "bb"] and G.content_hash(x) != G.content_hash({**x, "seen": []})
+
+    @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+    def test_a_record_written_by_old_powershell_is_read_too(self, root, encoding):
+        """PowerShell 5.1: `git show … > 001.json` ra UTF-16."""
+        _registered(root)
+        x, f = G.load(root, "001"), root / G.IDEAS / "001.json"
+        f.write_bytes(json.dumps(x, ensure_ascii=False).encode(encoding))
+        assert G.load(root, "001") == x
+
+    @pytest.mark.parametrize("gone", ["id", "title", "strategy", "min_per_day", "seen", "yard", "yard.entries", "frozen", "frozen.trees", "frozen.bars",
+                                      "frozen.rules", "approval", "approval.at", "approval.words", "registered"])
+    def test_a_record_with_a_missing_part_is_called_broken(self, root, gone):
+        _approved(root)
+        x, f = G.load(root, "001"), root / G.IDEAS / "001.json"
+        *box, key = gone.split(".")
+        del (x[box[0]] if box else x)[key]
+        if gone == "registered":
+            x["approval"] = None
+        f.write_text(json.dumps(x), encoding="utf-8")
+        with pytest.raises(G.NotAllowed, match="001.json bị hỏng"):
+            G.load(root, "001")
 
     def test_the_files_that_registering_writes_do_not_block_the_next_try(self, root):
         commit = G.ready(root, "001", SPEC)
@@ -267,7 +294,25 @@ class TestRegister:
         f = root / G.YARD_LOG
         line = f.read_text(encoding="utf-8")
         f.write_text(f"<<<<<<< HEAD\n{line}=======\n{line}\n[]\n>>>>>>> abc\n", encoding="utf-8")
-        assert G.times_measured(root, "001") == 2 and G.times_measured(root, "002") == 0
+        assert G.times_measured(root, "001", "strategy.other:Y") == 2 and G.times_measured(root, "002", "strategy.other:Y") == 0
+
+    def test_a_rule_that_changes_its_number_keeps_its_count(self, root):
+        """Máy bảo bỏ số 001 để dùng số 002: người duyệt vẫn phải biết luật đó đã đo mấy lần."""
+        G.log_yard(root, "001", SPEC, "abc", {}, date(2027, 1, 4))
+        G.log_yard(root, "003", "strategy.other:Y", "abc", {}, date(2027, 1, 4))
+        assert G.times_measured(root, "002", SPEC) == 1
+        _registered(root, "002")
+        assert G.load(root, "002")["measured"] == 1
+
+    @pytest.mark.parametrize("name", [G.LOG, G.YARD_LOG])
+    def test_a_log_that_is_not_utf_8_is_named(self, root, name):
+        """PowerShell 5.1 ghi thêm bằng `>>` thì phần thêm vào là UTF-16."""
+        _write(root, G.YARD_LOG, "")
+        with open(root / name, "ab") as h:
+            h.write("| 2027-01-04 | thêm tay |".encode("utf-16"))
+        _commit(root)
+        with pytest.raises(G.NotAllowed, match=name.rsplit("/", 1)[1] + " .*UTF-8"):
+            _approved(root)
 
 
 class TestApprove:
@@ -282,6 +327,17 @@ class TestApprove:
 
     def test_approving_again_after_a_change_does_not_add_a_second_row(self, root):
         _approved(root)
+        _approved(root)
+        assert G.trials_used(root) == 1
+
+    def test_what_could_not_be_examined_is_not_offered_for_approval(self, root):
+        """AI thêm một file code sau khi đăng ký: để người dùng duyệt rồi lệnh thi mới từ chối thì phải xin duyệt hai lần."""
+        _registered(root)
+        _write(root, "strategy/khac.py", "X = 1\n")
+        _commit(root)
+        with pytest.raises(G.NotAllowed, match="strategy khác bản đăng ký.*đăng ký và duyệt lại"):
+            G.approve(root, "001", "ok", datetime(2027, 1, 5))
+        assert G.trials_used(root) == 0
         _approved(root)
         assert G.trials_used(root) == 1
 
@@ -326,13 +382,22 @@ class TestReadyToRun:
         _approved(root)
         _write(root, name, text)
         _commit(root)
-        assert any(name.split("/")[0] in p and "khác bản đăng ký" in p for p in G.obstacles(root, "001"))
+        assert any(name.split("/")[0] in p and "khác bản đăng ký" in p and "duyệt lại" in p for p in G.obstacles(root, "001"))
 
     def test_changed_bars_manifest(self, root):
         _approved(root)
         _write(root, G.MANIFEST, json.dumps({"last_day": "2025-07-21", "months": {}, "sha256": "cd" * 32}))
         _commit(root)
         assert any("bản kê nến" in p for p in G.obstacles(root, "001"))
+
+    @pytest.mark.parametrize("text", ["<<<<<<< HEAD\n{}\n", "[]", "5", '{"months": {}}'])
+    def test_a_manifest_that_cannot_be_read(self, root, text):
+        _approved(root)
+        _write(root, G.MANIFEST, text)
+        _commit(root)
+        for ask in (lambda: G.obstacles(root, "001"), lambda: G.ready(root, "001", SPEC), lambda: G.bars_manifest(root)):
+            with pytest.raises(G.NotAllowed, match=r"bars_manifest\.json bị hỏng.*bản lành gần nhất.*git log -- research/exam/bars_manifest\.json"):
+                ask()
 
     def test_changed_rules(self, root, monkeypatch):
         _approved(root)
@@ -408,6 +473,19 @@ class TestReadyToRun:
         (root / G.IDEAS / "001.json").rename(root / G.IDEAS / "002.json")
         _commit(root)
         assert any("002.json ghi mã '001'" in p for p in G.obstacles(root, "002"))
+
+    def test_every_number_has_only_one_row(self, root):
+        """Gộp hai nhánh cùng duyệt một ý mà giữ cả hai dòng: quỹ mất hai lượt, và khoá rồi thì không bớt dòng được nữa."""
+        _approved(root)
+        log = root / "research/log.md"
+        row = next(ln for ln in log.read_text(encoding="utf-8").splitlines() if "Phòng thi ý 001" in ln)
+        for extra, idea in ((row.replace("2027-01-05", "2027-01-06"), "001"), (row.replace("ý 001", "ý 007") + "\n" + row.replace("ý 001", "ý 007"), "007")):
+            _write(root, "research/log.md", log.read_text(encoding="utf-8").replace(row, f"{row}\n{extra}"))
+            _commit(root)
+            assert [p for p in G.obstacles(root, "001") if "dòng" in p] == [f"{G.LOG} có 2 dòng lần thử của ý {idea}, mỗi dòng trừ một lượt: xoá bớt, "
+                                                                            "chỉ giữ một dòng"]
+            _git(root, "reset", "-q", "--hard", "HEAD~1")
+        assert G.obstacles(root, "001") == []
 
     def test_the_row_must_still_be_in_the_log(self, root):
         _approved(root)
@@ -524,7 +602,7 @@ class TestAgainstLockedIdeas:
         commit = locks["001"]["commit"]
         assert G.conflicts(root, spec, locks, {}) == [
             "research/log.md không có dòng nào chứa '| Phòng thi ý 001: ' của ý đã khoá: dòng bị sửa chữ thì trả lại như cũ; dòng nằm ở "
-            f"nhánh khác thì git merge {commit[:12]}"]
+            f"nhánh khác thì git merge {commit[:12]} (git báo unrelated histories thì git fetch --unshallow trước)"]
 
     def test_a_new_key_in_the_exam_section_is_not_a_new_ruler(self, root, locks):
         spec = self._new(root, other=IDEA.replace("bar.close", "bar.open"))
@@ -592,11 +670,12 @@ class TestIdeasThatShareARuleFile:
         _approved(root)
         spec = self._add(root, "copy", IDEA.replace("0.3", "0.5"))
         (why,) = G.entangled(root, "002", spec, {}, {})
-        assert "dùng luôn số 001" in why and "xoá research/exam/ideas/001.json" in why
+        assert "giữ số 001 thì đăng ký lại bằng số 001" in why and "giữ số 002 thì xoá research/exam/ideas/001.json" in why
         assert G.entangled(root, "001", spec, {}, {}) == []            # đăng ký lại chính số đó
         _registered(root, "002", spec=spec)                            # hai phiên cùng làm một luật rồi gộp nhánh: cả hai số đều có hồ sơ
-        (why,) = G.entangled(root, "001", SPEC, {}, {})
-        assert "xoá research/exam/ideas/002.json" in why               # chứ không chỉ sang số kia rồi số kia lại chỉ về đây
+        for idea, spec_ in (("001", SPEC), ("002", spec)):             # hai số cùng nói một lời, không chỉ qua chỉ lại
+            (why,) = G.entangled(root, idea, spec_, {}, {})
+            assert "giữ số 001 thì xoá research/exam/ideas/002.json" in why and "giữ số 002 thì xoá research/exam/ideas/001.json" in why
         (root / "research/exam/ideas/002.json").unlink()
         assert G.entangled(root, "001", SPEC, {}, {}) == []
 
@@ -607,7 +686,7 @@ class TestIdeasThatShareARuleFile:
         assert G.entangled(root, "002", SPEC, locks, {}) == []
         spec = self._add(root, "second", self.BORROWER)
         (why,) = G.entangled(root, "002", spec, locks, {})
-        assert "chép" in why and "số 001" not in why and "xoá" not in why                                      # số đã khoá thì không đăng ký lại được
+        assert "chép" in why and "giữ số" not in why and "xoá" not in why                                      # số đã khoá thì không đăng ký lại được
         assert G.entangled(root, "002", spec, locks, {"001": "KHÔNG"}) == []                                 # đã có chữ: `twins` nói
         _write(root, "strategy/first_hour.py", IDEA.replace("half(bar.close)", "half(half(bar.close))"))      # viết lại file sau khi khoá
         _commit(root)
@@ -618,6 +697,16 @@ class TestIdeasThatShareARuleFile:
         _git(root, "rm", "-q", "strategy/first_hour.py")
         spec = self._add(root, "copy", IDEA.replace("0.3", "0.5"))
         assert G.entangled(root, "002", spec, {}, {}) == []
+
+    @pytest.mark.parametrize("text", ["class FirstHour\n", "x = " + "-" * 200 + "1\n"], ids=["sai cú pháp", "lồng quá sâu"])
+    def test_an_idea_whose_file_cannot_be_read_is_left_alone(self, root, text):
+        """Ý kia tự bị chặn vì file của nó, và lúc nó sửa xong mà đăng ký lại thì phép so này được làm từ phía nó."""
+        _approved(root)
+        _write(root, "strategy/first_hour.py", text)
+        spec = self._add(root, "copy", IDEA.replace("0.3", "0.5"))
+        assert G.entangled(root, "002", spec, {}, {}) == []
+        with pytest.raises(G.NotAllowed, match=r"strategy/first_hour\.py dòng \d+: "):
+            G.entangled(root, "001", SPEC, {}, {})
 
     def test_a_git_read_that_fails_is_not_a_missing_file(self, root, monkeypatch):
         """Git hết giờ một nhịp (máy vừa thức dậy): chưa biết gì thì dừng, không bảo thiếu file và không bỏ qua ý kia."""
@@ -648,7 +737,7 @@ class TestTheRepoItself:
                 G.log_yard(root, idea, SPEC, f"commit-{n}", {}, date(2027, 1, 4))
                 _commit(root)
             _git(root, "merge", "-q", "--no-edit", "main")
-            assert (G.times_measured(root, "001"), G.times_measured(root, "002")) == (n, n)
+            assert (G.times_measured(root, "001", ""), G.times_measured(root, "002", "")) == (n, n)
             assert "<<<<" not in (root / G.YARD_LOG).read_text(encoding="utf-8")
             _git(root, "switch", "-q", "main")
             _git(root, "merge", "-q", "--ff-only", "khac")

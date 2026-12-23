@@ -178,7 +178,8 @@ def yard(start: Start, store: Path, settings: Settings, cal: TradingCalendar,
         entries += [f"{t.entry_ts:%Y-%m-%d} {t.side[0]}" for t in got.trades if t.entry_ts.date() in ready]
         scores |= {d: x for d, x in got.scores.items() if d in ready}
     if remembers_prices(start, bars, got, cfg, cal, rules, levels):           # đoạn sau dài hơn
-        raise BadIdea("ý vào lệnh khác đi khi cùng đường giá nằm ở mức giá khác: nó nhớ một mức giá; viết ngưỡng theo ADR")
+        raise BadIdea("ý vào lệnh khác đi khi cùng đường giá nằm ở mức giá khác, vào ngày khác trong tháng: nó nhớ một mức giá (viết ngưỡng "
+                      "theo ADR), hoặc dựa vào ngày tháng")
     return {"days": len(days), "trades": len(entries), "per_day": round(len(entries) / len(days), 4),
             "net_adr": round(sum(scores.values()), 4),
             "false_alarm": round(false_alarm(list(scores.values()), len(scores) / len(days), rules), 4),

@@ -23,6 +23,10 @@ class MissingSetting(KeyError):
     """Khoá cấu hình chưa điền (null) hoặc không tồn tại."""
 
 
+class BadSettings(ValueError):
+    """File cấu hình viết sai; lời báo nêu file và chỗ sai."""
+
+
 class Settings:
     """Bọc dict cấu hình, truy cập bằng đường dẫn chấm: `s.get("risk.max_contracts")`."""
 
@@ -69,23 +73,33 @@ def _walk(node: Mapping[str, Any], prefix: str = "") -> Iterator[tuple[str, Any]
             yield dotted, value
 
 
+def _read(p: Path, loader: type) -> dict:
+    try:
+        with open(p, encoding="utf-8") as fh:
+            return yaml.load(fh, Loader=loader) or {}
+    except UnicodeDecodeError:                                          # PowerShell 5.1 ghi file bằng `>`
+        raise BadSettings(f"{p} không phải UTF-8: lưu lại bằng UTF-8 rồi gõ lại") from None
+    except yaml.YAMLError as e:
+        marks = (getattr(e, "context_mark", None), getattr(e, "problem_mark", None))                  # chỗ sai, rồi chỗ yaml chịu thua
+        lines = "–".join(map(str, sorted({m.line + 1 for m in marks if m})))
+        raise BadSettings(f"{p}: gõ sai ở dòng {lines}, hoặc còn dấu gộp nhánh (<<<<<<<). Sửa rồi gõ lại") from None
+
+
 def load_settings(path: Path | str | None = None) -> Settings:
-    p = Path(path) if path else DEFAULT_SETTINGS_PATH
-    with open(p, encoding="utf-8") as fh:
-        return Settings(yaml.safe_load(fh) or {})
+    return Settings(_read(Path(path) if path else DEFAULT_SETTINGS_PATH, yaml.SafeLoader))
 
 
 def load_holidays(path: Path | str | None = None) -> dict[date, str]:
-    """{ngày: mô tả}. Khoá phải là chuỗi YYYY-MM-DD (YAML có thể tự đọc thành date)."""
+    """{ngày: mô tả}, mỗi dòng kiểu `2027-02-08: Tết`, có dấu nháy hay không cũng được."""
     p = Path(path) if path else DEFAULT_HOLIDAYS_PATH
     if not p.exists():
         return {}
-    with open(p, encoding="utf-8") as fh:
-        raw = yaml.safe_load(fh) or {}
     out: dict[date, str] = {}
-    for key, desc in raw.items():
-        d = key if isinstance(key, date) else date.fromisoformat(str(key))
-        out[d] = str(desc or "")
+    for key, desc in _read(p, yaml.BaseLoader).items():                 # mọi thứ giữ nguyên chữ đã gõ
+        try:
+            out[date.fromisoformat(key)] = desc
+        except ValueError:
+            raise BadSettings(f"{p}: '{key}' không phải một ngày viết kiểu 2027-02-08. Sửa rồi gõ lại") from None
     return out
 
 

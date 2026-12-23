@@ -316,7 +316,7 @@ class TestYard:
         assert fence.spans(fence.YARD) == ((date(2025, 7, 22), date(2025, 12, 31)), (date(2026, 3, 25), date(2026, 10, 14)))
         assert room.yard.__defaults__[0] == fence.spans(fence.YARD)
 
-    @pytest.mark.parametrize("check,why", [("looks_ahead", "nhìn trước"), ("remembers_prices", "mức giá")])
+    @pytest.mark.parametrize("check,why", [("looks_ahead", "nhìn trước"), ("remembers_prices", "mức giá.*ngày tháng")])
     def test_an_idea_that_fails_a_live_check_is_stopped_here(self, quick, yard_store, monkeypatch, check, why):
         monkeypatch.setattr(room, check, lambda *a, **k: True)
         with pytest.raises(room.BadIdea, match=why):

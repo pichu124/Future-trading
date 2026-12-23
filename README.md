@@ -35,6 +35,7 @@ python -m pytest
 ```
 core/        models, calendar, clock (lịch phiên), contracts (mã HĐ, đáo hạn, roll), settings
 backtest/    validation.py — p-value sign-flip, CI Sharpe, walk-forward, phạt đa thử nghiệm
+             exam/ — phòng thi: chấm mỗi ý trong ngày đúng một lần (hướng dẫn: docs/phong_thi.md)
 live/        instance_lock.py — một máy, một tiến trình
 monitoring/  telegram.py — kênh cảnh báo trading
 utils/       atomic_io.py — ghi Parquet/JSON nguyên tử

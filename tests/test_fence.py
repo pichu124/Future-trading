@@ -84,6 +84,15 @@ class TestMessage:
         assert F.RESERVED in text and "2026-11-02" in text
         assert "--from" in text and "--to" in text
 
+    @pytest.mark.parametrize("purpose,days", [
+        ("research", "2025-07-22 → 2025-12-31 hoặc 2026-03-25 → 2026-10-14"), ("exam", "tới 2025-07-21"),
+        ("#12", "2025-07-22 → 2025-12-31 hoặc 2026-03-25 → 2027-03-31"), ("P1", "hoặc 2026-03-25 → 2027-03-31"),
+        ("cost", "2025-07-22 → 2025-12-31 hoặc từ 2026-03-25")])
+    def test_message_points_to_the_days_this_purpose_may_read(self, purpose, days):
+        with pytest.raises(F.SealedDates) as e:
+            F.check([OOS_A[0]], purpose)
+        assert f"{days};" in str(e.value)
+
     def test_it_is_a_value_error_so_old_command_lines_print_it_cleanly(self):
         assert issubclass(F.SealedDates, ValueError)
 

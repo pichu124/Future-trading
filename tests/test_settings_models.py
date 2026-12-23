@@ -1,10 +1,10 @@
-from datetime import datetime
+from datetime import date, datetime
 
 import pytest
 
 from core.models import (AccountState, Bar, Fill, Order, OrderStatus, OrderType, Position,
                          Side, Tick)
-from core.settings import MissingSetting, Settings, load_settings
+from core.settings import BadSettings, MissingSetting, Settings, load_holidays, load_settings
 
 T = datetime(2026, 11, 9, 9, 30)
 
@@ -27,6 +27,32 @@ class TestSettings:
             s.require("fees.broker")
         with pytest.raises(MissingSetting):
             s.require("does.not.exist")
+
+    @pytest.mark.parametrize("load", [load_settings, load_holidays])
+    def test_a_broken_file_is_named_with_the_line(self, tmp_path, load):
+        f = tmp_path / "x.yaml"
+        for text, why in (("a: 1\nb:2\nc: 3\n", r"x\.yaml: gõ sai ở dòng 2–3, hoặc còn dấu gộp nhánh"), ("a: 1\n<<<<<<< HEAD\n", r"x\.yaml: gõ sai ở dòng 2")):
+            f.write_text(text, encoding="utf-8")
+            with pytest.raises(BadSettings, match=why):
+                load(f)
+        f.write_bytes("a: 1\n".encode("utf-16"))
+        with pytest.raises(BadSettings, match=r"x\.yaml không phải UTF-8"):
+            load(f)
+
+    def test_holidays_may_be_quoted_or_not(self, tmp_path):
+        f = tmp_path / "nghi.yaml"
+        f.write_text('# lịch\n"2027-01-01": Tết Dương lịch\n2027-02-08: Tết\n2027-02-09:\n', encoding="utf-8")
+        assert load_holidays(f) == {date(2027, 1, 1): "Tết Dương lịch", date(2027, 2, 8): "Tết", date(2027, 2, 9): ""}
+        f.write_text("# chưa có gì\n", encoding="utf-8")
+        assert load_holidays(f) == {} == load_holidays(tmp_path / "không có.yaml")
+
+    @pytest.mark.parametrize("typed", ["08/02/2027", "2027-2-8", "2027-02-29", "2027-02-08 00:00:00", "Tết"])
+    def test_a_holiday_that_is_not_a_date_is_quoted_back(self, tmp_path, typed):
+        f = tmp_path / "nghi.yaml"
+        for line in (f'"{typed}": nghỉ', f"{typed}: nghỉ"):
+            f.write_text(f"2027-01-01: Tết\n{line}\n", encoding="utf-8")
+            with pytest.raises(BadSettings, match=f"nghi\\.yaml: '{typed}' không phải một ngày viết kiểu 2027-02-08"):
+                load_holidays(f)
 
     def test_get_default(self):
         s = Settings({"a": {"b": None}})

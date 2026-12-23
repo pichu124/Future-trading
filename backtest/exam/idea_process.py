@@ -8,7 +8,8 @@ Vì thế ý không sửa được giá, sổ lệnh, điểm số hay mã thoá
 Ý không được biết mình đang ở phiên thứ mấy của kỳ thi, vì biết thì tra được bảng thuộc lòng:
 - ngày nó thấy là ngày GIẢ: đã dời đi một số tuần, giữ nguyên giờ, thứ và khoảng cách giữa các ngày;
 - mỗi sáng mọi file của ý được nạp lại từ đầu như bot live khởi động lại: thứ cũ hơn hôm nay chỉ có trong `ctx.history`;
-- thứ giấu vào thư viện Python thì mất theo tiến trình, bị thay sau mỗi `MAX_SESSIONS` phiên, mà mốc thay thì ý không biết;
+- gắn dữ liệu vào module hay lớp dùng chung (`math`, `Bar`…) thì sáng hôm sau bị báo lỗi; giấu sâu hơn trong thư viện Python thì mất theo tiến
+  trình, bị thay sau mỗi `MAX_SESSIONS` phiên, mà mốc thay thì ý không biết;
 - phiên nào `ctx.history` chưa đủ `history_days` phiên thì ý không được hỏi: chỉ đầu kho nến và sau quãng thiếu 2023 mới như thế.
 
 Trong tiến trình của ý, mọi lệnh mở file, chạy chương trình, lên mạng đều bị chặn. Đây là hàng rào chặn đường tắt, không phải nhà tù:
@@ -26,6 +27,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import ModuleType
 from typing import Callable, ContextManager, Iterator, Optional
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,6 +49,8 @@ MAX_LINE = 10_000                # byte trả lời cho một nến
 MAX_SIGNALS = 5                  # tín hiệu cho một nến; ý thật thà trả một hai cái, còn vài trăm cái thì máy chấm hết bộ nhớ
 MAX_QTY, MAX_PRICE = 1000, 1e6   # rộng hơn mọi lệnh thật, đủ hẹp để máy chấm không tràn số
 MAX_HISTORY = 60                 # phòng thi chỉ có 66 phiên trước ngày chấm đầu tiên
+SHARED = ("math", "bisect", "itertools", "typing", "statistics", "enum", "collections", "collections.abc", "dataclasses", "datetime",
+          "core.models", "strategy.base")                          # mọi module ngoài file của ý mà ý được import (`purity`)
 MAX_SESSIONS = 60                # thứ giấu vào thư viện Python cũng không sống lâu hơn lịch sử mà ý được phép xin
 
 
@@ -247,8 +251,20 @@ class _EveryMorning:
         for s in self.specs.values():
             s.loader = self
         sys.meta_path.insert(0, self)
+        held = [sys.modules[n] for n in SHARED if n in sys.modules]
+        held += [v for m in held for k, v in vars(m).items() if not k.startswith("__") and not isinstance(v, ModuleType)]
+        held += [x for v in held if isinstance(v, type) for x in vars(v).values()]
+        held += [type(v) for v in held]
+        self.shared = [v for v in {id(v): v for v in held}.values() if hasattr(v, "__dict__")]
+        self.clean = self._marks()
+
+    def _marks(self) -> list[dict]:
+        """Thuộc tính lúc này của mọi module, lớp, hàm dùng chung: những thứ không được nạp lại."""
+        return [{k: x.copy() if isinstance(x, (dict, list, set)) else x for k, x in vars(v).items() if not k.startswith("__")} for v in self.shared]
 
     def load(self, spec: str) -> Callable[[], Strategy]:
+        if self._marks() != self.clean:
+            raise RuntimeError("ý gắn dữ liệu vào một module hay lớp dùng chung để nhớ qua đêm; cần phiên trước thì khai history_days rồi đọc ctx.history")
         for n in self.specs:
             sys.modules.pop(n, None)
         module, _, cls = spec.partition(":")

@@ -73,7 +73,8 @@ def load(store: Path, first: date, last: date, cal: TradingCalendar, purpose: st
     for series in SERIES:
         files = {m: f for m, f in _months(store, series).items() if f"{first:%Y-%m}" <= m <= f"{last:%Y-%m}"}
         if not files:
-            raise BarsError(f"Không có file {series} nào từ {first:%Y-%m} tới {last:%Y-%m} trong {store}")
+            raise BarsError(f"Không có file {series} nào từ {first:%Y-%m} tới {last:%Y-%m} trong {store}. Tải: python "
+                            f"scripts/import_entrade_1m.py --symbol {series}")
         for f in files.values():
             df = _read_month(f)
             for day, rows in df.groupby(df["ts"].dt.date) if len(df) else ():

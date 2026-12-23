@@ -300,6 +300,15 @@ def test_cli_reports_no_data(tmp_path, capsys):
     assert "❌" in capsys.readouterr().out
 
 
+def test_cli_refuses_a_sealed_day_in_one_line_and_opens_nothing(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("backtest.cost_audit.load_day", lambda *a, **k: pytest.fail("đã mở tick"))
+    for d in ("2026-03-24", "2026-03-25"):                                                 # 24/03/2026: OOS-A, không ai được đọc
+        (tmp_path / d).mkdir()
+    assert main(["--raw", str(tmp_path), "--from", "2026-03-24", "--to", "2026-03-25"]) == 2
+    out = capsys.readouterr().out.strip()
+    assert out.startswith("❌") and "\n" not in out and "2026-03-24" in out and "từ 2026-03-25" in out
+
+
 # ------------------------------------------------------- ca biên bổ sung ----
 def test_chase_uses_quote_after_one_more_latency():
     rows = [q("09:00:00", 1300.0, 1300.1), q("09:00:11.500000", 1300.4, 1300.5)]   # đổi giữa t+11 s và t+12 s

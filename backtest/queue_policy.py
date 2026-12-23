@@ -20,7 +20,9 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 import numpy as np
+import pandas as pd
 
+from backtest import fence
 from backtest.cost_audit import (NS, AuditConfig, DayBook, Segment, _mid, _ns, decision_times, limit_then_market,
                                  load_day, market_now)
 
@@ -183,7 +185,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--to", dest="date_to", type=date.fromisoformat, default=None)
     ap.add_argument("--source", help="nguồn feed (mặc định feeds.primary hoặc dnse)")
     a = ap.parse_args(argv)
+    end = a.date_to or min(date.today(), fence.spans(fence.RESERVED)[-1][1])       # P1 chỉ được đọc tới hết phần để dành
     try:
+        fence.check(pd.date_range(a.date_from, max(a.date_from, end)).date, "P1", "--from/--to")       # sau 31/03/2027 `end` đứng trước
         s = load_settings()
         raw = Path(a.raw) if a.raw else s.path("paths.data_dir") / "raw"
         source = a.source or s.get("feeds.primary", "dnse") or "dnse"
@@ -199,7 +203,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (ValueError, MissingSetting) as exc:
         print(f"❌ {exc}")
         return 2
-    end = a.date_to or date.today()
     results = []
     d = a.date_from
     while d <= end:

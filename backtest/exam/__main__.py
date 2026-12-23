@@ -23,36 +23,43 @@ from backtest.exam.rules import DAT, RULES
 from backtest.fence import SealedDates
 from core.calendar import TradingCalendar
 from core.clock import SystemClock
-from core.settings import REPO_ROOT, MissingSetting, Settings, load_settings
+from core.settings import REPO_ROOT, BadSettings, MissingSetting, Settings, load_settings
 from utils.atomic_io import write_json_atomic
 
 _TEXTS = {"title": "tên ý", "kind": "loại hiệu ứng", "reason": "lý do kinh tế", "source": "nguồn"}
 _EXPECTED = (registry.NotAllowed, lock.Refused, lock.Unsure, lock.Tampered, runner.NotGraded, bars.BarsError, SealedDates,
-             MissingSetting)
+             MissingSetting, BadSettings)
 
 
-def _unused(place: lock.Place, idea: str) -> dict[str, dict]:
-    """Mọi khoá trên GitHub, sau khi chắc chúng còn nguyên và số này chưa ai dùng."""
+def _unused(place: lock.Place, idea: str, now: datetime) -> tuple[dict[str, dict], dict[str, str]]:
+    """(mọi khoá, mọi chữ) trên GitHub, sau khi chắc khoá còn nguyên, số này chưa ai dùng và chưa tới lúc phải dừng."""
     if bad := lock.audit(place):
         raise lock.Tampered("; ".join(bad))
     locks = lock.locked(place)
     if idea in locks:
         raise registry.NotAllowed(f"số {idea} đã khoá trên GitHub, không đăng ký hay duyệt lại được; dùng số chưa dùng")
-    return locks
+    words = lock.results(place)
+    if registry.time_is_up(locks, words, now.date()):
+        raise registry.NotAllowed(registry.OVER)
+    return locks, words
 
 
 def _register(a, place: lock.Place, settings: Settings, store: Path, now: datetime) -> int:
-    root, locks, text = place.root, _unused(place, a.idea), {k: getattr(a, k) for k in (*_TEXTS, *registry.QUESTIONS)}
-    saved = runner.after_all(place, a.idea, now)
+    root, text = place.root, {k: getattr(a, k) for k in (*_TEXTS, *registry.QUESTIONS)}
+    locks, words = _unused(place, a.idea, now)
     commit = registry.ready(root, a.idea, a.strategy)               # soát code TRƯỚC khi chạy nó; sân tập mất vài phút
-    words = lock.results(place)
-    if bad := (registry.must_skip(text) + registry.conflicts(root, a.strategy, locks, words)
+    if bad := (registry.must_skip(text) + registry.no_room(root, a.idea) + registry.conflicts(root, a.strategy, locks, words)
                + registry.entangled(root, a.idea, a.strategy, locks, words)):
         raise registry.NotAllowed("; ".join(bad))
     try:
         room.exam_settings(settings)                                # hai ô chi phí còn trống hay điền sai kiểu thì dừng ở đây
     except ValueError as e:
         raise registry.NotAllowed(f"config/settings.yaml: {e}") from None
+    ahead, merged = runner.versions(place, runner.branches(place), a.idea)
+    others = {**merged, **ahead}
+    for branch, x in runner.latest(others):
+        print(f"Phải nói với người duyệt: số {a.idea} trên GitHub đang là {registry.card(x)}, {'đã' if x['approval'] else 'chưa'} duyệt, nhánh "
+              f"{branch}; bản đăng ký bây giờ sẽ thay nó. Ý khác thì bấm Ctrl+C và dùng số chưa dùng.")
     def note(result: dict) -> None:
         registry.log_yard(root, a.idea, a.strategy, commit, result, now.date())
         print(f"Đã ghi lần đo này vào {registry.YARD_LOG}; nhớ commit, kể cả khi ý bị từ chối.")
@@ -68,13 +75,14 @@ def _register(a, place: lock.Place, settings: Settings, store: Path, now: dateti
     print(f"Sân tập (không phải bằng chứng): {json.dumps(shown, ensure_ascii=False)}")
     note(shown)
     alike, ruler = registry.lookalikes(root, a.idea, yard["entries"], locks), registry.ruler_changes(root, locks)
-    if (times := registry.times_measured(root, a.idea)) > 1:
-        print(f"Phải nói với người duyệt: số này đã được đo {times} lần ở sân tập ({registry.YARD_LOG}).")
+    if (times := registry.times_measured(root, a.idea, a.strategy)) > 1:
+        print(f"Phải nói với người duyệt: ý này đã được đo {times} lần ở sân tập ({registry.YARD_LOG}).")
     for idea, share in alike.items():
         print(f"Phải nói với người duyệt: {share:.0%} lệnh sân tập trùng ngày và chiều với ý {idea}.")
     if ruler:
         print(f"Phải nói với người duyệt: từ lần khoá gần nhất, máy chấm đã đổi: {'; '.join(ruler)}")
-    registry.register(root, a.idea, a.strategy, text, yard, room.min_per_day(settings), saved, commit, alike, ruler)
+    registry.register(root, a.idea, a.strategy, text, yard, room.min_per_day(settings), now, commit, alike, ruler,
+                      {mark for x in others.values() for mark in registry.marks(x)})
     print(f"Đã ghi {registry.IDEAS}/{a.idea}.json. Commit cả hai file, rồi hỏi người dùng duyệt.")
     return 0
 
@@ -89,17 +97,17 @@ def _list(place: lock.Place, now: datetime) -> int:
         else:
             state = words.get(idea) or ("đã khoá, chưa có kết quả" if idea in locks else "đã duyệt, chưa thi" if x["approval"] else "chờ duyệt")
         print(f"{idea}  {state}  {x['title'] if x else '(hồ sơ nằm ở nhánh khác)'}")
-    print(f"Quỹ: đã dùng {registry.trials_used(place.root)}/{RULES.quota} lượt.")
+    away = ", ".join(registry.away(place.root, locks))
+    print(f"Quỹ: đã dùng {registry.trials_used(place.root)}/{RULES.quota} lượt" + (f", chưa kể ý {away} thi ở nhánh khác." if away else "."))
     if registry.time_is_up(locks, words, now.date()):
-        print("Đã quá hai năm kể từ ý thi đầu tiên mà chưa ý nào ĐẠT: dừng.")
+        print(f"Dừng: {registry.OVER}")
     print("Khoá trên GitHub: " + ("; ".join(bad) if bad else "còn nguyên."))
     return 1 if bad else 0
 
 
 def _bars(a, place: lock.Place, settings: Settings, store: Path) -> int:
     f, first, last, cal = place.root / registry.MANIFEST, RULES.first_day, RULES.last_day, TradingCalendar.default()
-    if a.what == "check" and not f.is_file():
-        raise registry.NotAllowed(f"chưa có {registry.MANIFEST} (python -m backtest.exam bars manifest)")
+    old = registry.bars_manifest(place.root) if a.what == "check" or f.is_file() else None
     n = bars.survey(bars.load(store, first, last, cal, "exam", settings.require("contract.roll_days_before_expiry")), first, last, cal, settings)
     print(f"{n['sessions']} phiên có nến, thiếu {n['missing']} phiên so với lịch, quãng thiếu dài nhất {n['longest']} phiên.")
     print(f"{n['rolls']} lần đổi hợp đồng, đo được chênh giá ở {n['measured']} lần.")
@@ -108,16 +116,15 @@ def _bars(a, place: lock.Place, settings: Settings, store: Path) -> int:
         want = bars.manifest(store, last)
         if short := bars.too_short(want, RULES, cal):
             raise bars.BarsError(f"{'; '.join(short)}. Tháng thiếu phiên: {bars.thin(want, first, cal)}. {bars.RELOAD}")
-        if f.is_file() and (old := json.loads(f.read_text(encoding="utf-8")))["sha256"] != want["sha256"]:
+        if old and old["sha256"] != want["sha256"]:
             raise registry.NotAllowed(
                 f"đã có {registry.MANIFEST} và nó khác kho này ở {bars.different_months(want, old)}. Máy thi thứ hai không lập bản kê, chỉ chạy "
                 "bars check. Muốn mọi ý từ nay chấm trên kho này thì chấm xong các ý đã khoá, xoá file đó rồi gõ lại")
         write_json_atomic(want, f)
         print(f"Đã ghi {registry.MANIFEST} (chỉ hash và số đếm). Commit file này, rồi chạy bars check.")
         return 0
-    want = json.loads(f.read_text(encoding="utf-8"))
-    bars.check_manifest(store, want)
-    write_json_atomic({"stamp": bars.stamp(store, want)}, place.state / bars.CHECKED)
+    bars.check_manifest(store, old)
+    write_json_atomic({"stamp": bars.stamp(store, old)}, place.state / bars.CHECKED)
     print("Kho nến khớp bản kê.")
     return 0
 
@@ -144,16 +151,21 @@ def main(argv: Optional[Sequence[str]] = None, place: Optional[lock.Place] = Non
     p = sub.add_parser("bars", help="kho nến")
     p.add_argument("what", choices=["manifest", "check"])
     a = ap.parse_args(argv)
-    settings = load_settings((place.root if place else REPO_ROOT) / "config" / "settings.yaml")
-    place = place or lock.Place(REPO_ROOT, settings.path("paths.state_dir") / "exam")
-    now, store = now or SystemClock().now(), a.store or settings.path("paths.data_dir") / "ext" / "entrade_1m"
     try:
+        registry.must_be_settled(place.root if place else REPO_ROOT)
+        settings = load_settings((place.root if place else REPO_ROOT) / "config" / "settings.yaml")
+        TradingCalendar.default()                                   # lịch nghỉ gõ sai thì nói ngay, đừng đợi tiến trình con vấp phải
+        place = place or lock.Place(REPO_ROOT, settings.path("paths.state_dir") / "exam")
+        now, store = now or SystemClock().now(), a.store or settings.path("paths.data_dir") / "ext" / "entrade_1m"
         if a.cmd == "register":
             return _register(a, place, settings, store, now)
         if a.cmd == "approve":
-            _unused(place, a.idea)
-            registry.approve(place.root, a.idea, a.words, runner.after_all(place, a.idea, now))
-            print(f"Đã ghi lời duyệt ý {a.idea} và một dòng lần thử vào {registry.LOG}. Commit rồi push.")
+            _unused(place, a.idea, now)
+            x = registry.load(place.root, a.idea)
+            if bad := runner.elsewhere(place, runner.branches(place), a.idea, x):       # không để lời duyệt rơi vào một bản đã cũ
+                raise registry.NotAllowed("; ".join(bad))
+            registry.approve(place.root, a.idea, a.words, now)
+            print(f"Đã ghi lời duyệt ý {a.idea} {registry.card(x)} và một dòng lần thử vào {registry.LOG}. Commit rồi push.")
             return 0
         if a.cmd == "list":
             return _list(place, now)

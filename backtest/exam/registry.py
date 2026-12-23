@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import re
+from collections import Counter
 from dataclasses import asdict
 from datetime import date, datetime
 from pathlib import Path
@@ -21,8 +22,6 @@ import yaml
 
 from backtest.exam import lock, purity
 from backtest.exam.rules import DAT, RULES, Rules
-from backtest.robustness import count_logged_trials
-from core.settings import REPO_ROOT
 from utils.atomic_io import write_json_atomic, write_text_atomic
 
 IDEAS, MANIFEST, LOG = "research/exam/ideas", "research/exam/bars_manifest.json", "research/log.md"
@@ -39,7 +38,11 @@ _TEXTS = ("title", "kind", "reason", "source")
 # research/log.md 23/12/2026, luật 2: "có" ở một câu ⇒ ý không vào phòng thi mà đi thẳng bước chạy thử trên phiên mới
 QUESTIONS = {"vn_data": "nguồn của ý đã dùng dữ liệu Việt Nam 2018–2025", "since_2023": "lý do của ý chỉ đúng từ 2023"}
 _RULER = ("backtest", "contract", "risk", "session")            # khối cấu hình làm đổi cách chấm (phí và paper thì `room.exam_settings` ghim)
-_ROW = re.compile(r"^\|\s*\d{4}-\d{2}-\d{2}")
+_ROW = re.compile(r"^\|\s*\d{4}-\d{2}-\d{2}")               # một dòng lần thử, đếm như `robustness.count_logged_trials`
+_IDEA_ROW = re.compile(r"\| Phòng thi ý (\d{3}): ")
+# những mục mà máy đọc trong một hồ sơ: thiếu mục nào cũng coi là hồ sơ hỏng
+_PARTS = {"id", "title", "strategy", "min_per_day", "yard", "frozen", "seen", "registered", "approval"}
+OVER = "đã quá hai năm kể từ ý thi đầu tiên mà chưa ý nào ĐẠT: dừng (CLAUDE.md mục 6b)"
 
 
 class NotAllowed(RuntimeError):
@@ -55,6 +58,23 @@ def _bytes(root: Path, *args: str) -> bytes:
 
 def _git(root: Path, *args: str) -> str:
     return _bytes(root, *args).decode("utf-8", "replace")
+
+
+def must_be_settled(root: Path) -> None:
+    """Git đang rebase hay gộp dở thì `git push`, `git pull` đều không chạy và mọi lời báo khác chỉ sai đường: nói cách làm nốt hoặc bỏ."""
+    marks = {"rebase-merge": "rebase", "rebase-apply": "rebase", "MERGE_HEAD": "merge", "CHERRY_PICK_HEAD": "cherry-pick"}
+    paths = _git(root, "rev-parse", *(word for m in marks for word in ("--git-path", m))).splitlines()
+    for path, what in zip(paths, marks.values()):
+        if (Path(root) / path).exists():
+            raise NotAllowed(f"git đang {what} dở: git status nêu file còn xung đột. Sửa xong thì git add file đó rồi git {what} --continue; "
+                             f"muốn bỏ thì git {what} --abort")
+
+
+def _read(root: Path, name: str) -> str:
+    try:
+        return (Path(root) / name).read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise NotAllowed(f"{name} có đoạn không phải UTF-8 (ghi thêm bằng >> của PowerShell cũ thì thành vậy): nhờ AI ghi lại file đó") from None
 
 
 # -------------------------------------------------------------------- code ----
@@ -73,12 +93,12 @@ def sources(root: Path, spec: str, commit: str = "HEAD") -> dict[str, bytes]:
         if not re.fullmatch(r"strategy\.\w+", m, re.ASCII):
             raise NotAllowed(f"{m}: ý phải có dạng strategy.<file>:<Lớp> và chỉ dùng các file strategy/<tên>.py")
         if not _git(root, "ls-tree", "--name-only", commit, "--", name):
-            raise NotAllowed(f"chưa có {name} trong commit hiện tại. File AI viết ở phiên khác thì git pull, hoặc git switch sang nhánh AI đã "
-                             "đẩy; file vừa viết ở đây thì commit")
+            raise NotAllowed(f"chưa có {name} trong commit hiện tại. File AI viết ở phiên khác thì git pull --rebase, hoặc git switch sang "
+                             "nhánh AI đã đẩy; file vừa viết ở đây thì commit")
         out[name] = code = _bytes(root, "show", f"{commit}:{name}")
         try:
-            tree = ast.parse(code)
-        except (SyntaxError, ValueError):                          # `purity.problems` sẽ nêu
+            tree = purity.parse(code)
+        except purity.Unreadable:                                  # `purity.problems` sẽ nêu
             continue
         if m == module and cls not in {n.name for n in tree.body if isinstance(n, ast.ClassDef)}:
             raise NotAllowed(f"strategy: không có lớp {cls!r} trong {name}")
@@ -131,11 +151,22 @@ def _rules_hash() -> str:
     return hashlib.sha256(json.dumps(asdict(RULES), default=str, sort_keys=True).encode()).hexdigest()
 
 
-def _bars_hash(root: Path) -> str:
+def bars_manifest(root: Path) -> dict:
+    """Bản kê nến trong repo; chưa có hoặc hỏng thì `NotAllowed` nói cách lấy."""
     f = Path(root) / MANIFEST
     if not f.is_file():
         raise NotAllowed(f"chưa có bản kê nến {MANIFEST} (python -m backtest.exam bars manifest)")
-    x = json.loads(f.read_text(encoding="utf-8"))
+    try:
+        x = json.loads(f.read_bytes())
+        if {"last_day", "months", "sha256"} <= {*x}:
+            return x
+    except (ValueError, TypeError):
+        pass
+    raise NotAllowed(f"{MANIFEST} bị hỏng, có thể vì gộp nhánh còn dở: nhờ AI lấy lại bản lành gần nhất (git log -- {MANIFEST}) rồi commit")
+
+
+def _bars_hash(root: Path) -> str:
+    x = bars_manifest(root)
     if x["last_day"] != RULES.last_day.isoformat():
         raise NotAllowed(f"bản kê nến phải tới hết {RULES.last_day}, đang dừng ở {x['last_day']}")
     return x["sha256"]
@@ -163,30 +194,45 @@ def _file(root: Path, idea: str) -> Path:
     return Path(root) / IDEAS / f"{idea}.json"
 
 
-def parse(text: str, name: str) -> dict:
-    """Hồ sơ một ý từ chữ JSON; hỏng (gộp nhánh dở dang còn dấu xung đột) thì nói rõ là file `name`."""
+def parse(data: bytes, name: str) -> dict:
+    """Hồ sơ một ý từ JSON, kể cả UTF-16 mà PowerShell cũ ghi ra. Hỏng (gộp nhánh còn dấu xung đột) hoặc thiếu mục thì nói rõ là file `name`."""
     try:
-        x = json.loads(text)
-        datetime.fromisoformat(saved_at(x))
-        return x
+        x = json.loads(data)
+        datetime.fromisoformat(saved_at(x)), datetime.fromisoformat(x["registered"])
+        boxes = (x, _PARTS), (x["yard"], {"entries"}), (x["frozen"], {"trees", "bars", "rules"}), (x["approval"] or {"words"}, {"words"})
+        if all(parts <= {*box} for box, parts in boxes):
+            return x
     except (ValueError, KeyError, TypeError):
-        raise NotAllowed(f"{name} bị hỏng, có thể vì gộp nhánh còn dở: nhờ AI sửa hoặc xoá file đó") from None
+        pass
+    raise NotAllowed(f"{name} bị hỏng, có thể vì gộp nhánh còn dở: nhờ AI sửa hoặc xoá file đó")
 
 
 def load(root: Path, idea: str) -> Optional[dict]:
     f = _file(root, idea)
-    return parse(f.read_text(encoding="utf-8"), f"{IDEAS}/{idea}.json") if f.is_file() else None
+    return parse(f.read_bytes(), f"{IDEAS}/{idea}.json") if f.is_file() else None
 
 
 def saved_at(x: Mapping) -> str:
-    """Lúc đăng ký hoặc duyệt lần cuối, giờ VN. Nằm ngay trong hồ sơ, vì ngày của commit đổi theo rebase, sửa commit và gộp squash."""
+    """Lúc đăng ký hoặc duyệt lần cuối, giờ VN. Chỉ để hiện và xếp thứ tự; bản nào thay bản nào thì xem `seen`, vì đồng hồ các máy lệch nhau."""
     return (x["approval"] or {"at": x["registered"]})["at"]
+
+
+def card(x: Mapping) -> str:
+    """Một bản của hồ sơ, đủ để người đọc phân biệt với bản khác cùng tên."""
+    return f"“{x['title']}” ({x['strategy']}, đăng ký {datetime.fromisoformat(x['registered']):%H:%M %d/%m})"
 
 
 def content_hash(x: Mapping) -> str:
     """Hash mọi thứ trừ lời duyệt."""
     return hashlib.sha256(json.dumps({k: v for k, v in x.items() if k != "approval"}, sort_keys=True,
                                      ensure_ascii=False).encode()).hexdigest()
+
+
+def marks(x: Mapping) -> list[str]:
+    """Dấu của một bản và, khi đã duyệt, dấu của bản đó kèm chính lời duyệt ấy. `seen` chép dấu của mọi bản có trên GitHub lúc đăng ký, nên một
+    lời duyệt đến sau vẫn là điều chưa thấy."""
+    h = content_hash(x)
+    return [h, f"{h} duyệt {x['approval']['at']}"] if x["approval"] else [h]
 
 
 def _yard_problems(yard: Mapping, min_per_day: float) -> list[str]:
@@ -210,14 +256,15 @@ def log_yard(root: Path, idea: str, spec: str, commit: str, result: Mapping, tod
         h.write(json.dumps({"date": today.isoformat(), "idea": idea, "strategy": spec, "commit": commit, **result}, ensure_ascii=False) + "\n")
 
 
-def times_measured(root: Path, idea: str) -> int:
-    def of(line: str) -> Optional[str]:
+def times_measured(root: Path, idea: str, spec: str) -> int:
+    """Số lần đã đo dưới số này, hoặc dưới số khác mà cũng là lớp `spec` (ý đổi số)."""
+    def counts(line: str) -> bool:
         try:
-            return json.loads(line)["idea"]
+            x = json.loads(line)
+            return x["idea"] == idea or x["strategy"] == spec
         except (ValueError, KeyError, TypeError):                  # dòng trống, dấu xung đột của git
-            return None
-    f = Path(root) / YARD_LOG
-    return sum(of(ln) == idea for ln in f.read_text(encoding="utf-8").splitlines()) if f.is_file() else 0
+            return False
+    return sum(map(counts, _read(root, YARD_LOG).splitlines())) if (Path(root) / YARD_LOG).is_file() else 0
 
 
 def must_skip(text: Mapping[str, str]) -> list[str]:
@@ -233,9 +280,10 @@ def must_skip(text: Mapping[str, str]) -> list[str]:
 
 
 def register(root: Path, idea: str, spec: str, text: Mapping[str, str], yard: Mapping, min_per_day: float, now: datetime,
-             commit: str, alike: Mapping[str, float] = {}, ruler: Iterable[str] = ()) -> dict:
+             commit: str, alike: Mapping[str, float] = {}, ruler: Iterable[str] = (), seen: Iterable[str] = ()) -> dict:
     """Ghi ý vào sổ khi đủ điều kiện, không thì `NotAllowed`. `yard` do máy đo ở sân tập trên bản chép của `commit` (lấy từ `ready`);
-    `alike` và `ruler` là hai điều phải nói với người duyệt (`lookalikes`, `ruler_changes`)."""
+    `alike` và `ruler` là hai điều phải nói với người duyệt (`lookalikes`, `ruler_changes`); `seen`: `marks` của mọi bản khác của ý đang có
+    trên GitHub, tức là các bản mà bản này thay."""
     f = _file(root, idea)
     clean = {k: " ".join(str(text.get(k) or "").split()) for k in _TEXTS}
     bad = [f"thiếu {k}" for k, v in clean.items() if not v]
@@ -243,19 +291,44 @@ def register(root: Path, idea: str, spec: str, text: Mapping[str, str], yard: Ma
     if bad:
         raise NotAllowed("; ".join(bad))
     x = {"id": idea, **clean, "answers": {k: text[k] for k in QUESTIONS}, "strategy": spec, "min_per_day": min_per_day,
-         "alike": dict(alike), "ruler": list(ruler), "measured": times_measured(root, idea), "yard": dict(yard),
-         "frozen": _frozen(root, commit), "registered": now.isoformat(timespec="seconds"), "approval": None}
+         "alike": dict(alike), "ruler": list(ruler), "measured": times_measured(root, idea, spec), "yard": dict(yard),
+         "frozen": _frozen(root, commit), "seen": sorted(seen), "registered": now.isoformat(timespec="seconds"), "approval": None}
     write_json_atomic(x, f)
     return x
 
 
+def _logged(root: Path) -> list[str]:
+    """Mọi dòng lần thử của research/log.md trên đĩa."""
+    return [ln for ln in _read(root, LOG).splitlines() if _ROW.match(ln)]
+
+
 def trials_used(root: Path, rules: Rules = RULES) -> int:
-    """Số lượt đã trừ vào quỹ = mọi dòng lần thử trong research/log.md trừ các lần cũ."""
-    return count_logged_trials(Path(root) / LOG) - rules.old_trials
+    """Số lượt đã trừ vào quỹ = mọi dòng lần thử trừ các lần cũ."""
+    return len(_logged(root)) - rules.old_trials
+
+
+def no_room(root: Path, idea: str, rules: Rules = RULES) -> list[str]:
+    """[] khi quỹ còn chỗ cho ý này. Dòng của chính nó không tính: duyệt lại thì không tốn thêm lượt."""
+    others = sum(_marker(idea) not in ln for ln in _logged(root)) - rules.old_trials
+    return [f"đã hết quỹ {rules.quota} ý: {LOG} có {others} lần thử mới"] if others >= rules.quota else []
+
+
+def away(root: Path, locks: Iterable[str]) -> list[str]:
+    """Các ý đã khoá mà research/log.md ở đây không có dòng: thi ở nhánh khác, chưa gộp về."""
+    rows = _logged(root)
+    return [i for i in sorted(locks) if not any(_marker(i) in ln for ln in rows)]
 
 
 def _marker(idea: str) -> str:
     return f"| Phòng thi ý {idea}: "
+
+
+def _outdated(root: Path, x: Mapping) -> list[str]:
+    """Thứ gì đã đổi từ lúc đăng ký: số đo ở sân tập không còn là của code này."""
+    was, now = x["frozen"], _frozen(root, "HEAD")
+    out = [f"thư mục {d}" for d in CODE_DIRS if was["trees"].get(d) != now["trees"][d]]
+    out += [name for name, k in (("bản kê nến", "bars"), ("luật chấm", "rules")) if was[k] != now[k]]
+    return [f"{', '.join(out)} khác bản đăng ký: đăng ký và duyệt lại, không tốn lượt"] if out else []
 
 
 def approve(root: Path, idea: str, words: str, now: datetime, rules: Rules = RULES) -> None:
@@ -265,17 +338,16 @@ def approve(root: Path, idea: str, words: str, now: datetime, rules: Rules = RUL
         raise NotAllowed(f"ý {idea} chưa đăng ký")
     if not words.strip():
         raise NotAllowed("phải chép nguyên lời duyệt của người dùng")
-    f = Path(root) / LOG
-    lines = [ln for ln in f.read_text(encoding="utf-8").splitlines() if _marker(idea) not in ln]
+    if bad := no_room(root, idea, rules) + _outdated(root, x):
+        raise NotAllowed(bad[0])
+    lines = [ln for ln in _read(root, LOG).splitlines() if _marker(idea) not in ln]
     rows = [i for i, ln in enumerate(lines) if _ROW.match(ln)]
-    if len(rows) + 1 - rules.old_trials > rules.quota:
-        raise NotAllowed(f"đã hết quỹ {rules.quota} ý (research/log.md 23/12/2026)")
     title = x["title"].replace("|", "/")
     lines.insert(rows[-1] + 1, f"| {now.date()} {_marker(idea)}{title} (`{x['strategy']}`) — cấu hình #{len(rows) + 1} | "
                                f"đóng băng trong `{IDEAS}/{idea}.json` | nến 1 phút Entrade 2020 → 21/07/2025, một lần thi | "
                                f"— | p < {rules.window_alpha:.5f} mỗi cửa sổ | người dùng đã duyệt; kết quả ở tag "
                                f"`exam-result/{idea}` |")
-    write_text_atomic("\n".join(lines) + "\n", f)
+    write_text_atomic("\n".join(lines) + "\n", Path(root) / LOG)
     write_json_atomic({**x, "approval": {"at": now.isoformat(timespec="seconds"), "words": words.strip(), "of": content_hash(x)}}, _file(root, idea))
 
 
@@ -293,27 +365,29 @@ def obstacles(root: Path, idea: str, rules: Rules = RULES) -> list[str]:
         out.append(f"ý {idea} chưa được duyệt")
     elif x["approval"].get("of") != content_hash(x):
         out.append(f"ý {idea} bị sửa sau khi duyệt")
-    was, now = x["frozen"], _frozen(root, "HEAD")
-    out += [f"thư mục {d} khác bản đăng ký" for d in CODE_DIRS if was["trees"].get(d) != now["trees"][d]]
-    out += [f"{name} khác bản đăng ký" for name, k in (("bản kê nến", "bars"), ("luật chấm", "rules")) if was[k] != now[k]]
-    out += _yard_problems(x["yard"], x["min_per_day"]) + code_problems(root, x["strategy"])
-    log = (Path(root) / LOG).read_text(encoding="utf-8")
-    if not any(_ROW.match(ln) and _marker(idea) in ln for ln in log.splitlines()):
+    out += _outdated(root, x) + _yard_problems(x["yard"], x["min_per_day"]) + code_problems(root, x["strategy"])
+    rows = Counter(m[1] for ln in _logged(root) if (m := _IDEA_ROW.search(ln)))
+    if not rows[idea]:
         out.append(f"{LOG} chưa có dòng lần thử của ý {idea}")
-    if trials_used(root, rules) > rules.quota:
-        out.append(f"đã hết quỹ {rules.quota} ý: {LOG} có {trials_used(root, rules)} lần thử mới")
-    return out
+    # khoá rồi thì `conflicts` cấm bớt dòng, nên dòng thừa (gộp hai nhánh cùng duyệt một ý) phải bỏ trước
+    out += [f"{LOG} có {n} dòng lần thử của ý {i}, mỗi dòng trừ một lượt: xoá bớt, chỉ giữ một dòng" for i, n in sorted(rows.items()) if n > 1]
+    return out + no_room(root, idea, rules)
 
 
 def _bones(root: Path, spec: str, commit: str) -> tuple[str, set[str]]:
     """(bộ xương của file chứa ý, bộ xương của mọi file nó dùng)."""
-    bones = [purity.skeleton(code) for code in sources(root, spec, commit).values()]
+    bones = []
+    for name, code in sources(root, spec, commit).items():
+        try:
+            bones.append(purity.skeleton(code))
+        except purity.Unreadable as e:
+            raise NotAllowed(f"{name} {e}") from None
     return bones[0], set(bones)
 
 
-def _then(root: Path, idea: str, x: Mapping) -> dict:
+def as_locked(root: Path, idea: str, x: Mapping) -> dict:
     """Hồ sơ của ý đã khoá, đọc từ chính commit đã khoá."""
-    return parse(_git(root, "show", f"{x['commit']}:{IDEAS}/{idea}.json"), f"{IDEAS}/{idea}.json")
+    return parse(_bytes(root, "show", f"{x['commit']}:{IDEAS}/{idea}.json"), f"{IDEAS}/{idea}.json")
 
 
 def _one_rule(a: tuple[str, set[str]], b: tuple[str, set[str]]) -> bool:
@@ -324,12 +398,12 @@ def _one_rule(a: tuple[str, set[str]], b: tuple[str, set[str]]) -> bool:
 def twins(root: Path, spec: str, commit: str, locks: Mapping[str, Mapping], words: Mapping[str, str]) -> list[str]:
     """Các ý ĐÃ CÓ CHỮ mang cùng luật với `spec` ở `commit`."""
     mine = _bones(root, spec, commit)
-    return [i for i in sorted(words) if _one_rule(mine, _bones(root, _then(root, i, locks[i])["strategy"], locks[i]["commit"]))]
+    return [i for i in sorted(words) if _one_rule(mine, _bones(root, as_locked(root, i, locks[i])["strategy"], locks[i]["commit"]))]
 
 
 def twins_of_locked(root: Path, idea: str, was: Mapping, locks: Mapping[str, Mapping], words: Mapping[str, str]) -> list[str]:
     """Như `twins`, cho một ý đã khoá mà chưa có chữ."""
-    return twins(root, _then(root, idea, was)["strategy"], was["commit"], locks, words)
+    return twins(root, as_locked(root, idea, was)["strategy"], was["commit"], locks, words)
 
 
 def entangled(root: Path, idea: str, spec: str, locks: Mapping[str, Mapping], words: Mapping[str, str]) -> list[str]:
@@ -340,13 +414,15 @@ def entangled(root: Path, idea: str, spec: str, locks: Mapping[str, Mapping], wo
         i, commit = f.stem, locks[f.stem]["commit"] if f.stem in locks else "HEAD"
         if i == idea or i in words:
             continue
-        x = _then(root, i, {"commit": commit})
+        x = as_locked(root, i, {"commit": commit})
         try:
             theirs = _bones(root, x["strategy"], commit)
-        except NotAllowed:                                         # file của ý đó không còn ở đây
-            continue
+        except NotAllowed:                                         # file của ý đó không còn ở đây, hoặc đang hỏng: nó tự bị chặn, sửa xong mới
+            continue                                               # đăng ký lại được, và lúc đó phép so này được làm từ phía nó
         if _one_rule(mine, theirs) and not (i in locks and mine[0] == theirs[0]):
-            one = "" if i in locks else f"; cùng một luật thì chỉ giữ một số: dùng luôn số {i}, hoặc xoá {IDEAS}/{i}.json"
+            theirs_wins = f"xoá {IDEAS}/{idea}.json" if _file(root, idea).is_file() else f"đăng ký lại bằng số {i}"
+            one = "" if i in locks else (f". Cùng một luật thì chỉ giữ một số: giữ số {i} thì {theirs_wins}, giữ số {idea} thì xoá "
+                                         f"{IDEAS}/{i}.json, rồi commit")
             out.append(f"{spec} và ý {i} (chưa có chữ) chung một file luật, so sau khi bỏ tên và số: ý nào có chữ trước thì ý kia không thi được "
                        f"nữa. Hai luật khác nhau thì chép hàm dùng chung vào file riêng của từng ý{one}")
     return out
@@ -368,10 +444,10 @@ def conflicts(root: Path, spec: str, locks: Mapping[str, Mapping], words: Mappin
         was = _config(root, x["commit"]).get("exam") or {}
         if not any(_marker(idea) in ln for ln in now):
             out.append(f"{LOG} không có dòng nào chứa '{_marker(idea)}' của ý đã khoá: dòng bị sửa chữ thì trả lại như cũ; dòng nằm ở nhánh khác "
-                       f"thì git merge {x['commit'][:12]}")
+                       f"thì git merge {x['commit'][:12]} (git báo unrelated histories thì git fetch --unshallow trước)")
         elif len(now) < len(_rows(root, x["commit"])):
             out.append(f"{LOG} có ít lần thử hơn lúc khoá ý {idea}")
-        if _then(root, idea, x)["frozen"]["rules"] != _rules_hash() or any(exam.get(k) != was.get(k) for k in ("fill_cost", "stop_fill")):
+        if as_locked(root, idea, x)["frozen"]["rules"] != _rules_hash() or any(exam.get(k) != was.get(k) for k in ("fill_cost", "stop_fill")):
             out.append(f"luật chấm, exam.fill_cost hoặc exam.stop_fill khác lúc khoá ý {idea}: thước đo không được đổi giữa chừng")
     return out + [f"{spec} là cùng một luật với ý {i} đã thi (đổi tên, đổi số, bọc thêm vỏ hoặc import file của ý đó); mỗi luật thi một "
                   "lần. Khác thật thì viết phần khác đó vào file chính của ý" for i in twins(root, spec, "HEAD", locks, words)]
@@ -385,7 +461,7 @@ def ruler_changes(root: Path, locks: Mapping[str, Mapping]) -> list[str]:
     there = last["commit"]
     dirs = [d for d in CODE_DIRS if d != "strategy"]
     out = [n for n in _git(root, "diff", "--name-only", "-z", there, "HEAD", "--", *dirs).split("\0") if n and n != "config/settings.yaml"]
-    if _then(root, idea, last)["frozen"]["bars"] != _bars_hash(root):
+    if as_locked(root, idea, last)["frozen"]["bars"] != _bars_hash(root):
         out.append(f"{MANIFEST}: ý này chấm trên kho nến khác ý {idea}")
     was, now = ({f"{part}.{k}": v for part in _RULER for k, v in (_config(root, c).get(part) or {}).items()} for c in (there, "HEAD"))
     return out + [f"config/settings.yaml: {k} {was.get(k)} → {now.get(k)}" for k in sorted({*was, *now}) if was.get(k) != now.get(k)]
@@ -395,7 +471,7 @@ def lookalikes(root: Path, idea: str, entries: Iterable[str], locks: Mapping[str
     """{ý khác, đã khoá hay còn chờ: tỉ lệ lệnh sân tập trùng ngày và chiều}, từ `ALIKE` trở lên. Chỉ để báo: hai ý theo đà khác nhau
     thật cũng có thể trùng."""
     others = {f.stem: load(root, f.stem) for f in (Path(root) / IDEAS).glob("0??.json") if f.stem != idea}
-    others |= {i: _then(root, i, x) for i, x in locks.items() if i != idea}
+    others |= {i: as_locked(root, i, x) for i, x in locks.items() if i != idea}
     mine, out = set(entries), {}
     for i, x in sorted(others.items()):
         theirs = set(x["yard"]["entries"])

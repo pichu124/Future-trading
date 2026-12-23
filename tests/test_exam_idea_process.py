@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from backtest.exam import bars as B
-from backtest.exam import fake, idea_process, room
+from backtest.exam import fake, idea_process, purity, room
 from backtest.exam.idea_process import IdeaDied, IdeaFault, NotStarted
 from core.calendar import TradingCalendar
 from core.models import Bar, SignalAction
@@ -157,7 +157,7 @@ class TestSameAnswerAsInProcess:
                "sorted([A(2.0), A(1.0)])[0].x, B(1.0)._replace(x=2.0).x, C(1).name, repr(deque([1], 3)), max(defaultdict(int, {1: 2})), "
                "next(iter(OrderedDict(a=1))), str(timedelta(minutes=5)), round(-1.25, 1)")
         with start(f"return [] if ({day}) else 1", top=top) as idea:
-            assert idea.on_bar(BAR, FLAT) == []
+            assert idea.on_bar(BAR, FLAT) == idea.on_bar(NEXT_DAY, StrategyContext(0, None, (NEXT_DAY,))) == []
 
     def test_the_context_is_still_what_the_idea_imports(self, start):
         with start("return [] if isinstance(ctx, StrategyContext) and isinstance(bar, Bar) else 1", top="from strategy.base import StrategyContext") as idea:
@@ -172,10 +172,28 @@ class TestSameAnswerAsInProcess:
             out.append(idea._p)
         return out
 
-    def test_what_it_hides_in_the_library_goes_with_the_process(self, start, monkeypatch):
-        """Gắn vào module của Python thì sống qua đêm được, nên cả tiến trình bị thay sau một số phiên."""
+    @pytest.mark.parametrize("place,pin", [*((p, ".dem = 1") for p in ("math", "itertools", "Bar", "SignalAction", "SignalAction.HOLD", "type(SignalAction)",
+                                                                       "type(ctx)", "mean", "Counter", "Counter.most_common", "Sequence", "Sequence[float]",
+                                                                       "Strategy.on_bar", "type(field())", "type(linear_regression([0, 1], [0, 1]))",
+                                                                       "annotations", "type(annotations)")),
+                                           ("SignalAction._member_map_", "['dem'] = 1"), ("SignalAction._member_names_", "[:0] = ['dem']")])
+    def test_what_it_pins_on_a_shared_object_is_found_the_next_morning(self, start, place, pin):
+        """Module và lớp dùng chung không được nạp lại mỗi sáng: gắn thêm vào đó là nhớ qua đêm."""
+        top = ("from __future__ import annotations\nimport itertools, math\nfrom collections import Counter\nfrom dataclasses import field\nfrom statistics import linear_regression, mean\n"
+               "from typing import Sequence\nfrom strategy.base import Strategy")
+        with start(f"self.kho = {place}\nself.kho{pin}", top=top) as idea:
+            assert idea.on_bar(BAR, FLAT) == idea.on_bar(BAR, LATER) == []
+            with pytest.raises(IdeaFault, match="nhớ qua đêm"):
+                idea.on_bar(NEXT_DAY, StrategyContext(0, None, (NEXT_DAY,)))
+
+    def test_every_module_an_idea_may_import_is_watched(self):
+        assert {*idea_process.SHARED} == {*purity._IMPORTS} - {"__future__"} | {"strategy.base"}
+
+    def test_what_it_hides_deeper_goes_with_the_process(self, start, monkeypatch):
+        """Giấu sâu hơn trong thư viện Python thì không thấy được, nên cả tiến trình bị thay sau một số phiên."""
         monkeypatch.setattr(idea_process, "MAX_SESSIONS", 3)
-        memory = dict(on_bar="math.n = getattr(math, 'n', 0) + 1\nif math.n > 3: raise ValueError(f'nhớ {math.n} phiên')", top="import math")
+        memory = dict(on_bar="kho = statistics.random.Random\nkho.n = getattr(kho, 'n', 0) + 1\nif kho.n > 3: raise ValueError(f'nhớ {kho.n} phiên')",
+                      top="import statistics")
         with start(**memory) as idea:
             old = self._processes(idea, BAR, 10)
             assert all(p.poll() is not None for p in old if p is not old[-1]) and old[-1].poll() is None
@@ -259,9 +277,9 @@ class TestOnlyPlainSignalsGetThrough:
 
 class TestNothingReachesTheGrader:
     def test_changing_a_shared_class_changes_no_fill(self, tree, trending):
-        """Vá lớp Bar để engine khớp trên đường giá bịa: chỉ đổi được bản trong tiến trình của ý."""
-        patch = ("import core.models\n"
-                 "core.models.Bar.close = property(lambda s: s.low, lambda s, v: s.__dict__.__setitem__('that', v))\n")
+        """Vá lớp Bar để engine khớp trên đường giá bịa: chỉ đổi được bản trong tiến trình của ý. Vá đúng một lần: vá lại mỗi sáng thì bị bắt."""
+        patch = ("import core.models\nif not hasattr(core.models.Bar, 'close'):\n"
+                 "    core.models.Bar.close = property(lambda s: s.low, lambda s, v: s.__dict__.__setitem__('that', v))\n")
         src = IDEA.replace("from core.models import Signal", patch + "from core.models import Signal").replace(
             "bar.close", "bar.__dict__['that']")
         assert src.count("['that']") >= 2

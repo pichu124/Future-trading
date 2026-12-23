@@ -7,6 +7,7 @@ Hàng rào chặn NHẦM LẪN (chạy quên --from/--to, trỏ vào cả kho), 
 """
 from __future__ import annotations
 
+import itertools
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -15,13 +16,14 @@ from typing import Iterable, Optional
 EXAM, YARD, OOS_A, RESERVED, NEW = "phòng thi", "sân tập", "OOS-A niêm phong", "để dành cho #12, P1 và kiểm toán chi phí", \
     "phiên mới"
 
-# ngày cuối của từng vùng, theo thứ tự thời gian; sau vùng cuối là phiên mới
+# ngày cuối của từng vùng, theo thứ tự thời gian
 _ZONE_ENDS = (
     (date(2025, 7, 21), EXAM),
     (date(2025, 12, 31), YARD),
     (date(2026, 3, 24), OOS_A),
     (date(2026, 10, 14), YARD),
     (date(2027, 3, 31), RESERVED),
+    (date.max, NEW),
 )
 
 READERS: dict[str, frozenset[str]] = {
@@ -41,13 +43,22 @@ class SealedDates(ValueError):
 
 
 def zone(d: date) -> str:
-    return next((name for last, name in _ZONE_ENDS if d <= last), NEW)
+    return next(name for last, name in _ZONE_ENDS if d <= last)
 
 
-def spans(name: str) -> tuple[tuple[date, date], ...]:
-    """((ngày đầu, ngày cuối), …) của một vùng."""
-    firsts = [date.min] + [last + timedelta(days=1) for last, _ in _ZONE_ENDS]
-    return tuple((first, last) for first, (last, zone_name) in zip(firsts, _ZONE_ENDS) if zone_name == name)
+def spans(*names: str) -> tuple[tuple[date, date], ...]:
+    """((ngày đầu, ngày cuối), …) của các vùng này; các vùng liền nhau gộp thành một khoảng. Đầu để ngỏ là `date.min`, cuối là `date.max`."""
+    out, first = [], date.min
+    for wanted, zones in itertools.groupby(_ZONE_ENDS, key=lambda z: z[1] in names):
+        last = max(end for end, _ in zones)
+        if wanted:
+            out.append((first, last))
+        first = last + timedelta(days=last < date.max)            # sau `date.max` không còn ngày nào
+    return tuple(out)
+
+
+def _between(first: date, last: date) -> str:
+    return f"tới {last}" if first == date.min else f"từ {first}" if last == date.max else f"{first} → {last}"
 
 
 def allowed(d: date, purpose: str = "research") -> bool:
@@ -69,8 +80,9 @@ def sealed_note(days: Iterable[date], purpose: str = "research") -> str:
 def check(days: Iterable[date], purpose: str = "research", what: str = "dữ liệu") -> None:
     """Mọi ngày trong `days` đều được phép với `purpose`, không thì `SealedDates` (nêu vùng, số ngày, cách sửa)."""
     if bad := sealed_note(days, purpose):
-        yard = " hoặc ".join(f"{a} → {b}" for a, b in spans(YARD))
-        raise SealedDates(f"{what}: chạm ngày bị niêm phong — {bad}. Giới hạn bằng --from/--to trong sân tập ({yard}; CLAUDE.md mục 6b)")
+        may = " hoặc ".join(_between(*span) for span in spans(*READERS[purpose]))
+        raise SealedDates(f"{what}: chạm ngày bị niêm phong — {bad}. Giới hạn bằng --from/--to trong phần {purpose} được đọc ({may}; "
+                          "CLAUDE.md mục 6b)")
 
 
 def name_day(p: Path) -> Optional[date]:

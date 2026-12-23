@@ -77,7 +77,7 @@ git switch <nhánh AI nêu>
 ```
 
 ```bash
-git pull
+git pull --rebase
 ```
 
 **Đăng ký.** Máy soát code, thử xem ý có nhìn trước hay nhớ mức giá cũ không, đo lãi ròng và số lệnh ở sân tập, so với các ý khác. Mất vài phút:
@@ -114,7 +114,7 @@ lần `register`), và nhắc lại mọi dòng "Phải nói với người duy�
 | `yard.net_adr` | **tổng** lãi ròng cả sân tập, tính bằng số lần biên độ ngày trung bình |
 | `yard.per_day` | số lệnh mỗi phiên |
 | `yard.false_alarm` | kiểu lãi lỗ này được ĐẠT oan nhiều gấp mấy lần mức định; máy nhận tới 1,5 |
-| `measured` | đã đo ở sân tập mấy lần; càng nhiều lần thì con số trên càng ít giá trị |
+| `measured` | đã đo ở sân tập mấy lần, kể cả dưới số khác; càng nhiều lần thì con số trên càng ít giá trị |
 | `alike` | phần lệnh trùng với một ý khác |
 | `ruler` | máy chấm hoặc kho nến đã đổi gì so với ý trước |
 
@@ -127,10 +127,10 @@ và push:
 python -m backtest.exam approve 001 --words "…"
 ```
 
-**Thi.** Trên máy sẽ thi (nếu là máy đang chạy bot thì chờ ngoài giờ giao dịch, vì máy sẽ bận), và đừng để máy ngủ:
+**Thi.** Trên máy sẽ thi, còn trống khoảng 1,5 GB RAM, và đừng để máy ngủ. Nếu là máy đang chạy bot thì chờ ngoài giờ giao dịch, vì máy sẽ bận:
 
 ```bash
-git pull
+git pull --rebase
 ```
 
 ```bash
@@ -157,14 +157,16 @@ python -m backtest.exam list
 - **Ngày mà ý thấy là ngày giả:** mọi ngày bị dời đi cùng một số tuần, mã hợp đồng luôn là `VN30F`. Giờ trong ngày, thứ trong tuần và khoảng cách giữa các ngày thì
   đúng như thật. Nhờ vậy ý không thể thuộc lòng "ngày 16/11/2022 thì mua". Đổi lại, ý theo ngày trong tháng, theo tháng hay theo tuần đáo hạn không thi được ở đây
   (loại đó vốn cũng không đủ 0,56 lệnh/phiên).
-- **Mỗi sáng ý được nạp lại từ đầu**, không nhớ được gì của hôm trước. Cần các phiên trước thì khai `history_days` (tối đa 60) rồi đọc `ctx.history`. Phiên nào lịch sử
-  chưa đủ số phiên đã khai thì ý không được hỏi: đầu mỗi đoạn sân tập, và trong kỳ thi là quãng sau chỗ thiếu dữ liệu 04–09/2023. Khai vừa đủ dùng thôi, vì xin 60 phiên
-  thì mất khoảng 60 phiên thi ở quãng đó.
+- **Mỗi sáng ý được nạp lại từ đầu**, không nhớ được gì của hôm trước; gắn dữ liệu vào thư viện hay lớp dùng chung để nhớ qua đêm thì sáng sau máy báo lỗi. Cần các
+  phiên trước thì khai `history_days` (tối đa 60) rồi đọc `ctx.history`. Phiên nào lịch sử chưa đủ số phiên đã khai thì ý không được hỏi: đầu mỗi đoạn sân tập, và trong
+  kỳ thi là quãng sau chỗ thiếu dữ liệu 04–09/2023. Khai vừa đủ dùng thôi, vì xin 60 phiên thì mất khoảng 60 phiên thi ở quãng đó. ADR và các số khác lấy từ lịch sử
+  thì tính một lần mỗi sáng: tính lại ở từng nến trên 60 phiên lịch sử thì diễn tập quá 30 phút và bị từ chối.
 - **Mỗi lệnh đúng 1 hợp đồng.** Đặt 2 thì lệnh vào nào cũng bị từ chối. Khối lượng trong nến luôn là 0.
 - **Mọi con số nằm trong file của ý**, không đọc từ `config/settings.yaml` và không có `from_settings`: người duyệt thấy đủ, và bot live chạy đúng những con số đã thi.
-- **Tối đa 60 con số và chữ**, cộng cả các file `strategy/` mà ý import; số dài quá 4 chữ số, chữ dài quá 12 ký tự thì tính thành nhiều, bảng viết bằng tên hay
-  `True`/`False` thì mỗi ô là 1. `strategy/indicators.py` tốn 9, `strategy/signals.py` tốn 19. Các chiến lược cũ thì không import được (chúng đọc số từ `settings.yaml`):
-  cần hàm nào thì chép hàm đó sang.
+- **Tối đa 60 con số và chữ**, cộng cả các file `strategy/` mà ý import; cứ 4 chữ số hoặc 4 ký tự tính là 1, bảng viết bằng tên hay `True`/`False` thì mỗi ô là 1, và
+  một lệnh gọi có hơn 9 đối số cũng tính như một dòng bảng. `strategy/indicators.py` tốn 9, `strategy/signals.py` tốn 19. Các chiến lược cũ thì không import được (chúng
+  đọc số từ `settings.yaml`): cần hàm nào thì chép hàm đó sang. Một câu lệnh không quá 100 tên và số, một lớp không quá 60 dòng khai báo, một hàm không quá 60 tham số.
+- **Trường của mình đừng đặt tên `day`, `month`, `year`**: máy hay tưởng đó là đọc ngày của nến. Đặt `ngay`, `thang` thì không vướng.
 - **Thư viện:** `math`, `bisect`, `itertools`, `strategy/`, và vài tên của `typing`, `statistics`, `enum`, `collections`, `dataclasses`, `datetime`, `core.models`. Không có
   numpy hay pandas. Import thứ khác thì lời từ chối nói rõ được lấy gì. Mọi import nằm ở đầu file.
 - **Ý này không import file của ý khác**, và `strategy/__init__.py` để trống: máy coi hai ý như vậy là cùng một luật nên chỉ một ý được thi. Hàm nào cần dùng lại thì
@@ -179,25 +181,33 @@ Tắt máy, mất điện hay Ctrl+C lúc nào cũng được: gõ lại đúng 
 | Máy nói | Nghĩa là | Làm gì |
 |---|---|---|
 | lời từ chối khác các dòng dưới | thiếu một điều kiện | sửa đúng điều nó nêu, gõ lại |
-| `chưa có strategy/….py trong commit hiện tại` | chưa lấy file AI viết về máy này | `git fetch`, `git switch <nhánh AI nêu>`, `git pull` |
-| `trên GitHub có hồ sơ ý … mới hơn bản ở đây` | bản đăng ký hoặc duyệt sau cùng nằm ở nhánh nó nêu | gõ `git switch …` và `git pull` như lời báo, rồi gõ lại. Vẫn muốn thi bản ở đây thì bảo AI duyệt lại bản này |
-| `invalid reference` khi gõ `git switch` | thư mục trên máy này chỉ theo dõi một nhánh | `git remote set-branches origin '*'`, `git fetch`, rồi gõ lại |
-| `commit hiện tại chưa có trên GitHub` | máy này có commit chưa đẩy | `git push`; bị từ chối thì `git pull --rebase`, rồi `git push` |
+| `chưa có strategy/….py trong commit hiện tại` | chưa lấy file AI viết về máy này | `git fetch`, `git switch <nhánh AI nêu>`, `git pull --rebase` |
+| `trên GitHub có hồ sơ ý …`, `có lời duyệt của chính bản này`, `có bản mới hơn của ý …` | bản đăng ký hoặc duyệt sau cùng nằm ở nhánh nó nêu | gõ `git switch …` và `git pull --rebase` như lời báo, rồi gõ lại. Vẫn muốn thi bản ở đây thì bảo AI đăng ký lại bản này (miễn phí), rồi bạn duyệt lại |
+| `có bản khác của ý …, mà bản ở đây chưa biết` | hai nơi cùng dùng một số mà chưa thấy bản của nhau, hoặc bản kia được duyệt sau lúc đăng ký bản ở đây | chọn một bản; ở nhánh của bản đó đăng ký lại (miễn phí) rồi duyệt. Hai ý khác nhau thì một ý đổi sang số chưa dùng |
+| `invalid reference` khi gõ `git switch` | thư mục trên máy này chỉ theo dõi một nhánh | `git remote set-branches origin "*"`, `git fetch`, rồi gõ lại |
+| `Need to specify how to reconcile divergent branches` | máy này và GitHub cùng có commit mới, mà gõ `git pull` trơn | `git pull --rebase`, rồi `git push` |
+| `git đang rebase dở`, `git đang merge dở` | lần `git pull` trước bị xung đột, chưa làm xong | nhờ AI gỡ, hoặc gõ lệnh `--abort` nó nêu để quay về như trước khi `git pull` |
+| `commit hiện tại chưa có trên GitHub` | máy này có commit chưa đẩy | gõ lệnh `git push` nó nêu; bị từ chối thì `git pull --rebase`, rồi `git push` |
 | `chưa đối chiếu với bản kê trên máy này` | chưa chạy `bars check`, hoặc kho nến đổi từ lần chạy trước | `python -m backtest.exam bars check` rồi gõ lại |
 | `kho nến tải dở`, `Nến khác bản kê` | file tháng nó nêu thiếu hoặc khác nến | xoá đúng các file đó, chạy lại lệnh tải; vẫn vậy thì chép kho từ bản lưu lúc lập bản kê |
 | `kho chỉ có … phiên`, `kho nến sân tập thiếu` | tải hụt vài phiên | xoá file các tháng nó nêu rồi chạy lại lệnh tải (07/2020, 03–09/2023 và 03/2024 thì nguồn vốn thiếu, để yên). Vẫn hụt thì báo AI |
 | `đã có …bars_manifest.json và nó khác kho này` | bản kê chỉ lập một lần | chạy `bars check`, làm theo lời nó |
 | `không có dòng nào chứa … của ý đã khoá` | dòng lần thử của một ý đã khoá bị sửa chữ, hoặc còn nằm ở nhánh khác | làm theo lời báo (AI làm) |
-| `chung một file luật` | ý này import file chính của một ý chưa có chữ, hoặc ngược lại, hoặc hai ý chỉ khác tên và số; ý nào có chữ trước thì ý kia mất lượt | cùng một luật thì chỉ giữ một số: dùng luôn số kia, hoặc xoá hồ sơ của nó như lời báo rồi commit. Hai luật khác nhau thì chép hàm dùng chung vào file riêng của từng ý |
-| `bị hỏng, có thể vì gộp nhánh còn dở` | hồ sơ của một ý còn dấu xung đột của git | nhờ AI sửa hoặc xoá đúng file nó nêu, ở đúng nhánh nó nêu |
+| `khác bản đăng ký` | code, cấu hình, lịch nghỉ hoặc bản kê nến đã đổi sau khi đăng ký | bảo AI đăng ký lại, rồi bạn duyệt lại; không tốn lượt |
+| `có … dòng lần thử của ý …, mỗi dòng trừ một lượt` | hai nhánh cùng ghi lời duyệt của một ý rồi gộp lại | nhờ AI xoá dòng thừa trong `research/log.md`, commit, push |
+| `chung một file luật` | ý này import file chính của một ý chưa có chữ, hoặc ngược lại, hoặc hai ý chỉ khác tên và số; ý nào có chữ trước thì ý kia mất lượt | cùng một luật thì chọn giữ một số rồi làm theo lời báo. Hai luật khác nhau thì chép hàm dùng chung vào file riêng của từng ý |
+| `bị hỏng, có thể vì gộp nhánh còn dở` | file nó nêu còn dấu xung đột của git | nhờ AI sửa hoặc xoá đúng file đó, ở đúng nhánh nó nêu; riêng `bars_manifest.json` thì nhờ AI lấy lại bản lành gần nhất trong lịch sử git |
+| `gõ sai ở dòng …, hoặc còn dấu gộp nhánh` | file cấu hình nó nêu viết sai, hay gặp nhất là thiếu dấu cách sau dấu hai chấm | sửa dòng đó, commit, push, gõ lại |
+| `không phải một ngày viết kiểu 2027-02-08` | trong `config/holidays.yaml` có ngày gõ sai (`2027-2-8`, `08/02/2027`, 30 tháng 2) | sửa ngày đó thành năm-tháng-ngày đủ hai chữ số, commit, push, gõ lại |
 | `là cùng một luật với ý …` | luật này đã thi, chỉ khác tên, số hoặc vỏ | không thi lại được; khác thật thì viết phần khác đó vào file chính của ý |
 | `nến sân tập trên máy này khác lúc đăng ký`, `đo lại ở sân tập ra khác hồ sơ` | hồ sơ được đo trên nến khác | đăng ký và duyệt lại trên máy này, không tốn lượt |
 | `sẽ chạy thay module cùng tên` | có file lạ ở gốc repo hoặc trong thư mục code | dời file đó đi chỗ khác |
+| `diễn tập: …`, `có ít lần thử hơn lúc khoá ý …`, `không phải do phòng thi tạo` | code của ý, sổ lần thử hoặc tag có chỗ lạ; chưa mất lượt | dán nguyên câu đó vào phiên AI |
 | `chưa đẩy được tag`, `không đọc được tag trên GitHub` | mạng hoặc đăng nhập | kiểm mạng, đăng nhập, gõ lại **trên chính máy đó** |
 | `chưa chấm xong` | đã khoá, chưa có kết quả; không phải KHÔNG | làm theo lời báo rồi gõ lại đúng lệnh cũ |
 | `đã khoá trên Python …` | máy đã đổi bản Python sau khi khoá | cài đúng bản đó rồi gõ lại |
 | `đã được mở ở nơi khác`, `do máy … nhận, không phải máy này` | máy kia đã khoá | thi tiếp ở máy kia; máy kia hỏng hẳn, mất thư mục `state` hoặc đã đổi tên thì thêm `--take-over` |
-| `đã khoá cho một hồ sơ KHÁC` | số ý này đã dùng cho một bản khác | `git pull`; vẫn vậy thì đăng ký bằng số chưa dùng |
+| `đã khoá cho một hồ sơ KHÁC` | số này đã khoá cho bản mà lời báo nêu tên | bản đó chưa có chữ thì gõ lệnh `git checkout …` nó nêu rồi gõ lại lệnh thi để chấm nốt. Bản ở đây muốn thi thì đăng ký bằng số chưa dùng |
 | `Đây không phải chữ KHÔNG` | máy chấm hỏng, hoặc tiến trình của ý lúc chết lúc không | gõ lại một lần; vẫn vậy thì dán dòng đó vào phiên AI (không có giá nào trong đó) |
 | `đã bị xoá` / `đã bị ghi đè` | có người đụng vào khoá | dừng, đừng thi thêm ý nào, báo trong phiên AI |
 

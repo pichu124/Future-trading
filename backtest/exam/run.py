@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Mapping, Optional
 
@@ -51,53 +51,76 @@ def _text(place: lock.Place, *args: str) -> str:
     return lock.must(place, *args).decode("utf-8").strip()
 
 
-def _branches(place: lock.Place) -> dict[str, str]:
+def branches(place: lock.Place) -> dict[str, str]:
     """{nhánh đang có trên GitHub: ref vừa tải về}. `--prune`: máy này còn nhớ nhánh đã xoá thì nhánh mới trùng một phần tên không tải về được."""
     lock.must(place, "fetch", "-q", "--prune", "--no-tags", place.remote, f"+refs/heads/*:refs/remotes/{place.remote}/*", timeout=600)
     names = [ln.split("\trefs/heads/", 1)[1] for ln in _text(place, "ls-remote", "--heads", place.remote).splitlines()]
     return {n: f"refs/remotes/{place.remote}/{n}" for n in names}
 
 
-def _versions(place: lock.Place, branches: Mapping[str, str], idea: str) -> dict[str, str]:
-    """{nhánh: lúc hồ sơ của ý ở đó được đăng ký hoặc duyệt lần cuối}. Nhánh không có hồ sơ đó thì không tính."""
-    name, out = f"{registry.IDEAS}/{idea}.json", {}
-    for branch, ref in branches.items():
+def versions(place: lock.Place, there: Mapping[str, str], idea: str) -> tuple[dict[str, dict], dict[str, dict]]:
+    """{nhánh trên GitHub: hồ sơ của ý ở đó}, tách hai phần: nhánh có commit mà ở đây chưa có, và nhánh đã nằm trọn trong commit hiện tại
+    (hồ sơ hỏng ở đó thì bỏ qua)."""
+    name, out = f"{registry.IDEAS}/{idea}.json", ({}, {})
+    merged = _text(place, "for-each-ref", "--format=%(refname)", "--merged", "HEAD", f"refs/remotes/{place.remote}/").split()
+    for branch, ref in there.items():
         if row := _text(place, "ls-tree", ref, "--", name).split():
-            where = "trong commit hiện tại" if ref == "HEAD" else f"ở nhánh {branch} trên GitHub"
-            out[branch] = registry.saved_at(registry.parse(_text(place, "cat-file", "blob", row[2]), f"{name} {where}"))
+            try:
+                out[ref in merged][branch] = registry.parse(lock.must(place, "cat-file", "blob", row[2]), f"{name} ở nhánh {branch} trên GitHub")
+            except NotAllowed:
+                if ref not in merged:
+                    raise
     return out
 
 
-def after_all(place: lock.Place, idea: str, now: datetime) -> datetime:
-    """Giờ ghi vào một bản mới của hồ sơ: sau mọi bản đã có trên GitHub, kể cả khi đồng hồ các máy lệch nhau. Nhờ vậy bản ghi sau cùng luôn
-    là bản mới nhất, và "duyệt lại" luôn là lối ra."""
-    return max([now, *(datetime.fromisoformat(at) + timedelta(seconds=1) for at in _versions(place, _branches(place), idea).values())])
+def latest(there: Mapping[str, dict]) -> list[tuple[str, dict]]:
+    """[(nhánh, bản)] của các bản chưa bị bản nào khác trong đó thay, ghi sau cùng đứng đầu. Bản nào thay bản nào thì xem lúc đăng ký nó đã biết
+    bản nào (`seen`), không xem giờ: đồng hồ các máy lệch nhau. Một bản nằm ở nhiều nhánh thì lấy nhánh có lời duyệt."""
+    saved = lambda found: registry.saved_at(found[1])
+    replaced = {mark for x in there.values() for mark in x["seen"]}
+    left = [found for found in there.items() if registry.marks(found[1])[-1] not in replaced]
+    by = {registry.content_hash(x): (branch, x) for branch, x in sorted(left, key=lambda found: (bool(found[1]["approval"]), saved(found)))}
+    return sorted(by.values(), key=saved, reverse=True)
 
 
-def _newer(place: lock.Place, branches: Mapping[str, str], idea: str) -> list[str]:
-    """Các nhánh có hồ sơ của ý được đăng ký hoặc duyệt SAU bản ở đây, mới nhất đứng đầu."""
-    here, there = _versions(place, {"HEAD": "HEAD"}, idea).get("HEAD", ""), _versions(place, branches, idea)
-    return sorted((b for b, at in there.items() if at > here), key=there.get, reverse=True)
+def elsewhere(place: lock.Place, there: Mapping[str, str], idea: str, x: Optional[Mapping]) -> list[str]:
+    """Các bản của ý trên GitHub mà hồ sơ `x` ở đây chưa tính tới, và lời duyệt của chính bản này nếu nó chỉ nằm ở nhánh khác. Bản chưa ai duyệt
+    ở một nhánh đã gộp vào đây thì thôi: người gộp đã chọn."""
+    ahead, merged = versions(place, there, idea)
+    mine, out = registry.marks(x) if x else [], []
+    for branch, other in latest({**ahead, **merged} if x else ahead):
+        its, go = registry.marks(other), f"git switch {branch} rồi git pull --rebase"       # trơn thì git không chạy khi hai bên cùng có commit mới
+        what = f"{registry.card(other)}, {'đã' if other['approval'] else 'chưa'} duyệt"
+        if not x:
+            out.append(f"nhánh {branch} trên GitHub có hồ sơ ý {idea}, {what}: {go}")
+        elif its[0] == mine[0]:
+            if other["approval"] and not x["approval"]:
+                out.append(f"nhánh {branch} trên GitHub có lời duyệt của chính bản này: {go}")
+        elif mine[-1] in other["seen"]:
+            out.append(f"nhánh {branch} trên GitHub có bản mới hơn của ý {idea}, {what}: {go}. Vẫn muốn thi bản ở đây thì đăng ký lại nó (miễn "
+                       "phí) rồi duyệt")
+        elif its[-1] not in x["seen"] and (branch in ahead or other["approval"]):
+            out.append(f"nhánh {branch} trên GitHub có bản khác của ý {idea}, {what}, mà bản ở đây chưa biết. Muốn thi bản nào thì ở nhánh của bản "
+                       "đó đăng ký lại nó (miễn phí) rồi duyệt")
+    return out
 
 
 def preflight(place: lock.Place, idea: str, store: Path, today: date) -> tuple[str, dict]:
     """(commit sẽ chấm, hồ sơ ghi vào khoá), hoặc `NotAllowed` nêu mọi điều còn thiếu. Không mở file nến nào."""
-    root, branches, bad = place.root, _branches(place), registry.obstacles(place.root, idea)
-    if newer := _newer(place, branches, idea):              # lời duyệt thường nằm ở nhánh của phiên AI
-        bad.insert(0, f"nhánh {', '.join(newer)} trên GitHub có hồ sơ ý {idea} mới hơn bản ở đây: git switch {newer[0]} rồi git pull (vẫn muốn "
-                      "thi bản ở đây thì duyệt lại nó)")
-    if bad:
+    root, there, x = place.root, branches(place), registry.load(place.root, idea)
+    if bad := elsewhere(place, there, idea, x) + registry.obstacles(root, idea):       # lời duyệt thường nằm ở nhánh của phiên AI
         raise NotAllowed("; ".join(bad))
-    x = registry.load(root, idea)
     urls = _text(place, "remote", "get-url", "--all", place.remote) + "\n" + _text(place, "remote", "get-url", "--all", "--push", place.remote)
     if other := {plain_url(u) for u in urls.splitlines()} - {OFFICIAL}:
         bad.append(f"{place.remote} chỉ được trỏ tới {OFFICIAL}, đang có {', '.join(sorted(other))} (git remote -v)")
-    head = _text(place, "rev-parse", "HEAD")
-    if not {*_text(place, "for-each-ref", "--format=%(refname)", "--contains", head).split()} & {*branches.values()}:
-        bad.append("commit hiện tại chưa có trên GitHub (git push nhánh này trước)")
+    head, branch = _text(place, "rev-parse", "HEAD"), _text(place, "rev-parse", "--abbrev-ref", "HEAD")
+    if not {*_text(place, "for-each-ref", "--format=%(refname)", "--contains", head).split()} & {*there.values()}:
+        bad.append("commit hiện tại chưa có trên GitHub: " + (
+            f"git push -u {place.remote} {branch}" if branch != "HEAD" else
+            f"đang không đứng ở nhánh nào, nên git switch -c thi-{idea} rồi git push -u {place.remote} thi-{idea}"))
     if x["min_per_day"] != room.min_per_day(load_settings(root / "config" / "settings.yaml")):
         bad.append("số lệnh/phiên tối thiểu trong hồ sơ khác luật")
-    want, locks, words = json.loads((root / registry.MANIFEST).read_text(encoding="utf-8")), lock.locked(place), lock.results(place)
+    want, locks, words = registry.bars_manifest(root), lock.locked(place), lock.results(place)
     bad += [f"bản kê nến: {p}" for p in bars.too_short(want, RULES, TradingCalendar.default())]
     if gone := bars.absent(store, want):
         bad.append(f"kho nến {store} thiếu {len(gone)} file: {', '.join(gone[:5])}")
@@ -106,7 +129,7 @@ def preflight(place: lock.Place, idea: str, store: Path, today: date) -> tuple[s
                    "python -m backtest.exam bars check rồi gõ lại")
     bad += registry.conflicts(root, x["strategy"], locks, words) + registry.entangled(root, idea, x["strategy"], locks, words)
     if registry.time_is_up(locks, words, today):
-        bad.append("đã quá hai năm kể từ ý thi đầu tiên mà chưa ý nào ĐẠT: dừng (CLAUDE.md mục 6b)")
+        bad.append(registry.OVER)
     if bad:
         raise NotAllowed("; ".join(bad))
     return head, {"content": registry.content_hash(x)}
@@ -220,10 +243,13 @@ def run(place: lock.Place, idea: str, store: Path, today: date, reports: Path, t
     if bad := lock.audit(place):
         raise lock.Tampered("; ".join(bad))
     x, was = registry.load(place.root, idea), lock.opened(place, idea)
+    word = lock.results(place).get(idea)
     if was and x and registry.content_hash(x) != was["note"]["content"]:
-        raise NotAllowed(f"số {idea} đã khoá cho một hồ sơ KHÁC hồ sơ trên máy này (thử git pull). Bản ở đây chưa bao giờ được chấm; "
-                         "muốn thi nó thì đăng ký bằng số chưa dùng")
-    if word := lock.results(place).get(idea):
+        raise NotAllowed(f"số {idea} đã khoá cho một hồ sơ KHÁC hồ sơ ở đây: {registry.card(registry.as_locked(place.root, idea, was))}, "
+                         f"{'đã' if word else 'chưa'} có chữ. " +
+                         ("" if word else f"Chấm nốt bản đó: git checkout {was['commit'][:12]} -- {registry.IDEAS}/{idea}.json rồi gõ lại. ") +
+                         "Bản ở đây chưa bao giờ được chấm; muốn thi nó thì đăng ký bằng số chưa dùng")
+    if word:
         return word                                        # đã chấm: chỉ đọc lại chữ
     if was:
         _one_word_a_rule(place, idea, was["commit"])

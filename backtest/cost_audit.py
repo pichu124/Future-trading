@@ -407,6 +407,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--latency-ms", type=float, default=None, help="mặc định paper.latency_ms")
     args = ap.parse_args(argv)
     try:
+        fence.check(pd.date_range(args.date_from, args.date_to).date, "cost", "--from/--to")
         s = load_settings()
         raw = Path(args.raw) if args.raw else s.path("paths.data_dir") / "raw"
         source = args.source or s.get("feeds.primary", "dnse") or "dnse"

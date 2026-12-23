@@ -129,6 +129,14 @@ class World:
         commit((place or self.place).root)
         git((place or self.place).root, "push", "-q", "origin", f"HEAD:{branch}")
 
+    def again(self, place, at=NOW, save=True, approve=True, idea="001", spec="strategy.y_001:FirstHour", **text):
+        """Đăng ký lại rồi duyệt trên máy này bằng dòng lệnh; `save`: mỗi bước một commit."""
+        self.monkeypatch.setattr(R, "measure", lambda *a, **k: dict(YARD))
+        for step in (["register", idea, "--strategy", spec, *asked(**text)], ["approve", idea, "--words", "Duyệt"])[:1 + approve]:
+            assert cli.main(["--store", str(self.store), *step], place=place, now=at) == 0
+            if save:
+                commit(place.root)
+
     def run(self, idea, place=None, **kw):
         if self.before is None:                                    # Windows: hai file tạm của capfd nằm sẵn ở đây
             self.before = set(self.temp.iterdir())
@@ -382,11 +390,23 @@ class TestANumberIsUsedOnce:
     def test_another_idea_under_a_number_that_passed(self, done, capfd):
         enrol(done.place.root, "001", "strategy.y_002:FirstHour", text={**TEXT, "title": "Ý khác hẳn"})
         done.push()
-        with pytest.raises(registry.NotAllowed, match="hồ sơ KHÁC"):
+        with pytest.raises(registry.NotAllowed, match="hồ sơ KHÁC.*“Ý mẫu” .*, đã có chữ.*số chưa dùng") as e:
             done.run("001")
+        assert "git checkout" not in str(e.value) and DAT not in str(e.value)
         assert TestCommandLine().go(done, "list") == 0
         row = next(ln for ln in capfd.readouterr().out.splitlines() if ln.startswith("001"))
         assert "KHÁC" in row and DAT not in row
+
+    def test_an_interrupted_exam_whose_record_was_replaced_here_can_be_finished(self, w, monkeypatch):
+        """Khoá xong thì mất điện, mở máy đang đứng ở nhánh có bản khác của ý 001 (hoặc pull về một bản mới hơn)."""
+        lock.acquire(w.place, "001", git(w.place.root, "rev-parse", "HEAD"), w.note("001"))
+        locked = w.note("001")
+        enrol(w.place.root, "001", "strategy.y_moi:FirstHour", text={**TEXT, "title": "Bản khác"})
+        monkeypatch.setattr(R, "score", lambda *a: KHONG)
+        with pytest.raises(registry.NotAllowed, match="hồ sơ KHÁC.*“Ý mẫu” .*, chưa có chữ") as e:
+            w.run("001")
+        git(w.place.root, *re.search(r"git (checkout \w+ -- \S+\.json)", str(e.value))[1].split())       # làm đúng lời báo
+        assert w.note("001") == locked and w.run("001") == KHONG
 
     def test_a_used_number_can_be_neither_registered_nor_approved_again(self, done, capfd):
         for cmd in (["register", "001", "--strategy", "strategy.y_002:FirstHour", *asked()], ["approve", "001", "--words", "ok"]):
@@ -495,7 +515,14 @@ class TestNothingIsReadUnlessTheLockIsOnGitHub:
 
     def test_the_commit_is_not_on_github_yet(self, w):
         commit(w.place.root)
-        self.refused(w, match="push")
+        self.refused(w, match="git push -u origin main")
+
+    def test_no_branch_at_all(self, w):
+        """Sau `git checkout <commit>` thì `git push` không đẩy được gì: phải nói cách lập nhánh."""
+        git(w.place.root, "checkout", "-q", "--detach")
+        assert R.preflight(w.place, "001", w.store, TODAY)          # commit này có trên GitHub thì vẫn thi được
+        commit(w.place.root)
+        self.refused(w, match="không đứng ở nhánh nào.*git switch -c thi-001.*git push -u origin thi-001")
 
     def test_a_month_is_missing_from_the_store(self, w):
         store = w.tmp / "kho_thieu"
@@ -519,7 +546,7 @@ class TestNothingIsReadUnlessTheLockIsOnGitHub:
         self.refused(w, match="chưa commit")
         commit(w.place.root)
         git(w.place.root, "push", "-q", "origin", "main")
-        self.refused(w, match="strategy khác bản đăng ký")
+        self.refused(w, match="strategy khác bản đăng ký.*đăng ký và duyệt lại")
 
     def test_the_file_asks_for_fewer_trades_than_the_rule(self, w):
         f = w.place.root / registry.IDEAS / "001.json"
@@ -533,70 +560,189 @@ class TestNothingIsReadUnlessTheLockIsOnGitHub:
         monkeypatch.setattr(registry, "time_is_up", lambda *a: True)
         self.refused(w, match="hai năm")
 
-    @pytest.mark.parametrize("late_here", [False, True])
-    def test_the_version_approved_last_is_the_one_examined(self, w, monkeypatch, late_here):
-        """Duyệt bản 1 ở một nhánh, bỏ, duyệt bản 2 ở nhánh khác. Gộp squash hay rebase nhánh cũ làm commit của bản 1 trông mới hơn: nếu
-        tin ngày của commit thì bản đã bỏ bị khoá và chấm thay."""
-        w.no_rehearsal()
-        days = ["2020-01-01T00:00:00+07:00", "2027-06-01T00:00:00+07:00"]
-        other = w.machine("may2")
-        monkeypatch.setenv("GIT_COMMITTER_DATE", days[not late_here])
-        enrol(other.root, "001", "strategy.y_moi:FirstHour", at=NOW + timedelta(seconds=1))
-        w.push(other, "nhanh-khac")
-        monkeypatch.setenv("GIT_COMMITTER_DATE", days[late_here])
+    @pytest.mark.parametrize("hours", [-5, 5])
+    def test_two_versions_that_do_not_know_each_other_stop_both_machines(self, w, hours):
+        """Bản ở nhà duyệt xong mà chưa đẩy được, phiên AI đăng ký và duyệt một bản khác. Đồng hồ hai máy lệch nhau nên giờ trong hồ sơ không
+        phân xử được: hai bên cùng dừng, và đăng ký lại ở bên nào thì bên đó thi được."""
+        ai = w.machine("may2")
+        enrol(ai.root, "001", "strategy.y_moi:FirstHour", text={**TEXT, "title": "Bản hai"}, at=NOW + timedelta(hours=hours))
+        w.push(ai, "claude/phien-7")
         w.push()                                                   # hai nhánh rẽ ra: bên nào cũng có commit mà bên kia không có
-        self.refused(w, match="nhánh nhanh-khac .*git switch nhanh-khac rồi git pull.*duyệt lại")
-        registry.approve(w.place.root, "001", "Vẫn thi bản này", NOW + timedelta(minutes=2))
-        w.push()                                                   # lối ra: bản nào được duyệt sau cùng thì là bản đó
+        self.refused(w, match="^nhánh claude/phien-7 .*“Bản hai” .*, đã duyệt.*đăng ký lại")
+        with pytest.raises(registry.NotAllowed, match="^nhánh main .*“Ý mẫu” .*, đã duyệt.*đăng ký lại"):
+            R.preflight(ai, "001", w.store, TODAY)
+        w.again(w.place)
+        w.push()
         assert R.preflight(w.place, "001", w.store, TODAY)[1]["content"] == w.note("001")["content"]
+        with pytest.raises(registry.NotAllowed, match="^nhánh main .*mới hơn.*git switch main rồi git pull --rebase"):
+            R.preflight(ai, "001", w.store, TODAY)
 
     @pytest.mark.parametrize("step,why", [(1, "chưa được duyệt"), (0, "chưa đăng ký")])
-    def test_the_approval_sits_on_the_branch_of_the_ai_session(self, w, step, why):
+    def test_the_approval_sits_on_the_branch_of_the_ai_session(self, w, capfd, step, why):
         """Phiên AI không được tự đẩy lên main nên lời duyệt nằm ở nhánh của nó: `git pull` ở đây không lấy được, phải nêu tên nhánh."""
         root = w.place.root
         git(root, "push", "-q", "origin", "HEAD:refs/heads/claude/phien-7")
         git(root, "reset", "-q", "--hard", git(root, "rev-list", "--reverse", "HEAD").split()[step])
         git(root, "push", "-qf", "origin", "HEAD:main")
-        self.refused(w, match=f"^nhánh claude/phien-7 .*git switch claude/phien-7 rồi git pull.*ý 001 {why}")
+        self.refused(w, match=f"^nhánh claude/phien-7 .*git switch claude/phien-7 rồi git pull --rebase.*ý 001 {why}")
+        assert TestCommandLine().go(w, "approve", "001", "--words", "ok") == 1      # duyệt lần nữa ở đây thì gộp nhánh sẽ thừa một dòng lần thử
+        assert "git switch claude/phien-7 rồi git pull --rebase" in capfd.readouterr().err
 
-    def test_the_newest_of_several_branches_is_the_one_to_go_to(self, w):
-        other = w.machine("may2")
-        for minutes, branch in ((3, "a-duyet-truoc"), (9, "b-duyet-sau")):
-            registry.approve(other.root, "001", "Duyệt", NOW + timedelta(minutes=minutes))
-            w.push(other, branch)
-        self.refused(w, match="nhánh b-duyet-sau, a-duyet-truoc .*git switch b-duyet-sau rồi")
-
-    @pytest.mark.parametrize("hours", [-5, 5])
-    def test_the_last_approval_is_the_newest_even_when_the_clocks_disagree(self, w, hours):
-        """Đồng hồ của phiên AI lệch vài giờ. So giờ suông thì hoặc bản cũ bị khoá, hoặc hai nhánh chỉ qua chỉ lại và duyệt lại cũng vô ích."""
-        def approve(place, branch, now):
-            assert cli.main(["approve", "001", "--words", "Duyệt"], place=place, now=now) == 0
-            w.push(place, branch)
-        ai = w.machine("may2")
-        approve(ai, "claude/phien-7", NOW + timedelta(hours=hours))
-        self.refused(w, match="git switch claude/phien-7")
-        assert R.preflight(ai, "001", w.store, TODAY)               # sang nhánh đó thì thi được, không bị chỉ ngược về main
-        approve(w.place, "main", NOW + timedelta(minutes=2))
+    def test_the_commands_it_names_work_when_both_sides_have_a_new_commit(self, w):
+        """Máy thi còn một commit chưa đẩy (sổ sân tập của ý bị từ chối) thì `git pull` trơn báo "Need to specify how to reconcile divergent
+        branches", và gõ lại thì máy vẫn chỉ đúng lệnh đó."""
+        w.again(w.place, approve=False)
+        w.push()
+        ai, root = w.machine("may2"), w.place.root
+        git(ai.root, "reset", "-q", "--hard", "origin/main")
+        assert TestCommandLine().go(w, "approve", "001", "--words", "Duyệt", place=ai) == 0
+        w.push(ai)
+        registry.log_yard(root, "002", "strategy.y_002:FirstHour", "abc", {"refused": "ít lệnh"}, TODAY)
+        commit(root)
+        git(root, "branch", "-q", "--set-upstream-to", "origin/main")
+        for _ in range(2):                                         # lời duyệt nằm ở GitHub; lấy về rồi thì commit ở đây phải đẩy
+            with pytest.raises(registry.NotAllowed) as e:
+                R.preflight(w.place, "001", w.store, TODAY)
+            for command in re.findall(r"git [a-z]+(?: (?!rồi )[-\w/]+)*", str(e.value).split(";")[0]):
+                git(root, *command.split()[1:])
         assert R.preflight(w.place, "001", w.store, TODAY)
 
+    @pytest.mark.parametrize("hours", [-5, 5])
+    def test_the_newer_version_is_the_one_that_knows_the_other_whatever_the_clocks_say(self, w, capfd, hours):
+        ai = w.machine("may2")
+        w.again(ai, at=NOW + timedelta(hours=hours), title="Bản hai")
+        w.push(ai, "claude/phien-7")
+        self.refused(w, match="^nhánh claude/phien-7 .*mới hơn.*“Bản hai” .*, đã duyệt.*git switch claude/phien-7 rồi git pull --rebase")
+        assert R.preflight(ai, "001", w.store, TODAY)               # sang nhánh đó thì thi được, không bị chỉ ngược về main
+        capfd.readouterr()
+        assert TestCommandLine().go(w, "approve", "001", "--words", "ok") == 1      # lời duyệt không được rơi vào bản cũ
+        assert "“Bản hai”" in capfd.readouterr().err
+        w.again(w.place, at=NOW + timedelta(minutes=2))
+        w.push()
+        assert R.preflight(w.place, "001", w.store, TODAY)
+
+    def test_an_approval_that_came_after_the_registration_is_not_passed_over(self, w):
+        """Bản ở đây đăng ký khi bản kia chưa duyệt; người dùng đổi ý, duyệt bản kia sau cùng, lúc bản ở đây chưa đẩy lên."""
+        ai = w.machine("may2")
+        w.again(ai, title="Bản một", approve=False)
+        w.push(ai, "claude/phien-7")
+        w.again(w.place, title="Bản hai")
+        assert TestCommandLine().go(w, "approve", "001", "--words", "Thôi, duyệt bản một", place=ai) == 0
+        w.push(ai, "claude/phien-7")
+        w.push()
+        self.refused(w, match="^nhánh claude/phien-7 .*“Bản một” .*, đã duyệt, mà bản ở đây chưa biết.*đăng ký lại")
+        with pytest.raises(registry.NotAllowed, match="^nhánh main .*“Bản hai” .*, đã duyệt, mà bản ở đây chưa biết.*đăng ký lại"):
+            R.preflight(ai, "001", w.store, TODAY)
+        w.again(w.place, title="Bản hai")
+        w.push()
+        assert R.preflight(w.place, "001", w.store, TODAY)
+
+    @pytest.mark.parametrize("hours", [-5, 5])
+    def test_an_approved_copy_is_found_among_copies_that_are_not(self, w, hours):
+        """Cùng một bản ở ba nhánh, chỉ một nhánh có lời duyệt; đồng hồ của máy ghi lời duyệt lệch."""
+        w.again(w.place, approve=False)
+        w.push()
+        ai = w.machine("may2")
+        git(ai.root, "reset", "-q", "--hard", "origin/main")
+        w.push(ai, "claude/a")
+        w.push(ai, "claude/c")
+        assert TestCommandLine().go(w, "approve", "001", "--words", "Duyệt", place=ai, now=NOW + timedelta(hours=hours)) == 0
+        w.push(ai, "claude/b")
+        self.refused(w, match="^nhánh claude/b trên GitHub có lời duyệt của chính bản này: git switch claude/b rồi git pull --rebase")
+
+    @pytest.mark.parametrize("knows,why", [(True, "mới hơn"), (False, "mà bản ở đây chưa biết")])
+    def test_merging_and_keeping_the_old_side_does_not_hide_the_other_version(self, w, knows, why):
+        """Gộp nhánh kia vào đây, hồ sơ xung đột, giữ nhầm bên cũ: bản kia vẫn là bản được duyệt sau cùng."""
+        ai = w.machine("may2")
+        if not knows:
+            w.again(w.place, title="Bản ở nhà")                    # chưa đẩy: phiên AI không thấy nó
+        w.again(ai, title="Bản hai")
+        w.push(ai, "claude/phien-7")
+        git(w.place.root, "fetch", "-q", "origin")
+        git(w.place.root, "merge", "-q", "-s", "ours", "--no-edit", "origin/claude/phien-7")
+        w.push()
+        self.refused(w, match=f"^nhánh claude/phien-7 .*{why}")
+        w.again(w.place)
+        w.push()
+        assert R.preflight(w.place, "001", w.store, TODAY)
+
+    def test_an_older_copy_that_shows_up_later_is_not_news(self, w):
+        """Lúc đăng ký bản ở đây, bản cũ đã duyệt nằm trên GitHub; sau đó phiên AI mới đẩy một nhánh còn giữ bản cũ ấy từ hồi chưa duyệt."""
+        ai = w.machine("may2")
+        w.again(w.place, title="Bản hai")
+        w.push()
+        git(ai.root, "reset", "-q", "--hard", git(ai.root, "rev-list", "--reverse", "HEAD").split()[1])
+        assert registry.load(ai.root, "001")["approval"] is None
+        w.push(ai, "claude/cu")
+        assert R.preflight(w.place, "001", w.store, TODAY)
+
+    def test_a_record_deleted_here_is_not_offered_again(self, w):
+        """Máy bảo xoá hồ sơ để một luật chỉ giữ một số; nhánh cũ đã gộp vào đây vẫn còn file đó."""
+        git(w.place.root, "push", "-q", "origin", "HEAD:refs/heads/claude/phien-7")
+        (w.place.root / registry.IDEAS / "001.json").unlink()
+        w.push()
+        self.refused(w, match="^ý 001 chưa đăng ký")
+
+    def test_of_several_branches_the_one_that_knows_the_others_is_named(self, w):
+        ai = w.machine("may2")
+        for minutes, branch in ((9, "a-truoc"), (3, "b-sau")):      # đồng hồ nói ngược
+            w.again(ai, at=NOW + timedelta(minutes=minutes), title=branch)
+            w.push(ai, branch)
+        with pytest.raises(registry.NotAllowed) as e:
+            w.run("001")
+        assert "git switch b-sau rồi git pull --rebase" in str(e.value) and "a-truoc" not in str(e.value)
+
+    def test_the_version_saved_last_is_named_first_even_when_an_older_branch_has_it_too(self, w):
+        """Không có hồ sơ ở đây thì người dùng làm theo lệnh đứng đầu: bản vừa duyệt phải đứng trước bản chỉ mới đăng ký."""
+        x = registry.load(w.place.root, "001")
+        a = {**x, "approval": None}
+        b = {**a, "title": "Bản hai", "registered": (NOW + timedelta(minutes=30)).isoformat()}
+        approved = {**a, "approval": {**x["approval"], "at": (NOW + timedelta(hours=1)).isoformat()}}
+        assert [branch for branch, _ in R.latest({"cu": a, "khac": b, "vua-duyet": approved})] == ["vua-duyet", "khac"]
+
+    def test_a_version_that_is_not_committed_yet_is_called_that(self, w):
+        """Đăng ký lại và duyệt đúng như máy bảo mà quên commit: không được chỉ sang nhánh có bản cũ."""
+        ai = w.machine("may2")
+        w.again(ai)
+        w.push(ai, "claude/phien-7")
+        w.again(w.place, save=False)
+        self.refused(w, match="^chưa commit: research/exam/ideas/001.json")
+
+    def test_a_version_on_a_branch_merged_before_registering_is_known_too(self, w):
+        """Nhánh cũ đã nằm trong nhánh đăng ký, rồi nhánh đó được gộp squash vào main: main không chứa commit nào của nhánh cũ."""
+        ai = w.machine("may2")
+        for title, branch in (("Bản hai", "cu"), ("Bản ba", "claude/phien-7")):
+            w.again(ai, title=title)
+            w.push(ai, branch)
+        git(w.place.root, "fetch", "-q", "origin")
+        git(w.place.root, "merge", "-q", "--squash", "origin/claude/phien-7")
+        w.push()
+        assert R.preflight(w.place, "001", w.store, TODAY) and registry.load(w.place.root, "001")["title"] == "Bản ba"
+
     @pytest.mark.parametrize("text", ["<<<<<<< HEAD\n{}\n=======\n", "[]", '{"approval": {"date": "2027-02-01"}}',
-                                      '{"approval": null, "registered": "hôm qua"}', '{"approval": null, "registered": 5}'])
+                                      '{"approval": null, "registered": "hôm qua"}', '{"approval": null, "registered": 5}',
+                                      '{"approval": null, "registered": "2027-02-01T09:00:00", "id": "001", "title": "a"}'])
     def test_a_broken_record_on_another_branch_is_named(self, w, text):
         other = w.machine("may2")
         (other.root / registry.IDEAS / "001.json").write_text(text, encoding="utf-8")
         w.push(other, "nhanh-hong")
         self.refused(w, match="001.json ở nhánh nhanh-hong .*xoá")
 
-    def test_a_broken_record_in_the_current_commit_is_not_blamed_on_github(self, w):
+    def test_a_record_repaired_but_not_committed(self, w):
         f = w.place.root / registry.IDEAS / "001.json"
         good = f.read_text(encoding="utf-8")
         f.write_text("<<<<<<< HEAD\n", encoding="utf-8")
         w.push()
         f.write_text(good, encoding="utf-8")                           # đã sửa nhưng chưa commit
-        self.refused(w, match="001.json trong commit hiện tại .*xoá")
+        self.refused(w, match="^chưa commit: research/exam/ideas/001.json$")
 
     def test_a_branch_that_only_lags_behind_is_no_reason_to_stop(self, w):
-        git(w.place.root, "push", "-q", "origin", "HEAD~3:refs/heads/nhanh-cu")
+        """Kể cả khi nó giữ một bản mà bản ở đây không ghi là đã thấy: đăng ký hai lần liền, sau đó bản đầu mới được đẩy lên nhánh khác."""
+        w.again(w.place, title="Bản bỏ", approve=False)
+        git(w.place.root, "branch", "nhanh-cu")
+        w.again(w.place)
+        w.push()
+        git(w.place.root, "push", "-q", "origin", "nhanh-cu")
         assert R.preflight(w.place, "001", w.store, TODAY)[1]["content"] == w.note("001")["content"]
 
     def test_a_branch_that_gave_the_number_away_is_no_reason_to_stop(self, w):
@@ -718,8 +864,8 @@ def test_every_spelling_of_the_official_address(url):
 
 
 class TestCommandLine:
-    def go(self, w, *args, store=None):
-        return cli.main(["--store", str(store or w.store), "--reports", str(w.reports), *args], place=w.place, now=NOW)
+    def go(self, w, *args, store=None, place=None, now=NOW):
+        return cli.main(["--store", str(store or w.store), "--reports", str(w.reports), *args], place=place or w.place, now=now)
 
     @pytest.mark.parametrize("word,here", [(DAT, True), (DAT, False), (KHONG, False)])
     def test_run_ends_with_one_word_and_the_same_exit_code(self, w, monkeypatch, capfd, word, here):
@@ -749,6 +895,64 @@ class TestCommandLine:
         assert self.go(w, "run", "009") == 1
         out, err = capfd.readouterr()
         assert out == "" and "009 chưa đăng ký" in err and "Traceback" not in err
+
+    @pytest.mark.parametrize("args", [["register", "006", "--strategy", "strategy.y_moi:FirstHour", *asked()], ["approve", "001", "--words", "ok"],
+                                      ["run", "001"], ["list"], ["bars", "check"]], ids=lambda a: a[0])
+    def test_a_half_finished_merge_or_rebase_is_named_with_the_way_out(self, w, capfd, args):
+        """Kho đang rebase dở thì `git push` báo không ở nhánh nào, `git pull --rebase` cũng vậy: không lời nào khác dẫn ra được."""
+        root = w.place.root
+        git(root, "switch", "-qc", "khac", "HEAD~1")
+        edit(root / "research/log.md", "# Nhật ký", "# Nhật ký khác")
+        commit(root)
+        git(root, "switch", "-q", "main")
+        edit(root / "research/log.md", "# Nhật ký", "# Nhật ký mới")
+        commit(root)
+        for what, *how in (("rebase",), ("rebase", "--apply"), ("merge",), ("cherry-pick",)):
+            assert lock.git(root, what, *how, "khac")[0] != 0
+            assert self.go(w, *args) == 1
+            err = capfd.readouterr().err
+            assert f"đang {what} dở" in err and f"git {what} --continue" in err and f"git {what} --abort" in err
+            git(root, what, "--abort")
+
+    def test_a_broken_config_file_is_named(self, w, capfd):
+        """Hướng dẫn bảo người dùng điền tay hai ô trong settings.yaml, và lịch nghỉ phải bổ sung mỗi năm: gõ sai một dấu thì mọi lệnh hỏng."""
+        settings, holidays = w.place.root / "config/settings.yaml", w.place.root / "config/holidays.yaml"
+        good = settings.read_bytes()
+        for spoil in ("stop_fill:0.25", "<<<<<<< HEAD", "stop_fill: 0.25: 1"):
+            edit(settings, "stop_fill: 0.25", spoil)
+            line = next(i for i, ln in enumerate(settings.read_text(encoding="utf-8").splitlines(), 1) if spoil in ln)
+            assert self.go(w, "list") == 1
+            err = capfd.readouterr().err
+            assert int(re.search(r"settings\.yaml: gõ sai ở dòng (\d+)(–\d+)?, ", err)[1]) == line and "Traceback" not in err
+            settings.write_bytes(good)
+        settings.write_bytes(good.decode("utf-8").encode("utf-16"))      # PowerShell 5.1 ghi file bằng `>`
+        assert self.go(w, "list") == 1 and re.search(r"settings\.yaml.*UTF-8", capfd.readouterr().err)
+        settings.write_bytes(good)
+        w.monkeypatch.setattr("core.settings.DEFAULT_HOLIDAYS_PATH", holidays)
+        for text, why in (("2027-01-01: Tết\n2027-02-08 Tết\n", "gõ sai ở dòng"), ('"08/02/2027": Tết\n', "'08/02/2027' không phải một ngày viết kiểu 2027-02-08")):
+            holidays.write_text(text, encoding="utf-8")
+            for args in (["bars", "check"], ["run", "001"], ["register", "006", "--strategy", "strategy.y_moi:FirstHour", *asked()]):
+                assert self.go(w, *args) == 1
+                assert re.search(f"holidays\\.yaml.*{why}", capfd.readouterr().err)
+
+    def test_a_manifest_broken_by_a_merge_is_named(self, w, capfd):
+        f = w.place.root / registry.MANIFEST
+        for text in ("<<<<<<< HEAD\n{}\n", "[]", '{"months": {}}'):
+            f.write_text(text, encoding="utf-8")
+            commit(w.place.root)
+            for args in (["bars", "check"], ["bars", "manifest"], ["run", "001"], ["register", "006", "--strategy", "strategy.y_moi:FirstHour", *asked()]):
+                assert self.go(w, *args) == 1
+                err = capfd.readouterr().err
+                assert "bars_manifest.json bị hỏng" in err and "bản lành gần nhất" in err
+
+    def test_list_says_which_locked_ideas_the_quota_here_leaves_out(self, w, capfd):
+        """Ý thi xong ở nhánh khác: quỹ đếm trong log.md của nhánh này thiếu mất nó."""
+        lock.acquire(w.place, "001", git(w.place.root, "rev-parse", "HEAD"), w.note("001"))
+        assert self.go(w, "list") == 0
+        assert "chưa kể" not in capfd.readouterr().out
+        git(w.place.root, "reset", "-q", "--hard", git(w.place.root, "rev-list", "--reverse", "HEAD").split()[0])
+        assert self.go(w, "list") == 0
+        assert re.search(r"0/24 lượt.*chưa kể ý 001", capfd.readouterr().out)
 
     def test_list_shows_the_state_of_every_idea_and_the_quota(self, w, capfd):
         w.no_rehearsal()
@@ -781,6 +985,7 @@ class TestCommandLine:
 
     def test_manifest_and_check_say_counts_only(self, w, capfd):
         (w.place.root / registry.MANIFEST).unlink()
+        assert self.go(w, "bars", "check") == 1 and "python -m backtest.exam bars manifest" in capfd.readouterr().err
         assert self.go(w, "bars", "manifest") == 0
         assert self.go(w, "bars", "check") == 0
         out, err = capfd.readouterr()
@@ -818,7 +1023,26 @@ class TestCommandLine:
         monkeypatch.setattr(R, "measure", lambda *a, **k: pytest.fail("đã chạy sân tập"))
         assert self.go(w, "register", "006", "--strategy", "strategy.y_001:FirstHour", *asked()) == 1
         err = capfd.readouterr().err
-        assert "dùng luôn số 001" in err and "xoá research/exam/ideas/001.json" in err
+        assert "giữ số 001 thì đăng ký lại bằng số 001" in err and "xoá research/exam/ideas/001.json" in err
+
+    @pytest.mark.parametrize("cmd", ["register", "approve"])
+    def test_after_two_years_nothing_more_is_registered_or_approved(self, w, monkeypatch, capfd, cmd):
+        monkeypatch.setattr(R, "measure", lambda *a, **k: pytest.fail("đã chạy sân tập"))
+        monkeypatch.setattr(registry, "time_is_up", lambda *a: True)
+        rest = ["--strategy", "strategy.y_moi:FirstHour", *asked()] if cmd == "register" else ["--words", "ok"]
+        assert self.go(w, cmd, "001", *rest) == 1
+        assert "hai năm" in capfd.readouterr().err
+        assert self.go(w, "list") == 0 and "Dừng: đã quá hai năm" in capfd.readouterr().out
+
+    def test_a_new_number_is_not_measured_once_the_quota_is_gone(self, w, monkeypatch, capfd):
+        log = w.place.root / registry.LOG
+        log.write_text(log.read_text(encoding="utf-8") + "".join(f"| 2027-01-{i + 1:02d} | lần thử khác |\n" for i in range(19)), encoding="utf-8")
+        commit(w.place.root)
+        monkeypatch.setattr(R, "measure", lambda *a, **k: pytest.fail("đã chạy sân tập"))
+        assert self.go(w, "register", "006", "--strategy", "strategy.y_moi:FirstHour", *asked()) == 1
+        assert "hết quỹ" in capfd.readouterr().err
+        monkeypatch.setattr(R, "measure", lambda *a, **k: dict(YARD))                      # số đã có dòng thì đăng ký lại không tốn thêm
+        assert self.go(w, "register", "001", "--strategy", "strategy.y_moi:FirstHour", *asked()) == 0
 
     def test_a_broken_record_is_named_before_the_slow_yard_run(self, w, monkeypatch, capfd):
         """Gộp nhánh dở dang để lại dấu xung đột trong hồ sơ của một ý khác."""
@@ -828,6 +1052,15 @@ class TestCommandLine:
         assert self.go(w, "register", "006", "--strategy", "strategy.y_moi:FirstHour", *asked()) == 1
         assert "002.json" in capfd.readouterr().err
         assert self.go(w, "list") == 1 and "002.json" in capfd.readouterr().err
+
+    def test_a_strategy_file_of_another_idea_that_does_not_parse(self, w, monkeypatch, capfd):
+        """AI commit bản sửa dở của ý 002 rồi đăng ký ý 006: không phải lỗi của ý 006, mà ý 002 thì tự nó bị chặn."""
+        monkeypatch.setattr(R, "measure", lambda *a, **k: dict(YARD))
+        (w.place.root / "strategy/y_002.py").write_text("class FirstHour\n", encoding="utf-8")
+        commit(w.place.root)
+        assert self.go(w, "register", "006", "--strategy", "strategy.y_moi:FirstHour", *asked()) == 0
+        assert self.go(w, "run", "002") == 1
+        assert re.search(r"y_002\.py .*không phải Python hợp lệ", capfd.readouterr().err)
 
     @pytest.fixture
     def register(self, w, monkeypatch):
@@ -847,20 +1080,31 @@ class TestCommandLine:
         commit(w.place.root)
         assert self.go(w, "approve", "006", "--words", "Duyệt ý 006") == 0
         assert registry.load(w.place.root, "006")["approval"]["words"] == "Duyệt ý 006"
+        assert re.search(r"ý 006 “Ý mẫu” \(strategy\.y_moi:FirstHour, đăng ký 09:00 01/02\)", capfd.readouterr().out)      # duyệt nhầm bản thì thấy ngay
         assert [(r["idea"], r["net_adr"]) for r in self.yard_log(w)] == [("006", 3.2)]
 
-    def test_registering_again_is_the_newest_version_too(self, w, register, monkeypatch):
-        """Bản cũ đã duyệt ở máy có đồng hồ chạy nhanh: đăng ký bản mới ở đây rồi thì `run` ở máy kia phải biết bản đó đã cũ."""
+    def test_registering_again_is_the_newest_version_too(self, w, register, capfd):
+        """Bản cũ đã duyệt ở máy có đồng hồ chạy nhanh: đăng ký bản mới ở đây rồi thì `run` ở máy kia phải biết bản đó đã cũ. Còn người đăng ký
+        ở đây phải biết số này đang có chủ, vì đó có thể là một ý khác hẳn."""
+        assert register(YARD) == 0 and "trên GitHub đang là" not in capfd.readouterr().out
         fast = w.machine("may2")
-        monkeypatch.setattr(R, "measure", lambda *a, **k: dict(YARD))
-        for step in (["register", "006", "--strategy", "strategy.y_moi:FirstHour", *asked()], ["approve", "006", "--words", "Duyệt"]):
-            assert cli.main(["--store", str(w.store), *step], place=fast, now=NOW + timedelta(days=5)) == 0
-            commit(fast.root)
+        w.again(fast, at=NOW + timedelta(days=5), idea="006", spec="strategy.y_moi:FirstHour", title="Ý của máy hai")
         w.push(fast, "nhanh-cu")
-        assert register(YARD) == 0 and [row["date"] for row in self.yard_log(w)] == [str(NOW.date())]        # sổ sân tập vẫn ghi ngày của máy này
+        commit(w.place.root)
+        capfd.readouterr()
+        assert register(YARD) == 0
+        assert re.search(r"số 006 trên GitHub đang là “Ý của máy hai” .*, đã duyệt.*nhanh-cu.*số chưa dùng", capfd.readouterr().out)
         w.push()
         with pytest.raises(registry.NotAllowed, match="git switch main"):
             R.preflight(fast, "006", w.store, TODAY)
+
+    def test_a_broken_record_that_is_repaired_here_does_not_stop_a_new_registration(self, w, register):
+        f = w.place.root / registry.IDEAS / "006.json"
+        f.write_text("<<<<<<< HEAD\n", encoding="utf-8")
+        w.push()
+        f.unlink()
+        commit(w.place.root)
+        assert register(YARD) == 0
 
     def test_every_measurement_is_written_down_even_when_the_idea_is_refused(self, w, register, monkeypatch, capfd):
         measure = R.measure
@@ -881,7 +1125,7 @@ class TestCommandLine:
         for net in (-1.0, 0.0, 3.2):
             register({**YARD, "net_adr": net})
         assert registry.load(w.place.root, "006")["measured"] == 3
-        assert "Phải nói với người duyệt: số này đã được đo 3 lần ở sân tập" in capfd.readouterr().out
+        assert "Phải nói với người duyệt: ý này đã được đo 3 lần ở sân tập" in capfd.readouterr().out
 
     def test_the_person_who_approves_is_told_about_a_lookalike(self, w, register, capfd):
         lock.acquire(w.place, "002", git(w.place.root, "rev-parse", "HEAD"), w.note("002"))

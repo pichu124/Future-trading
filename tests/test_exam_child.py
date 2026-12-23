@@ -39,7 +39,8 @@ def grade(world, tmp_path):
         (root / f"strategy/{name}.py").write_text(code, encoding="utf-8")
         f = root / registry.IDEAS / "001.json"
         f.parent.mkdir(parents=True, exist_ok=True)
-        record = {"id": "001", "title": "Ý mẫu", "strategy": f"strategy.{name}:FirstHour", "registered": "2027-01-05T09:00:00", "approval": None}
+        record = {"id": "001", "title": "Ý mẫu", "strategy": f"strategy.{name}:FirstHour", "min_per_day": 0.56, "yard": {"entries": []},
+                  "frozen": dict.fromkeys(("trees", "bars", "rules")), "seen": [], "registered": "2027-01-05T09:00:00", "approval": None}
         f.write_text(json.dumps(record), encoding="utf-8")
         return run_child(root, mode, "001", *([store, tmp_path / "bao_cao.html"] if mode == "score" else []))
     return go
@@ -124,7 +125,6 @@ class TestRehearsal:
     def test_an_error_is_shown_in_full(self, grade, line):
         code, said = grade(idea(line), "rehearse")
         assert code == BROKEN and line in said
-
 
     def test_an_error_before_the_grading_is_shown_too(self, grade, world, tmp_path):
         root = tmp_path / "cay_hong"
