@@ -10,7 +10,8 @@ import pytest
 from backtest.exam import lock, registry as G
 from backtest.exam.rules import RULES
 
-BASE = (Path(__file__).resolve().parent.parent / "strategy" / "base.py").read_text(encoding="utf-8")
+REPO = Path(__file__).resolve().parent.parent
+BASE = (REPO / "strategy" / "base.py").read_text(encoding="utf-8")
 IDEA = '''"""Đà giờ đầu."""
 from strategy.helper import half
 from strategy.base import StrategyContext
@@ -125,6 +126,18 @@ class TestRegister:
         _commit(root)
         with pytest.raises(G.NotAllowed, match=r"strategy/helper.py.*biến chung"):
             _registered(root)
+
+    def test_a_class_written_in_another_file_of_the_idea_is_its_own_too(self, root):
+        _write(root, "strategy/helper.py", HELPER + "\n\nclass Bien:\n    def __init__(self):\n        self.min = self.max = 0.0\n")
+        idea = IDEA.replace("import half", "import Bien, half").replace("half(bar.close)", "half(self.bien.max - self.bien.min)")
+        _write(root, "strategy/first_hour.py", idea)
+        _commit(root)
+        assert "self.bien.max" in idea and G.code_problems(root, SPEC) == []
+
+    def test_a_helper_file_that_is_not_python_is_named(self, root):
+        _write(root, "strategy/helper.py", "def half(:\n")
+        _commit(root)
+        assert any("strategy/helper.py" in p and "Python hợp lệ" in p for p in G.code_problems(root, SPEC))
 
     def test_a_table_split_over_several_files_is_still_one_table(self, root):
         table = f"BANG = ({', '.join(['1'] * 35)})\n"
@@ -247,6 +260,14 @@ class TestRegister:
         rows = [json.loads(ln) for ln in (root / G.YARD_LOG).read_text(encoding="utf-8").splitlines()]
         assert [r["date"] for r in rows] == ["2027-01-04", "2027-01-05"] and rows[0]["refused"] == "ý nhìn trước"
         assert rows[1]["net_adr"] == 3.2 and rows[1]["strategy"] == SPEC and rows[1]["commit"] == "abc"
+
+    def test_a_yard_log_broken_by_a_merge_still_counts(self, root):
+        """Dấu xung đột hay dòng trống không được ném lỗi SAU vài phút đo."""
+        G.log_yard(root, "001", SPEC, "abc", {}, date(2027, 1, 4))
+        f = root / G.YARD_LOG
+        line = f.read_text(encoding="utf-8")
+        f.write_text(f"<<<<<<< HEAD\n{line}=======\n{line}\n[]\n>>>>>>> abc\n", encoding="utf-8")
+        assert G.times_measured(root, "001") == 2 and G.times_measured(root, "002") == 0
 
 
 class TestApprove:
@@ -570,8 +591,14 @@ class TestIdeasThatShareARuleFile:
         """Mỗi luật chỉ được một chữ, nên số thứ hai chỉ tốn thêm một lượt của quỹ."""
         _approved(root)
         spec = self._add(root, "copy", IDEA.replace("0.3", "0.5"))
-        assert "bằng số 001" in G.entangled(root, "002", spec, {}, {})[0]
+        (why,) = G.entangled(root, "002", spec, {}, {})
+        assert "dùng luôn số 001" in why and "xoá research/exam/ideas/001.json" in why
         assert G.entangled(root, "001", spec, {}, {}) == []            # đăng ký lại chính số đó
+        _registered(root, "002", spec=spec)                            # hai phiên cùng làm một luật rồi gộp nhánh: cả hai số đều có hồ sơ
+        (why,) = G.entangled(root, "001", SPEC, {}, {})
+        assert "xoá research/exam/ideas/002.json" in why               # chứ không chỉ sang số kia rồi số kia lại chỉ về đây
+        (root / "research/exam/ideas/002.json").unlink()
+        assert G.entangled(root, "001", SPEC, {}, {}) == []
 
     def test_a_locked_idea_that_never_got_a_word(self, root):
         """Máy chấm hỏng ở ý 001: chính luật đó được đi lại bằng số mới, còn ý khác mượn hàm của nó thì vẫn làm nó mất lượt."""
@@ -579,7 +606,8 @@ class TestIdeasThatShareARuleFile:
         locks = self._lock(root)
         assert G.entangled(root, "002", SPEC, locks, {}) == []
         spec = self._add(root, "second", self.BORROWER)
-        assert len(G.entangled(root, "002", spec, locks, {})) == 1
+        (why,) = G.entangled(root, "002", spec, locks, {})
+        assert "chép" in why and "số 001" not in why and "xoá" not in why                                      # số đã khoá thì không đăng ký lại được
         assert G.entangled(root, "002", spec, locks, {"001": "KHÔNG"}) == []                                 # đã có chữ: `twins` nói
         _write(root, "strategy/first_hour.py", IDEA.replace("half(bar.close)", "half(half(bar.close))"))      # viết lại file sau khi khoá
         _commit(root)
@@ -607,7 +635,23 @@ class TestIdeasThatShareARuleFile:
 class TestTheRepoItself:
     def test_the_package_file_of_strategy_stays_empty(self):
         """Nó chạy khi import bất cứ file strategy nào. Nhập lại một ý ở đó thì mọi ý sau bị coi là cùng một luật với ý ấy."""
-        assert (Path(__file__).parent.parent / "strategy/__init__.py").read_text(encoding="utf-8").strip() == ""
+        assert (REPO / "strategy/__init__.py").read_text(encoding="utf-8").strip() == ""
+
+    def test_two_yard_logs_merge_by_themselves(self, root):
+        """Máy thi và phiên AI cùng đo thì mỗi bên thêm một dòng vào cuối sổ: `git pull` không được bắt ai gỡ xung đột."""
+        _write(root, ".gitattributes", (REPO / ".gitattributes").read_text(encoding="utf-8"))
+        _commit(root)
+        _git(root, "branch", "khac")
+        for n in (1, 2):                                               # lần đầu cả hai bên cùng TẠO file
+            for branch, idea in (("main", "001"), ("khac", "002")):
+                _git(root, "switch", "-q", branch)
+                G.log_yard(root, idea, SPEC, f"commit-{n}", {}, date(2027, 1, 4))
+                _commit(root)
+            _git(root, "merge", "-q", "--no-edit", "main")
+            assert (G.times_measured(root, "001"), G.times_measured(root, "002")) == (n, n)
+            assert "<<<<" not in (root / G.YARD_LOG).read_text(encoding="utf-8")
+            _git(root, "switch", "-q", "main")
+            _git(root, "merge", "-q", "--ff-only", "khac")
 
 
 class TestStopRule:

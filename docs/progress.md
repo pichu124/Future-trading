@@ -10,7 +10,7 @@
   (chạy code của ý trong tiến trình riêng; ý chỉ thấy ngày GIẢ), `room` (máy chấm dùng chung cho sân tập, diễn tập, thi), `registry` (sổ ý), `lock` (tag trên
   GitHub, một lần), `run` + `child` (chạy trọn đường). Lệnh: `python -m backtest.exam register|approve|run|list|bars`.
 - Engine: giới hạn lỗ ngày riêng từng phiên, `stop_depth`; paper broker: thuế theo giá. Mặc định giữ hành vi cũ. Lịch nghỉ 08/2018–2024.
-- Ba vòng phản biện, hai vòng năm người và một vòng bốn người độc lập, chỉ trên nến giả. Vòng một nêu 36 lỗi: sửa 34. Hai cái còn
+- Bốn vòng phản biện độc lập (năm, năm, bốn, ba người), chỉ trên nến giả. Vòng một nêu 36 lỗi: sửa 34. Hai cái còn
   lại đụng luật đã duyệt: nến chứa cả stop lẫn chốt lời thì đo lại thấy không cần đổi (mục dưới); ý vào lệnh quá thưa thì **chờ người dùng quyết**.
 - Vòng hai nêu 38 lỗi (34 sau khi gộp chỗ trùng): sửa 33, một lỗi nhỏ (soi tiến trình chấm tắt sớm hay muộn thì đoán được ý hỏng hay thua) chỉ dặn trong hướng dẫn. Bốn
   lỗi nặng: (1) bảng thuộc lòng 90 ngày biến một luật lỗ thành ĐẠT ⇒ nay ý không bao giờ thấy ngày
@@ -20,8 +20,14 @@
   sinh ra) ⇒ so giờ duyệt ghi trong hồ sơ, không tin ngày của commit; (2) ý đếm được mình đang ở phiên thứ mấy nhờ trí nhớ sống qua đêm trong tiến trình, tra bảng 64
   chiều là luật lỗ thành ĐẠT (p 0,0008) ⇒ mỗi sáng nạp lại mọi file của ý, mốc thay tiến trình được giấu: cùng bảng đó nay KHÔNG (p 0,99); (3) sau quãng thiếu dữ liệu
   2023, số phiên lịch sử nói ra đúng ngày ⇒ phiên nào chưa đủ lịch sử thì không hỏi ý.
+- Vòng bốn (bị cắt ngang, đọc lại từ ghi chép của ba người) nêu 16 lỗi, đã sửa hết. Đáng kể: (1) đồng hồ hai máy lệch nhau thì bản cũ có thể bị khoá thay bản duyệt sau
+  cùng, và "duyệt lại" không còn là lối ra ⇒ bản ghi sau luôn mang giờ sau mọi bản đã có trên GitHub; (2) bảng viết bằng tên hay `True`/`False` không bị tính vào trần 60 ⇒
+  nay mỗi ô tính 1; (3) hai nhánh cùng ghi sổ sân tập thì luôn xung đột ⇒ `.gitattributes` tự gộp; hồ sơ hay sổ còn dấu xung đột làm máy ném traceback ⇒ nêu đúng file,
+  đúng nhánh; (4) bộ soát từ chối oan vài cách viết thường (lớp trạng thái của riêng ý, `math.inf`, `Counter.most_common`) ⇒ cho phép. So bộ soát cũ và mới trên 580 file
+  ý mà các vòng trước để lại: không mẫu gian lận nào lọt thêm.
 - Một máy chấm viết lại từ đầu, không dùng code repo, chơi 5 lượt trên nến giả: 1.612 lệnh, 0 lệnh lệch, cùng chữ cuối.
-- Cài 346 lỗi cố ý vào code phòng thi qua các bản: 341 làm test đỏ, 2 làm test treo nên bị giới hạn giờ bắt, 1 bị một lớp khác chặn, 2 không đổi hành vi nào.
+- Cài 407 lỗi cố ý vào code phòng thi qua các bản: 400 làm test đỏ, 2 làm test treo nên bị giới hạn giờ bắt, 1 bị một lớp khác chặn, 1 chỉ ra một đoạn thừa (đã bỏ),
+  3 không đổi hành vi nào.
 - Kho Entrade thật chỉ đếm nhãn giờ, không xem giá: F1M 474.589 nến, F2M 296.420 nến, không nến nào hỏng, không phút nào trùng; phần thi có 1.321/1.450 phiên
   (thiếu 129, gần hết ở 03–09/2023), lỗ dài nhất trong một phiên 35 phút.
 - Vì sao cần mức tối thiểu số ngày có lệnh trong kỳ thi: ý thắng nhỏ thua to mà vào lệnh thưa thì lọt nhờ chưa kịp gặp lần thua. Mô phỏng giá không xu hướng, trả đủ

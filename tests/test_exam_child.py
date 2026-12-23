@@ -39,7 +39,8 @@ def grade(world, tmp_path):
         (root / f"strategy/{name}.py").write_text(code, encoding="utf-8")
         f = root / registry.IDEAS / "001.json"
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps({"id": "001", "title": "Ý mẫu", "strategy": f"strategy.{name}:FirstHour"}), encoding="utf-8")
+        record = {"id": "001", "title": "Ý mẫu", "strategy": f"strategy.{name}:FirstHour", "registered": "2027-01-05T09:00:00", "approval": None}
+        f.write_text(json.dumps(record), encoding="utf-8")
         return run_child(root, mode, "001", *([store, tmp_path / "bao_cao.html"] if mode == "score" else []))
     return go
 

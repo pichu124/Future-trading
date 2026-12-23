@@ -566,6 +566,35 @@ class TestNothingIsReadUnlessTheLockIsOnGitHub:
             w.push(other, branch)
         self.refused(w, match="nhánh b-duyet-sau, a-duyet-truoc .*git switch b-duyet-sau rồi")
 
+    @pytest.mark.parametrize("hours", [-5, 5])
+    def test_the_last_approval_is_the_newest_even_when_the_clocks_disagree(self, w, hours):
+        """Đồng hồ của phiên AI lệch vài giờ. So giờ suông thì hoặc bản cũ bị khoá, hoặc hai nhánh chỉ qua chỉ lại và duyệt lại cũng vô ích."""
+        def approve(place, branch, now):
+            assert cli.main(["approve", "001", "--words", "Duyệt"], place=place, now=now) == 0
+            w.push(place, branch)
+        ai = w.machine("may2")
+        approve(ai, "claude/phien-7", NOW + timedelta(hours=hours))
+        self.refused(w, match="git switch claude/phien-7")
+        assert R.preflight(ai, "001", w.store, TODAY)               # sang nhánh đó thì thi được, không bị chỉ ngược về main
+        approve(w.place, "main", NOW + timedelta(minutes=2))
+        assert R.preflight(w.place, "001", w.store, TODAY)
+
+    @pytest.mark.parametrize("text", ["<<<<<<< HEAD\n{}\n=======\n", "[]", '{"approval": {"date": "2027-02-01"}}',
+                                      '{"approval": null, "registered": "hôm qua"}', '{"approval": null, "registered": 5}'])
+    def test_a_broken_record_on_another_branch_is_named(self, w, text):
+        other = w.machine("may2")
+        (other.root / registry.IDEAS / "001.json").write_text(text, encoding="utf-8")
+        w.push(other, "nhanh-hong")
+        self.refused(w, match="001.json ở nhánh nhanh-hong .*xoá")
+
+    def test_a_broken_record_in_the_current_commit_is_not_blamed_on_github(self, w):
+        f = w.place.root / registry.IDEAS / "001.json"
+        good = f.read_text(encoding="utf-8")
+        f.write_text("<<<<<<< HEAD\n", encoding="utf-8")
+        w.push()
+        f.write_text(good, encoding="utf-8")                           # đã sửa nhưng chưa commit
+        self.refused(w, match="001.json trong commit hiện tại .*xoá")
+
     def test_a_branch_that_only_lags_behind_is_no_reason_to_stop(self, w):
         git(w.place.root, "push", "-q", "origin", "HEAD~3:refs/heads/nhanh-cu")
         assert R.preflight(w.place, "001", w.store, TODAY)[1]["content"] == w.note("001")["content"]
@@ -788,7 +817,17 @@ class TestCommandLine:
     def test_a_rule_already_waiting_under_another_number_is_refused_before_the_slow_yard_run(self, w, monkeypatch, capfd):
         monkeypatch.setattr(R, "measure", lambda *a, **k: pytest.fail("đã chạy sân tập"))
         assert self.go(w, "register", "006", "--strategy", "strategy.y_001:FirstHour", *asked()) == 1
-        assert "đăng ký lại bằng số 001" in capfd.readouterr().err
+        err = capfd.readouterr().err
+        assert "dùng luôn số 001" in err and "xoá research/exam/ideas/001.json" in err
+
+    def test_a_broken_record_is_named_before_the_slow_yard_run(self, w, monkeypatch, capfd):
+        """Gộp nhánh dở dang để lại dấu xung đột trong hồ sơ của một ý khác."""
+        monkeypatch.setattr(R, "measure", lambda *a, **k: pytest.fail("đã chạy sân tập"))
+        (w.place.root / registry.IDEAS / "002.json").write_text("<<<<<<< HEAD\n{}\n", encoding="utf-8")
+        commit(w.place.root)
+        assert self.go(w, "register", "006", "--strategy", "strategy.y_moi:FirstHour", *asked()) == 1
+        assert "002.json" in capfd.readouterr().err
+        assert self.go(w, "list") == 1 and "002.json" in capfd.readouterr().err
 
     @pytest.fixture
     def register(self, w, monkeypatch):
@@ -810,9 +849,24 @@ class TestCommandLine:
         assert registry.load(w.place.root, "006")["approval"]["words"] == "Duyệt ý 006"
         assert [(r["idea"], r["net_adr"]) for r in self.yard_log(w)] == [("006", 3.2)]
 
+    def test_registering_again_is_the_newest_version_too(self, w, register, monkeypatch):
+        """Bản cũ đã duyệt ở máy có đồng hồ chạy nhanh: đăng ký bản mới ở đây rồi thì `run` ở máy kia phải biết bản đó đã cũ."""
+        fast = w.machine("may2")
+        monkeypatch.setattr(R, "measure", lambda *a, **k: dict(YARD))
+        for step in (["register", "006", "--strategy", "strategy.y_moi:FirstHour", *asked()], ["approve", "006", "--words", "Duyệt"]):
+            assert cli.main(["--store", str(w.store), *step], place=fast, now=NOW + timedelta(days=5)) == 0
+            commit(fast.root)
+        w.push(fast, "nhanh-cu")
+        assert register(YARD) == 0 and [row["date"] for row in self.yard_log(w)] == [str(NOW.date())]        # sổ sân tập vẫn ghi ngày của máy này
+        w.push()
+        with pytest.raises(registry.NotAllowed, match="git switch main"):
+            R.preflight(fast, "006", w.store, TODAY)
+
     def test_every_measurement_is_written_down_even_when_the_idea_is_refused(self, w, register, monkeypatch, capfd):
         measure = R.measure
-        assert register({**YARD, "net_adr": -1.0}) == 1 and "sân tập phải dương" in capfd.readouterr().err
+        assert register({**YARD, "net_adr": -1.0}) == 1
+        out, err = capfd.readouterr()
+        assert "sân tập phải dương" in err and re.search(r"yard_log\.jsonl.*commit", out)      # chưa commit thì `git switch` bị chặn
         monkeypatch.setattr(R, "child", lambda *a, **k: (1, "ý nhìn trước\n"))
         monkeypatch.setattr(R, "measure", measure)
         assert self.go(w, "register", "006", "--strategy", "strategy.y_moi:FirstHour", *asked()) == 1

@@ -100,9 +100,10 @@ def _folder_problems(root: Path, commit: str) -> list[str]:
 
 def code_problems(root: Path, spec: str, commit: str = "HEAD") -> list[str]:
     files = sources(root, spec, commit)
-    out = _folder_problems(root, commit) + [f"{name} {why}" for name, code in files.items() for why in purity.problems(code)]
+    own = frozenset().union(*map(purity.own_names, files.values()))
+    out = _folder_problems(root, commit) + [f"{name} {why}" for name, code in files.items() for why in purity.problems(code, own)]
     if not out and (n := sum(map(purity.constants, files.values()))) > purity.MAX_CONSTANTS:
-        out.append(f"{', '.join(files)}: {n} hằng số (số và chữ, tối đa {purity.MAX_CONSTANTS}), giống bảng thuộc lòng hơn là một luật")
+        out.append(f"{', '.join(files)}: {n} hằng số (số, chữ, ô của bảng; tối đa {purity.MAX_CONSTANTS}), giống bảng thuộc lòng hơn là một luật")
     return out
 
 
@@ -162,9 +163,19 @@ def _file(root: Path, idea: str) -> Path:
     return Path(root) / IDEAS / f"{idea}.json"
 
 
+def parse(text: str, name: str) -> dict:
+    """Hồ sơ một ý từ chữ JSON; hỏng (gộp nhánh dở dang còn dấu xung đột) thì nói rõ là file `name`."""
+    try:
+        x = json.loads(text)
+        datetime.fromisoformat(saved_at(x))
+        return x
+    except (ValueError, KeyError, TypeError):
+        raise NotAllowed(f"{name} bị hỏng, có thể vì gộp nhánh còn dở: nhờ AI sửa hoặc xoá file đó") from None
+
+
 def load(root: Path, idea: str) -> Optional[dict]:
     f = _file(root, idea)
-    return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+    return parse(f.read_text(encoding="utf-8"), f"{IDEAS}/{idea}.json") if f.is_file() else None
 
 
 def saved_at(x: Mapping) -> str:
@@ -200,8 +211,13 @@ def log_yard(root: Path, idea: str, spec: str, commit: str, result: Mapping, tod
 
 
 def times_measured(root: Path, idea: str) -> int:
+    def of(line: str) -> Optional[str]:
+        try:
+            return json.loads(line)["idea"]
+        except (ValueError, KeyError, TypeError):                  # dòng trống, dấu xung đột của git
+            return None
     f = Path(root) / YARD_LOG
-    return sum(json.loads(ln)["idea"] == idea for ln in f.read_text(encoding="utf-8").splitlines()) if f.is_file() else 0
+    return sum(of(ln) == idea for ln in f.read_text(encoding="utf-8").splitlines()) if f.is_file() else 0
 
 
 def must_skip(text: Mapping[str, str]) -> list[str]:
@@ -297,7 +313,7 @@ def _bones(root: Path, spec: str, commit: str) -> tuple[str, set[str]]:
 
 def _then(root: Path, idea: str, x: Mapping) -> dict:
     """Hồ sơ của ý đã khoá, đọc từ chính commit đã khoá."""
-    return json.loads(_git(root, "show", f"{x['commit']}:{IDEAS}/{idea}.json"))
+    return parse(_git(root, "show", f"{x['commit']}:{IDEAS}/{idea}.json"), f"{IDEAS}/{idea}.json")
 
 
 def _one_rule(a: tuple[str, set[str]], b: tuple[str, set[str]]) -> bool:
@@ -324,13 +340,15 @@ def entangled(root: Path, idea: str, spec: str, locks: Mapping[str, Mapping], wo
         i, commit = f.stem, locks[f.stem]["commit"] if f.stem in locks else "HEAD"
         if i == idea or i in words:
             continue
+        x = _then(root, i, {"commit": commit})
         try:
-            theirs = _bones(root, _then(root, i, {"commit": commit})["strategy"], commit)
+            theirs = _bones(root, x["strategy"], commit)
         except NotAllowed:                                         # file của ý đó không còn ở đây
             continue
         if _one_rule(mine, theirs) and not (i in locks and mine[0] == theirs[0]):
-            out.append(f"{spec} và ý {i} (chưa có chữ) chung một file luật: ý nào có chữ trước thì ý kia không thi được nữa. Cùng một luật thì "
-                       f"đăng ký lại bằng số {i}; hai luật khác nhau thì chép hàm dùng chung vào file riêng của từng ý")
+            one = "" if i in locks else f"; cùng một luật thì chỉ giữ một số: dùng luôn số {i}, hoặc xoá {IDEAS}/{i}.json"
+            out.append(f"{spec} và ý {i} (chưa có chữ) chung một file luật, so sau khi bỏ tên và số: ý nào có chữ trước thì ý kia không thi được "
+                       f"nữa. Hai luật khác nhau thì chép hàm dùng chung vào file riêng của từng ý{one}")
     return out
 
 
@@ -376,7 +394,7 @@ def ruler_changes(root: Path, locks: Mapping[str, Mapping]) -> list[str]:
 def lookalikes(root: Path, idea: str, entries: Iterable[str], locks: Mapping[str, Mapping]) -> dict[str, float]:
     """{ý khác, đã khoá hay còn chờ: tỉ lệ lệnh sân tập trùng ngày và chiều}, từ `ALIKE` trở lên. Chỉ để báo: hai ý theo đà khác nhau
     thật cũng có thể trùng."""
-    others = {f.stem: json.loads(f.read_text(encoding="utf-8")) for f in (Path(root) / IDEAS).glob("0??.json") if f.stem != idea}
+    others = {f.stem: load(root, f.stem) for f in (Path(root) / IDEAS).glob("0??.json") if f.stem != idea}
     others |= {i: _then(root, i, x) for i, x in locks.items() if i != idea}
     mine, out = set(entries), {}
     for i, x in sorted(others.items()):

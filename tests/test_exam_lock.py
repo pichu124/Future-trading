@@ -94,8 +94,9 @@ class TestCall:
         assert time.monotonic() - t0 < 10
 
     def test_a_git_call_that_ran_out_of_time_says_so(self, origin):
-        """Git không kịp in gì; để trống thì lời báo cụt "git show lỗi: "."""
-        assert L.git(origin.machine("may1").root, "show", timeout=0) == (None, b"", "hết giờ chờ")
+        """Để trống thì lời báo cụt "git show lỗi: ". Chữ git đã kịp in ra trước khi bị ngắt thì không kể (máy Windows của CI)."""
+        rc, _, err = L.git(origin.machine("may1").root, "show", timeout=0)
+        assert (rc, err) == (None, "hết giờ chờ")
 
 
 class TestOnlyOneMachine:

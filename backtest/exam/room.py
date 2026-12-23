@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
@@ -167,8 +168,8 @@ def yard(start: Start, store: Path, settings: Settings, cal: TradingCalendar,
         if not got.signal_times:
             raise BadIdea("ý không ra tín hiệu nào")
         if not got.trades:
-            codes = [r.code for r in got.refused]
-            why = next((r.reason for r in got.refused if r.code is max(codes, key=codes.count)), "không giá nào khớp")
+            most = Counter(r.code for r in got.refused).most_common(1)
+            why = next(r.reason for r in got.refused if r.code == most[0][0]) if most else "không giá nào khớp"
             raise BadIdea(f"ý ra tín hiệu nhưng không lệnh nào được vào: {why}")
         if looks_ahead(lambda _: start(), bars, got, cfg, cal, cuts):
             raise BadIdea("ý nhìn trước: tín hiệu đổi khi nến tương lai đổi")

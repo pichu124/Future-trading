@@ -1,0 +1,2 @@
+# máy thi và phiên AI đều thêm dòng vào cuối sổ sân tập: giữ dòng của cả hai bên, không bắt ai gỡ xung đột
+research/exam/yard_log.jsonl merge=union

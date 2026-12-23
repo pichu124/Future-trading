@@ -60,7 +60,9 @@ class TestHonestCodePasses:
         ("MODULE", "VAO = SignalAction.ENTER_LONG"), ("MODULE", "CHIEU = (SignalAction.ENTER_LONG, SignalAction.ENTER_SHORT)"),
         ("BODY", "self.co_lenh = self.tb_20 = self.f_dau = m"), ("BODY", "x = self.co_lenh or self.tb_20"), ("BODY", "x = time.min"),
         ("CLASS", "def __init__(self):\n        super().__init__()"), ("CLASS", "def __post_init__(self):\n        super().__post_init__()"),
-        ("CLASS", "@classmethod\n    def moi(cls):\n        return cls()"), ("CLASS", "@staticmethod\n    def gap(x):\n        return x * 2")])
+        ("CLASS", "@classmethod\n    def moi(cls):\n        return cls()"), ("CLASS", "@staticmethod\n    def gap(x):\n        return x * 2"),
+        ("MODULE", "_A = -math.inf"), ("MODULE", "_A = float('inf')"), ("MODULE", "_A = time.max"), ("MODULE", "_A = tuple(range(3))"),
+        ("CLASS", "thap: float = math.inf")])
     def test_ordinary_names_and_forms_are_not_tricks(self, slot, line):
         assert P.problems(_with(slot, line)) == []
 
@@ -68,12 +70,46 @@ class TestHonestCodePasses:
         """`.day`, `.min`, `.max` của ngày giờ bị cấm; của một lớp tự khai báo trong file thì là chuyện khác."""
         own = _with("MODULE", "@dataclass(frozen=True)\nclass Khung:\n    day: float\n    min: float\n    max: float")
         assert P.problems(own.replace("#BODY", "x = [k.max - k.min for k in self.khung if k.day == day]")) == []
-        for line in ("x = bar.start.day", "x = bar.start.date().day", "x = datetime.min", "x = datetime.max"):
+        for line in ("x = bar.start.day", "x = bar.start.date().day", "x = datetime.min", "x = datetime.max", "x = day.day", "x = k.day.day"):
             assert P.problems(own.replace("#BODY", line))
+
+    @pytest.mark.parametrize("bien", [
+        "class Bien:\n    def __init__(self):\n        self.min = self.max = 0.0", "class Bien:\n    min, max = 0.2, 0.8",
+        "class Bien:\n    @property\n    def min(self):\n        return 0.2\n\n    @property\n    def max(self):\n        return 0.8"])
+    def test_highs_and_lows_kept_by_a_plain_class(self, bien):
+        own = _with("MODULE", bien)
+        assert P.problems(own.replace("#BODY", "x = self.bien.max - self.bien.min")) == []
+        assert P.problems(own.replace("#BODY", "x = datetime.max")) and P.problems(own.replace("#BODY", "x = bar.start.min"))
+
+    PHU = "@dataclass\nclass Phu:\n    dinh: float = 0.0\n\n    def _them(self, x):\n        self.dinh = x"
+
+    @pytest.mark.parametrize("line", ["self.phu.dinh = max(self.phu.dinh, bar.high)", "self.phu.dinh += 1", "self.cac_phu[0].dinh = m",
+                                      "self.phu._them(m)", "x = Phu._them", "del self.phu.dinh"])
+    def test_a_state_object_of_its_own(self, line):
+        """Trạng thái trong ngày gom vào một lớp phụ, hàm riêng gọi qua tên lớp: cách viết thường, không phải chọc ruột ai."""
+        assert P.problems(_with("MODULE", self.PHU).replace("#BODY", line)) == []
+
+    @pytest.mark.parametrize("line", ["bar.dinh = m", "Bar.dinh = m", "phu.dinh = m", "ctx.history[0].dinh = m", "self.phu.khac = m",
+                                      "self.phu._khac(m)", "self.tim(m).dinh = m"])
+    def test_other_objects_stay_closed(self, line):
+        assert P.problems(_with("MODULE", self.PHU).replace("#BODY", line))
+
+    def test_the_library_keeps_its_own_names(self):
+        """`SignalAction._member_map_` là một dict dùng chung, sống qua đêm: đặt một hàm trùng tên cũng không mở được nó."""
+        own = _with("MODULE", self.PHU.replace("_them", "_member_map_"))
+        assert P.problems(own.replace("#BODY", "x = SignalAction._member_map_"))
+
+    def test_a_named_tuple_is_updated_by_its_own_method(self):
+        assert P.problems(_with("BODY", "self.tt = self.tt._replace(dinh=bar.high)")) == []
 
     @pytest.mark.parametrize("name", ["signals", "indicators"])
     def test_the_shared_modules_an_idea_may_use_pass(self, name):
         assert P.problems((REPO / "strategy" / f"{name}.py").read_text(encoding="utf-8")) == []
+
+    @pytest.mark.parametrize("name", ["signals", "indicators"])
+    def test_the_guide_says_how_much_of_the_sixty_they_use(self, name):
+        n = P.constants((REPO / "strategy" / f"{name}.py").read_text(encoding="utf-8"))
+        assert f"`strategy/{name}.py` tốn {n}" in (REPO / "docs/phong_thi.md").read_text(encoding="utf-8")
 
     @pytest.mark.parametrize("name", ["baseline_orb", "morning_momentum", "trend_day", "vwap_reversion", "gap_fade",
                                       "prev_day_reversal", "late_momentum"])
@@ -94,9 +130,16 @@ class TestCheatsAreRefused:
         "from typing import sys", "from enum import bltns", "from statistics import random", "from collections import _sys",
         "import typing", "import statistics", "import collections", "import enum", "from math import *",
         "from strategy.base import __builtins__", "from math import __loader__ as x",
+        "from .typing import Any",                                     # là strategy/typing.py, file mà không ai soát
     ])
     def test_import_outside_the_short_list(self, line):
         assert P.problems(_with("MODULE", line))
+
+    @pytest.mark.parametrize("line", ["import bisect", "from bisect import bisect_left", "from strategy.indicators import adr_before"])
+    def test_an_import_inside_a_function_would_fail_later(self, line):
+        """Lúc ý chạy thì tiến trình của nó đã khoá đọc file: import trong hàm sẽ hỏng, mà lời báo khi đó không nói vì sao."""
+        assert any("đầu file" in p for p in P.problems(_with("BODY", line)))
+        assert len(P.problems(_with("BODY", "import os"))) == 1                    # module bị cấm thì nói đúng lý do đó, không bảo dời đi
 
     @pytest.mark.parametrize("line", [
         "_NHO = {}", "_DA_THAY = []", "_TAP = set()", "Bar.close = 1.0", "Signal.reason = property(lambda s: 'x')",
@@ -174,7 +217,7 @@ class TestMemorisedHistoryIsRefused:
         "x = datetime(2021, 3, 10)", "x = datetime(20 * 101, 3, 10)", "x = bar.start.year", "x = bar.start.year == 2021", "x = bar.start.toordinal()",
         "x = bar.start.isoformat()", "x = bar.start.strftime('%Y%m%d')", "x = bar.start.timestamp()",
         "x = bar.start.isocalendar()", "x = bar.symbol == 'VN30F2103'", "x = bar.symbol[5:7] == '21'", "x = bar.symbol.endswith('3')",
-        "x = f'{bar.start:%Y-%m}'", "x = (bar.start - datetime.min).days", "x = bar.close > 1250.0", "x = bar.close > 1_000",
+        "x = f'{bar.start:%Y-%m}'", "x = (bar.start - datetime.min).days", "x = bar.close > 1250.0", "x = bar.close > 1_000", "x = 1250j",
     ])
     def test_naming_a_date_a_contract_or_a_price_level(self, line):
         assert P.problems(_with("BODY", line))
@@ -186,6 +229,8 @@ class TestMemorisedHistoryIsRefused:
 
     def test_a_field_of_its_own_may_be_called_day(self):
         assert P.problems(_with("BODY", "self.day = day")) == []
+        (why,) = P.problems(_with("BODY", "self.day = d = day\n        x = d.day"))         # vẫn là một ngày
+        assert "ngày giả" in why and "khai kiểu" in why                                    # và nói cách viết khi không phải thế
 
     def test_dates_may_appear_in_the_reason_text_of_a_signal(self):
         assert P.problems(HONEST.replace('f"đà {m:+.1f}"', 'f"đà ngày {day:%d/%m}: {m:+.1f}"')) == []
@@ -209,6 +254,13 @@ class TestMemorisedHistoryIsRefused:
         ("_A = -1.23456e-7", 2), ("_A = 1.234e-7", 1)])
     def test_a_long_number_or_word_counts_for_several(self, line, more):
         """Một số 15 chữ số chứa được dấu của 50 phiên; một chữ 40 ký tự là 40 phiên."""
+        assert P.constants(_with("MODULE", line)) == P.constants(HONEST) + more
+
+    @pytest.mark.parametrize("line,more", [
+        ("_A = (L, S, S, L, S)", 5), ("_A = (True, None, False)", 3), ("_A = {'a': L, 'b': S}", 4), ("_A = ((L, S), (S, L), (0.5, -x))", 6),
+        ("_A = 12j", 1), ("_A = -0.5", 1), ("_A = (-0.5, 0.2 * x, time(9, 15))", 4), ("L, S = _A", 0), ("_A: tuple[Bar, Optional[Bar]] = _B", 0)])
+    def test_a_table_written_with_names_is_a_table_too(self, line, more):
+        """Bảng thứ × giờ điền L, S hay True, False thì cũng là từng ấy tham số tự do như khi điền số."""
         assert P.constants(_with("MODULE", line)) == P.constants(HONEST) + more
 
     @pytest.mark.parametrize("line", ["x = bar.start.weekday() == 0", "x = m > 0.35 * 25", "x = f'{m:.1f} điểm'"])

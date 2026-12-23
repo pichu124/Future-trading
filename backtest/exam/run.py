@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable, Mapping, Optional
 
@@ -58,12 +58,25 @@ def _branches(place: lock.Place) -> dict[str, str]:
     return {n: f"refs/remotes/{place.remote}/{n}" for n in names}
 
 
+def _versions(place: lock.Place, branches: Mapping[str, str], idea: str) -> dict[str, str]:
+    """{nhánh: lúc hồ sơ của ý ở đó được đăng ký hoặc duyệt lần cuối}. Nhánh không có hồ sơ đó thì không tính."""
+    name, out = f"{registry.IDEAS}/{idea}.json", {}
+    for branch, ref in branches.items():
+        if row := _text(place, "ls-tree", ref, "--", name).split():
+            where = "trong commit hiện tại" if ref == "HEAD" else f"ở nhánh {branch} trên GitHub"
+            out[branch] = registry.saved_at(registry.parse(_text(place, "cat-file", "blob", row[2]), f"{name} {where}"))
+    return out
+
+
+def after_all(place: lock.Place, idea: str, now: datetime) -> datetime:
+    """Giờ ghi vào một bản mới của hồ sơ: sau mọi bản đã có trên GitHub, kể cả khi đồng hồ các máy lệch nhau. Nhờ vậy bản ghi sau cùng luôn
+    là bản mới nhất, và "duyệt lại" luôn là lối ra."""
+    return max([now, *(datetime.fromisoformat(at) + timedelta(seconds=1) for at in _versions(place, _branches(place), idea).values())])
+
+
 def _newer(place: lock.Place, branches: Mapping[str, str], idea: str) -> list[str]:
-    """Các nhánh có hồ sơ của ý được đăng ký hoặc duyệt SAU bản ở đây, mới nhất đứng đầu. Nhánh không có hồ sơ đó thì không tính."""
-    def when(ref: str) -> str:
-        row = _text(place, "ls-tree", ref, "--", f"{registry.IDEAS}/{idea}.json").split()
-        return registry.saved_at(json.loads(_text(place, "cat-file", "blob", row[2]))) if row else ""
-    here, there = when("HEAD"), {branch: when(ref) for branch, ref in branches.items()}
+    """Các nhánh có hồ sơ của ý được đăng ký hoặc duyệt SAU bản ở đây, mới nhất đứng đầu."""
+    here, there = _versions(place, {"HEAD": "HEAD"}, idea).get("HEAD", ""), _versions(place, branches, idea)
     return sorted((b for b, at in there.items() if at > here), key=there.get, reverse=True)
 
 

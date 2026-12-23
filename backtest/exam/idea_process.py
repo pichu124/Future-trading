@@ -269,7 +269,8 @@ def _bar(row: list) -> Bar:
 
 
 def _serve() -> None:
-    import _strptime  # noqa: F401  # datetime.strptime nạp nó lần đầu dùng, lúc đó đã khoá file
+    import _strptime  # noqa: F401  # datetime.strptime và Counter.most_common chỉ nạp hai module này ở lần gọi đầu, lúc đó đã khoá file
+    import heapq  # noqa: F401
     import linecache
     import signal as signals
     import traceback

@@ -90,7 +90,8 @@ Hai câu cuối phải trả lời thật, vì máy không tự biết: nguồn 
 không (`--since-2023`). Trả lời `yes` ở một câu thì ý không vào phòng thi mà đi thẳng bước chạy thử trên phiên mới: chấm nó trên chính dữ liệu đã sinh ra nó thì
 chữ ĐẠT không còn nghĩa gì. Ý loại này vẫn trừ một lượt trong quỹ 24 ý, và AI phải tự ghi dòng lần thử vào `research/log.md`.
 
-Đưa hai file máy vừa ghi lên GitHub: `research/exam/ideas/001.json` và `research/exam/yard_log.jsonl` (mỗi lần `register` đo là một dòng, kể cả lần bị từ chối).
+Đưa hai file máy vừa ghi lên GitHub: `research/exam/ideas/001.json` và `research/exam/yard_log.jsonl`. Sổ sau có một dòng cho mỗi lần `register` đo, nên ý bị từ chối
+cũng phải commit nó; bỏ quên thì `git switch` lần sau có thể bị chặn.
 
 ```bash
 git add research/exam
@@ -161,10 +162,11 @@ python -m backtest.exam list
   thì mất khoảng 60 phiên thi ở quãng đó.
 - **Mỗi lệnh đúng 1 hợp đồng.** Đặt 2 thì lệnh vào nào cũng bị từ chối. Khối lượng trong nến luôn là 0.
 - **Mọi con số nằm trong file của ý**, không đọc từ `config/settings.yaml` và không có `from_settings`: người duyệt thấy đủ, và bot live chạy đúng những con số đã thi.
-- **Tối đa 60 con số và chữ**, cộng cả các file `strategy/` mà ý import; số dài quá 4 chữ số, chữ dài quá 12 ký tự thì tính thành nhiều. `strategy/indicators.py` tốn 5,
-  `strategy/signals.py` tốn 19. Các chiến lược cũ thì không import được (chúng đọc số từ `settings.yaml`): cần hàm nào thì chép hàm đó sang.
+- **Tối đa 60 con số và chữ**, cộng cả các file `strategy/` mà ý import; số dài quá 4 chữ số, chữ dài quá 12 ký tự thì tính thành nhiều, bảng viết bằng tên hay
+  `True`/`False` thì mỗi ô là 1. `strategy/indicators.py` tốn 9, `strategy/signals.py` tốn 19. Các chiến lược cũ thì không import được (chúng đọc số từ `settings.yaml`):
+  cần hàm nào thì chép hàm đó sang.
 - **Thư viện:** `math`, `bisect`, `itertools`, `strategy/`, và vài tên của `typing`, `statistics`, `enum`, `collections`, `dataclasses`, `datetime`, `core.models`. Không có
-  numpy hay pandas. Import thứ khác thì lời từ chối nói rõ được lấy gì.
+  numpy hay pandas. Import thứ khác thì lời từ chối nói rõ được lấy gì. Mọi import nằm ở đầu file.
 - **Ý này không import file của ý khác**, và `strategy/__init__.py` để trống: máy coi hai ý như vậy là cùng một luật nên chỉ một ý được thi. Hàm nào cần dùng lại thì
   chép sang.
 - Ngưỡng viết theo ADR, giờ hoặc phút, không theo mức giá.
@@ -186,7 +188,8 @@ Tắt máy, mất điện hay Ctrl+C lúc nào cũng được: gõ lại đúng 
 | `kho chỉ có … phiên`, `kho nến sân tập thiếu` | tải hụt vài phiên | xoá file các tháng nó nêu rồi chạy lại lệnh tải (07/2020, 03–09/2023 và 03/2024 thì nguồn vốn thiếu, để yên). Vẫn hụt thì báo AI |
 | `đã có …bars_manifest.json và nó khác kho này` | bản kê chỉ lập một lần | chạy `bars check`, làm theo lời nó |
 | `không có dòng nào chứa … của ý đã khoá` | dòng lần thử của một ý đã khoá bị sửa chữ, hoặc còn nằm ở nhánh khác | làm theo lời báo (AI làm) |
-| `chung một file luật` | ý này import file chính của một ý chưa có chữ, hoặc ngược lại; ý nào có chữ trước thì ý kia mất lượt | cùng một luật thì chỉ giữ một số; hai luật khác nhau thì chép hàm dùng chung vào file riêng của từng ý |
+| `chung một file luật` | ý này import file chính của một ý chưa có chữ, hoặc ngược lại, hoặc hai ý chỉ khác tên và số; ý nào có chữ trước thì ý kia mất lượt | cùng một luật thì chỉ giữ một số: dùng luôn số kia, hoặc xoá hồ sơ của nó như lời báo rồi commit. Hai luật khác nhau thì chép hàm dùng chung vào file riêng của từng ý |
+| `bị hỏng, có thể vì gộp nhánh còn dở` | hồ sơ của một ý còn dấu xung đột của git | nhờ AI sửa hoặc xoá đúng file nó nêu, ở đúng nhánh nó nêu |
 | `là cùng một luật với ý …` | luật này đã thi, chỉ khác tên, số hoặc vỏ | không thi lại được; khác thật thì viết phần khác đó vào file chính của ý |
 | `nến sân tập trên máy này khác lúc đăng ký`, `đo lại ở sân tập ra khác hồ sơ` | hồ sơ được đo trên nến khác | đăng ký và duyệt lại trên máy này, không tốn lượt |
 | `sẽ chạy thay module cùng tên` | có file lạ ở gốc repo hoặc trong thư mục code | dời file đó đi chỗ khác |
@@ -217,7 +220,7 @@ chưa thi phải đăng ký và duyệt lại (không tốn lượt). Vì vậy:
 - Ý thuộc lòng lịch sử bằng cách tính vòng: nhận ra một ngày cũ nhờ đúng giá của vài cây nến, hoặc nhờ khoảng cách giữa các kỳ nghỉ, giữa các quãng thiếu phiên. Máy đã
   giấu ngày thật, xoá trí nhớ mỗi sáng, cấm quá 60 con số và ngưỡng theo mức giá; phần còn lại do **người duyệt đọc code**. Chạy thử trên phiên mới là chốt cuối.
 - Nhánh code không bao giờ chạy ở sân tập, ví dụ chỉ vào lệnh khi biên độ ngày gấp đôi hiện nay: không phép thử nào thấy nó. Đọc code gặp nhánh như vậy thì hỏi AI nó để
-  làm gì.
+  làm gì. Gặp một tên hay một câu chữ dài, trông vô nghĩa (kể cả trong `reason=`) mà code lại đem ra tính toán thì cũng hỏi.
 - Code cố tình phá Python. Ý chạy trong một tiến trình riêng, không đọc được file, không lên mạng, máy chấm chỉ nhận tín hiệu của nó; nhưng đó là hàng rào chặn
   đường tắt, không phải nhà tù.
 - Khoá mới nhất bị xoá, nếu nhìn từ máy khác với máy đã thi. Bộ luật tag ở bước 3 chặn việc này.

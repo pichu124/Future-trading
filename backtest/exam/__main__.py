@@ -43,6 +43,7 @@ def _unused(place: lock.Place, idea: str) -> dict[str, dict]:
 
 def _register(a, place: lock.Place, settings: Settings, store: Path, now: datetime) -> int:
     root, locks, text = place.root, _unused(place, a.idea), {k: getattr(a, k) for k in (*_TEXTS, *registry.QUESTIONS)}
+    saved = runner.after_all(place, a.idea, now)
     commit = registry.ready(root, a.idea, a.strategy)               # soát code TRƯỚC khi chạy nó; sân tập mất vài phút
     words = lock.results(place)
     if bad := (registry.must_skip(text) + registry.conflicts(root, a.strategy, locks, words)
@@ -52,17 +53,20 @@ def _register(a, place: lock.Place, settings: Settings, store: Path, now: dateti
         room.exam_settings(settings)                                # hai ô chi phí còn trống hay điền sai kiểu thì dừng ở đây
     except ValueError as e:
         raise registry.NotAllowed(f"config/settings.yaml: {e}") from None
+    def note(result: dict) -> None:
+        registry.log_yard(root, a.idea, a.strategy, commit, result, now.date())
+        print(f"Đã ghi lần đo này vào {registry.YARD_LOG}; nhớ commit, kể cả khi ý bị từ chối.")
     print("Đang đo ở sân tập, mất vài phút…", flush=True)
     try:
         with tempfile.TemporaryDirectory(prefix="phong-thi-", ignore_cleanup_errors=True) as tmp:
             runner.export(place, commit, Path(tmp))
             yard = runner.measure(Path(tmp), a.strategy, store)
     except registry.NotAllowed as e:
-        registry.log_yard(root, a.idea, a.strategy, commit, {"refused": str(e)}, now.date())
+        note({"refused": str(e)})
         raise
     shown = {k: v for k, v in yard.items() if k != "entries"}
-    registry.log_yard(root, a.idea, a.strategy, commit, shown, now.date())
     print(f"Sân tập (không phải bằng chứng): {json.dumps(shown, ensure_ascii=False)}")
+    note(shown)
     alike, ruler = registry.lookalikes(root, a.idea, yard["entries"], locks), registry.ruler_changes(root, locks)
     if (times := registry.times_measured(root, a.idea)) > 1:
         print(f"Phải nói với người duyệt: số này đã được đo {times} lần ở sân tập ({registry.YARD_LOG}).")
@@ -70,8 +74,8 @@ def _register(a, place: lock.Place, settings: Settings, store: Path, now: dateti
         print(f"Phải nói với người duyệt: {share:.0%} lệnh sân tập trùng ngày và chiều với ý {idea}.")
     if ruler:
         print(f"Phải nói với người duyệt: từ lần khoá gần nhất, máy chấm đã đổi: {'; '.join(ruler)}")
-    registry.register(root, a.idea, a.strategy, text, yard, room.min_per_day(settings), now, commit, alike, ruler)
-    print(f"Đã ghi {registry.IDEAS}/{a.idea}.json và một dòng vào {registry.YARD_LOG}. Commit cả hai, rồi hỏi người dùng duyệt.")
+    registry.register(root, a.idea, a.strategy, text, yard, room.min_per_day(settings), saved, commit, alike, ruler)
+    print(f"Đã ghi {registry.IDEAS}/{a.idea}.json. Commit cả hai file, rồi hỏi người dùng duyệt.")
     return 0
 
 
@@ -148,7 +152,7 @@ def main(argv: Optional[Sequence[str]] = None, place: Optional[lock.Place] = Non
             return _register(a, place, settings, store, now)
         if a.cmd == "approve":
             _unused(place, a.idea)
-            registry.approve(place.root, a.idea, a.words, now)
+            registry.approve(place.root, a.idea, a.words, runner.after_all(place, a.idea, now))
             print(f"Đã ghi lời duyệt ý {a.idea} và một dòng lần thử vào {registry.LOG}. Commit rồi push.")
             return 0
         if a.cmd == "list":

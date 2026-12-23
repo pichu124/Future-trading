@@ -146,6 +146,19 @@ class TestSameAnswerAsInProcess:
             assert [idea.on_bar(d, StrategyContext(0, None, (d,)))[0].qty for d in days] == [1, 1, 1, 1]
             assert idea.on_bar(days[3], StrategyContext(0, None, (days[3], days[3])))[0].qty == 2           # trong ngày thì nhớ được
 
+    def test_the_allowed_library_works_after_the_files_are_locked(self, start):
+        """Có hàm chỉ nạp phần còn lại của thư viện ở lần gọi đầu; lúc đó đọc file đã bị khoá, và ý thật thà bị báo là "mở file"."""
+        top = ("from collections import Counter, OrderedDict, defaultdict, deque\nfrom dataclasses import dataclass, field\n"
+               "from datetime import datetime, time, timedelta\nfrom enum import Enum, IntEnum\nfrom statistics import fmean, median, quantiles, stdev\n"
+               "from typing import NamedTuple\n\n@dataclass(order=True, frozen=True)\nclass A:\n    x: float = 0.0\n    y: tuple = field(default=())\n\n"
+               "class B(NamedTuple):\n    x: float\n\nclass C(IntEnum):\n    M = 1\n")
+        day = ("Counter([1.0, 2.0, 2.0]).most_common(1)[0][0], Counter('ab').most_common(), datetime.strptime('09:15', '%H:%M').hour, "
+               "time.fromisoformat('09:15').minute, f'{bar.start:%H:%M}', fmean([1, 2]), median([1, 2, 3]), stdev([1.0, 2.0]), quantiles([1, 2, 3])[1], "
+               "sorted([A(2.0), A(1.0)])[0].x, B(1.0)._replace(x=2.0).x, C(1).name, repr(deque([1], 3)), max(defaultdict(int, {1: 2})), "
+               "next(iter(OrderedDict(a=1))), str(timedelta(minutes=5)), round(-1.25, 1)")
+        with start(f"return [] if ({day}) else 1", top=top) as idea:
+            assert idea.on_bar(BAR, FLAT) == []
+
     def test_the_context_is_still_what_the_idea_imports(self, start):
         with start("return [] if isinstance(ctx, StrategyContext) and isinstance(bar, Bar) else 1", top="from strategy.base import StrategyContext") as idea:
             assert idea.on_bar(BAR, FLAT) == idea.on_bar(NEXT_DAY, StrategyContext(0, None, (NEXT_DAY,))) == []

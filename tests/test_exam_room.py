@@ -4,6 +4,7 @@ import shutil
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
+from time import perf_counter
 from types import SimpleNamespace
 
 import pandas as pd
@@ -337,6 +338,21 @@ class TestYard:
                 return [replace(s, qty=2) for s in super().on_bar(bar, ctx)]
         with pytest.raises(room.BadIdea, match="không lệnh nào được vào: .*max_contracts 1"):
             quick(yard_store, Two)
+
+    def test_the_reason_is_found_at_once_even_among_many_refusals(self, quick, yard_store, monkeypatch):
+        """Ý lỡ đặt lệnh ở mọi nến thì bị từ chối hàng vạn lần. Đếm lại cả danh sách cho từng dòng thì quá hạn giờ, mất luôn câu trả lời."""
+        play, played_at = room.play, []
+        many = ([SimpleNamespace(code="không stop", reason="thiếu stop")] * 200
+                + [SimpleNamespace(code="quá số", reason=f"vượt max_contracts, lần {i}") for i in range(3000)])
+
+        def all_refused(*a, **k):
+            got = replace(play(*a, **k), trades=[], scores={}, refused=many)
+            played_at.append(perf_counter())
+            return got
+        monkeypatch.setattr(room, "play", all_refused)
+        with pytest.raises(room.BadIdea, match="không lệnh nào được vào: vượt max_contracts, lần 0"):
+            quick(yard_store)
+        assert perf_counter() - played_at[0] < 5
 
     def test_a_store_with_missing_months_is_not_measured(self, quick, yard_store, tmp_path):
         """Script tải ghi file rỗng cho tháng API trả rỗng; đo trên vài chục phiên thì tốn một lượt thi vì con số không đáng tin."""
