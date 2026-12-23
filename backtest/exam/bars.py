@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import date, timedelta
+from collections import Counter
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Iterable, Mapping, Optional
 
@@ -25,11 +26,16 @@ from core.settings import Settings
 SERIES = ("VN30F1M", "VN30F2M")
 CHECKED = "bars.json"            # trong thư mục state của máy: dấu "đã đối chiếu kho nến với bản kê"
 RELOAD = "Sửa: xoá các file đó rồi chạy lại scripts/import_entrade_1m.py cho chuỗi đó (tháng nào có file đọc được thì script bỏ qua)"
+MAX_HOLE = 60                    # phút giao dịch không có nến nào: máy chấm coi là mất dữ liệu; kho thật dài nhất 35 (đo trên nhãn giờ)
 _PRICES = ["open", "high", "low", "close"]
 
 
 class BarsError(RuntimeError):
     """Kho nến thiếu, hỏng hoặc khác bản kê."""
+
+
+def _broken(f: Path, why: str) -> BarsError:
+    return BarsError(f"{f.parent.name}/{f.stem}: {why}. {RELOAD}")
 
 
 def _calendar_days(first: date, last: date) -> Iterable[date]:
@@ -41,16 +47,18 @@ def _read_month(f: Path) -> pd.DataFrame:
     try:
         df = pd.read_parquet(f, columns=["ts", *_PRICES])
     except Exception:                                      # pyarrow ném đủ loại; nội dung lỗi có thể chứa dữ liệu
-        raise BarsError(f"{f.parent.name}/{f.stem}: không đọc được file") from None
+        raise _broken(f, "không đọc được file") from None
     if not len(df):
         return df
     if df["ts"].dt.tz is None:
-        raise BarsError(f"{f.parent.name}/{f.stem}: cột ts không có múi giờ")
+        raise _broken(f, "cột ts không có múi giờ")
     df = df.assign(ts=df["ts"].dt.tz_convert("UTC+07:00").dt.tz_localize(None)).sort_values("ts", kind="stable")
     px = df[_PRICES].to_numpy(dtype=float)
     ok = np.isfinite(px).all() and (px > 0).all() and (px[:, 1] >= px.max(axis=1)).all() and (px[:, 2] <= px.min(axis=1)).all()
     if not ok or df["ts"].duplicated().any():
-        raise BarsError(f"{f.parent.name}/{f.stem}: có giá không hợp lệ hoặc phút trùng")
+        raise _broken(f, "có giá không hợp lệ hoặc phút trùng")
+    if {f"{t:%Y-%m}" for t in df["ts"].iloc[[0, -1]]} != {f.stem}:
+        raise _broken(f, "có nến của tháng khác")
     return df.reset_index(drop=True)
 
 
@@ -83,10 +91,19 @@ def load(store: Path, first: date, last: date, cal: TradingCalendar, purpose: st
     return sorted(out, key=lambda b: (b.start, b.symbol))
 
 
+def _longest_hole(starts: Iterable[datetime], settings: Settings) -> int:
+    """Số phút giao dịch liền nhau không có nến nào, dài nhất từ đầu phiên liên tục tới nến cuối. Nghỉ trưa không tính."""
+    am, lunch, pm, atc = (int(v[:2]) * 60 + int(v[3:]) for v in (settings.require(f"session.{k}") for k in (
+        "continuous_am_start", "lunch_start", "continuous_pm_start", "atc_start")))
+    marks = sorted({0, *(min(m, lunch) - am + max(0, m - pm) for t in starts if am <= (m := t.hour * 60 + t.minute) < atc)})
+    return max(b - a for a, b in zip(marks, marks[1:]))
+
+
 def survey(bars: Iterable[Bar], first: date, last: date, cal: TradingCalendar, settings: Settings) -> dict:
     """Đếm trên nhãn giờ: phiên có nến của hợp đồng bot giao dịch, phiên thiếu, quãng thiếu dài nhất, số lần đổi hợp đồng, số lần đo
-    được chênh giá. `bad` = các chỗ tải dở: một chuỗi có nến mà không đo được chênh giá, phiên đứt trước giờ đóng vị thế. Kho tải đủ
-    thì `bad` rỗng (đo 23/12/2026 trên nhãn giờ của kho thật); quãng mà nguồn không có nến của cả hai chuỗi thì không phải tải dở."""
+    được chênh giá. `bad` = các chỗ tải dở: một chuỗi có nến mà không đo được chênh giá, phiên thủng giữa chừng hoặc đứt trước giờ
+    đóng vị thế. Kho tải đủ thì `bad` rỗng (đo 23/12/2026 trên nhãn giờ của kho thật); quãng mà nguồn không có nến của cả hai chuỗi
+    thì không phải tải dở."""
     roll_days, close, atc = (settings.require(k) for k in ("contract.roll_days_before_expiry", "risk.flatten_time", "session.atc_start"))
     have: dict[tuple[date, str], set] = {}
     for b in bars:
@@ -104,6 +121,8 @@ def survey(bars: Iterable[Bar], first: date, last: date, cal: TradingCalendar, s
         n["longest"] = max(n["longest"], run)
         if here and not any(close <= f"{t:%H:%M}" < atc for t in here):
             bad(d, now, f"đứt nến trước giờ đóng vị thế {close}")
+        elif here and _longest_hole(here, settings) >= MAX_HOLE:
+            bad(d, now, "có lỗ từ một tiếng trở lên")
         if after != now and d < last:                               # sau `last` không chơi nữa thì chênh giá cũng không ai cần
             n["rolls"] += 1
             n["measured"] += bool(here & there)                     # cần ít nhất một phút chung, như core.continuous
@@ -165,14 +184,24 @@ def manifest(store: Path, last_day: date) -> dict:
     return {"last_day": last_day.isoformat(), "months": months, "sha256": total}
 
 
-def too_short(want: Mapping, rules: Rules) -> list[str]:
-    """Bản kê thiếu hẳn số phiên của luật: bỏ vài tháng xấu khỏi kho rồi lập lại bản kê thì hai bên vẫn khớp nhau."""
+def too_short(want: Mapping, rules: Rules, cal: TradingCalendar) -> list[str]:
+    """Kho ít phiên hơn kho mà luật đã đếm: tải hụt, hoặc bỏ vài tháng xấu rồi lập lại bản kê (hai bên vẫn khớp nhau). Quãng trước cửa
+    sổ đầu (cho lịch sử và ADR10) phải đủ mọi phiên theo lịch, như kho thật."""
+    lead = sum(map(cal.is_trading_day, _calendar_days(rules.first_day, rules.windows[0] - timedelta(days=1))))
     out = []
-    for first, n in zip(rules.windows, rules.sessions):
+    for first, n in {rules.first_day: lead + rules.sessions[0], **dict(zip(rules.windows, rules.sessions))}.items():
         have = sum(m["days"] for name, m in want["months"].items() if name >= f"{SERIES[0]}/{first:%Y-%m}" and name.startswith(SERIES[0]))
-        if have < 0.98 * n:
-            out.append(f"bản kê nến chỉ có {have} phiên từ {first:%m/%Y}, luật chấm trên {n} phiên")
+        if have < n:
+            out.append(f"kho chỉ có {have} phiên từ {first:%m/%Y}, phải có {n} phiên")
     return out
+
+
+def thin(want: Mapping, first: date, cal: TradingCalendar) -> str:
+    """Các tháng mà bản kê có ít phiên VN30F1M hơn lịch: "2023-04 (20), 2023-05 (19)"; nhiều quá thì cắt bớt."""
+    due = Counter(f"{d:%Y-%m}" for d in _calendar_days(first, date.fromisoformat(want["last_day"])) if cal.is_trading_day(d))
+    due.subtract({name[-7:]: m["days"] for name, m in want["months"].items() if name.startswith(SERIES[0])})
+    short = [f"{month} ({n})" for month, n in sorted(due.items()) if n > 0]
+    return ", ".join(short[:15]) + (" …" if len(short) > 15 else "")
 
 
 def absent(store: Path, want: Mapping) -> list[str]:
@@ -180,15 +209,19 @@ def absent(store: Path, want: Mapping) -> list[str]:
     return [name for name in want["months"] if not (Path(store) / f"{name}.parquet").is_file()]
 
 
+def different_months(a: Mapping, b: Mapping) -> str:
+    diff = sorted(k for k in {*a["months"], *b["months"]} if a["months"].get(k) != b["months"].get(k))
+    return f"{len(diff)} tháng: {', '.join(diff[:8])}{' …' if len(diff) > 8 else ''}"
+
+
 def check_manifest(store: Path, want: Mapping) -> None:
     """Nến trên đĩa đúng bản kê đã đăng ký, không thì `BarsError` nêu tên các tháng lệch."""
     got = manifest(store, date.fromisoformat(want["last_day"]))
     if got["sha256"] == want["sha256"]:
         return
-    a, b = got["months"], want["months"]
-    diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
-    raise BarsError(f"Nến khác bản kê ở {len(diff)} tháng: {', '.join(diff[:8])}{' …' if len(diff) > 8 else ''}. {RELOAD}; vẫn khác thì "
-                    "chép kho từ máy đã lập bản kê")
+    extra = ", ".join(sorted(set(got["months"]) - set(want["months"])))     # lúc lập bản kê nguồn trả rỗng, sau này mới có nến
+    raise BarsError(f"Nến khác bản kê ở {different_months(got, want)}. {RELOAD}; vẫn khác thì chép kho từ máy đã lập bản kê"
+                    + (f". Riêng {extra} thì bản kê không có: chỉ xoá file, đừng tải lại" if extra else ""))
 
 
 def stamp(store: Path, want: Mapping) -> str:

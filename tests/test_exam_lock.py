@@ -93,6 +93,10 @@ class TestCall:
         assert L.call([sys.executable, "-c", "import time; time.sleep(60)"], dict(os.environ), stop=lambda: True)[0] is None
         assert time.monotonic() - t0 < 10
 
+    def test_a_git_call_that_ran_out_of_time_says_so(self, origin):
+        """Git không kịp in gì; để trống thì lời báo cụt "git show lỗi: "."""
+        assert L.git(origin.machine("may1").root, "show", timeout=0) == (None, b"", "hết giờ chờ")
+
 
 class TestOnlyOneMachine:
     def test_the_second_machine_is_refused(self, origin):
@@ -299,6 +303,30 @@ class TestResume:
             L.acquire(a, "001", origin.commit, new)
         assert L.acquire(a, "001", origin.commit, new, take_over=True) == sha
 
+    def test_a_claim_whose_tag_git_has_swept_away_is_made_again(self, origin):
+        """Đẩy hỏng rồi để đó vài tuần: git dọn object không ai trỏ tới, và tag cũ không bao giờ đẩy được nữa."""
+        hook = origin.hook("exit 1\n")
+        a = origin.machine("may1")
+        with pytest.raises(L.Unsure):
+            L.acquire(a, "001", origin.commit, NOTE)
+        hook.unlink()
+        _git(a.root, "prune", "--expire=now")
+        assert L.acquire(a, "001", origin.commit, NOTE) == origin.ref("exam/001")
+
+    def test_a_claim_file_held_for_a_moment_by_a_virus_scanner(self, origin, monkeypatch):
+        """Windows: file vừa ghi bị quét thì đổi tên hỏng một lần. Lúc này đã diễn tập xong 15 phút, đừng bỏ đi."""
+        name, n = "rename" if os.name == "nt" else "link", []
+        real = getattr(os, name)
+
+        def busy(*args):
+            n.append(1)
+            if len(n) == 1:
+                raise PermissionError(13, "file đang được dùng")
+            return real(*args)
+        monkeypatch.setattr(os, name, busy)
+        a = origin.machine("may1")
+        assert L.acquire(a, "001", origin.commit, NOTE) == origin.ref("exam/001") and len(n) == 2
+
     def test_a_wrong_commit_does_not_burn_the_idea(self, origin):
         a = origin.machine("may1")
         with pytest.raises(L.Unsure):
@@ -424,9 +452,18 @@ class TestTampering:
         a = origin.machine("may1")
         assert L.locked(a) == {} and L.acquire(a, "001", origin.commit, NOTE) == origin.ref("exam/001")
 
-    def test_a_tag_not_made_by_the_exam_room_is_noticed(self, origin):
-        _git(origin.bare, "update-ref", "refs/tags/exam/007", origin.commit)
-        assert any("007" in x for x in L.audit(origin.machine("may1")))
+    @pytest.mark.parametrize("how", [(), ("-a", "-m", "tự gõ")], ids=["trỏ thẳng vào commit", "có chú thích"])
+    def test_a_tag_not_made_by_the_exam_room_is_noticed(self, origin, how):
+        _git(origin.bare, "tag", *how, "exam/007", origin.commit)
+        assert L.audit(origin.machine("may1")) == ["exam/007 không phải do phòng thi tạo"]
+
+    def test_a_tag_that_git_could_not_read_is_not_called_a_fake(self, origin, monkeypatch):
+        """Máy ngủ hay hết giờ đúng lúc git đọc một tag: chưa biết gì, chứ không phải có người làm giả."""
+        a, real = origin.machine("may1"), L.git
+        L.publish(a, "001", L.acquire(a, "001", origin.commit, NOTE), "KHÔNG")
+        monkeypatch.setattr(L, "git", lambda root, *args, **kw: (None, b"", "") if args[:2] == ("cat-file", "tag") else real(root, *args, **kw))
+        with pytest.raises(L.Unsure):
+            L.audit(a)
 
 
 class TestOddMachines:

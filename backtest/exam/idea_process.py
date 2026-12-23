@@ -3,12 +3,16 @@
     máy chấm → ý: [nến vừa đóng, vị thế, giá vốn, số nến hôm nay, lịch sử nếu vừa đổi]
     ý → máy chấm: [tín hiệu, …]; mỗi tín hiệu được dựng lại bằng kiểu gốc của Python sau khi soát từng trường
 
-Vì thế ý không sửa được giá, sổ lệnh, điểm số hay mã thoát của máy chấm, và không thấy nến chưa tới. Ngày nó thấy là ngày GIẢ: đã dời
-đi một số tuần, giữ nguyên giờ, thứ và khoảng cách giữa các ngày, nên thuộc lòng "16/11/2022 thì mua" là vô ích. Mỗi sáng ý được dựng
-lại từ đầu như bot live khởi động lại, và cả tiến trình bị thay sau `MAX_SESSIONS` phiên: thứ cũ hơn hôm nay chỉ có trong
-`ctx.history`, không đếm được đã qua bao nhiêu phiên. Trong tiến trình của ý, mọi lệnh mở file, chạy chương trình, lên mạng đều bị
-chặn. Đây là hàng rào chặn đường tắt, không phải nhà tù: người quyết tâm phá Python thì vẫn có cách, nên người dùng vẫn phải đọc và
-duyệt từng ý.
+Vì thế ý không sửa được giá, sổ lệnh, điểm số hay mã thoát của máy chấm, và không thấy nến chưa tới.
+
+Ý không được biết mình đang ở phiên thứ mấy của kỳ thi, vì biết thì tra được bảng thuộc lòng:
+- ngày nó thấy là ngày GIẢ: đã dời đi một số tuần, giữ nguyên giờ, thứ và khoảng cách giữa các ngày;
+- mỗi sáng mọi file của ý được nạp lại từ đầu như bot live khởi động lại: thứ cũ hơn hôm nay chỉ có trong `ctx.history`;
+- thứ giấu vào thư viện Python thì mất theo tiến trình, bị thay sau mỗi `MAX_SESSIONS` phiên, mà mốc thay thì ý không biết;
+- phiên nào `ctx.history` chưa đủ `history_days` phiên thì ý không được hỏi: chỉ đầu kho nến và sau quãng thiếu 2023 mới như thế.
+
+Trong tiến trình của ý, mọi lệnh mở file, chạy chương trình, lên mạng đều bị chặn. Đây là hàng rào chặn đường tắt, không phải nhà tù:
+người quyết tâm phá Python thì vẫn có cách, nên người dùng vẫn phải đọc và duyệt từng ý.
 """
 from __future__ import annotations
 
@@ -43,7 +47,7 @@ MAX_LINE = 10_000                # byte trả lời cho một nến
 MAX_SIGNALS = 5                  # tín hiệu cho một nến; ý thật thà trả một hai cái, còn vài trăm cái thì máy chấm hết bộ nhớ
 MAX_QTY, MAX_PRICE = 1000, 1e6   # rộng hơn mọi lệnh thật, đủ hẹp để máy chấm không tràn số
 MAX_HISTORY = 60                 # phòng thi chỉ có 66 phiên trước ngày chấm đầu tiên
-MAX_SESSIONS = 60                # biến của lớp hay của module cũng không nhớ được lâu hơn lịch sử mà ý được phép xin
+MAX_SESSIONS = 60                # thứ giấu vào thư viện Python cũng không sống lâu hơn lịch sử mà ý được phép xin
 
 
 class NotStarted(RuntimeError):
@@ -86,9 +90,11 @@ def signal(row, bar: Bar) -> Signal:
     raise IdeaFault(f"tín hiệu không hợp lệ: {row!r}")
 
 
-def _shift(first: Bar) -> timedelta:
-    """Số tuần dời ngày của cả lượt chơi, tính từ nến đầu tiên: cùng kho nến thì chấm lại y như cũ, mà không mở kho thi thì không biết."""
-    return timedelta(weeks=600 + int(hashlib.sha256(repr(first).encode()).hexdigest(), 16) % 14_000)
+def _hidden(first: Bar) -> tuple[timedelta, int]:
+    """(số tuần dời ngày của cả lượt chơi, số phiên mà tiến trình đầu tiên coi như đã sống), tính từ nến đầu tiên: cùng kho nến thì chấm
+    lại y như cũ, mà không mở kho thi thì không biết."""
+    h = int(hashlib.sha256(repr(first).encode()).hexdigest(), 16)
+    return timedelta(weeks=600 + h % 14_000), h // 14_000 % MAX_SESSIONS
 
 
 def _row(b: Bar, back: timedelta) -> list:
@@ -105,6 +111,7 @@ class _Remote:
         self._p: Optional[subprocess.Popen] = None
         self._bars, self._waiting, self._stuck, self._closed = 0, False, False, threading.Event()
         self._back: Optional[timedelta] = None
+        self._skip = False
         threading.Thread(target=self._watch, daemon=True).start()
 
     def open(self) -> None:
@@ -126,11 +133,15 @@ class _Remote:
 
     def on_bar(self, bar: Bar, ctx: StrategyContext) -> list[Signal]:
         self._bars += 1
-        self._back = self._back or _shift(bar)
+        if self._back is None:
+            self._back, self._sessions = _hidden(bar)
         if len(ctx.bars_today) == 1:
             if self._sessions >= MAX_SESSIONS:
                 self.open()
             self._sessions += 1
+            self._skip = len({b.start.date() for b in ctx.history}) < self.history_days
+        if self._skip:
+            return []
         new = None if ctx.history is self._history else [_row(b, self._back) for b in ctx.history]
         self._history = ctx.history
         reply = self._ask([_row(bar, self._back), ctx.position_qty, ctx.avg_price, len(ctx.bars_today), new])
@@ -226,6 +237,33 @@ def _seal() -> Callable[[], None]:
     return homes.clear
 
 
+class _EveryMorning:
+    """Nạp lại mọi file `strategy/` mà ý dùng, từ code đã dịch sẵn vì lúc này không còn được đọc file: biến của module, của lớp, giá trị
+    mặc định đều trở về như lúc mới mở. `strategy.base` thì giữ nguyên: máy này dựng `StrategyContext` bằng chính nó."""
+
+    def __init__(self) -> None:
+        self.specs = {n: m.__spec__ for n, m in sys.modules.items() if n.split(".")[0] == "strategy" and n != "strategy.base"}
+        self.code = {n: s.loader.get_code(n) for n, s in self.specs.items()}
+        for s in self.specs.values():
+            s.loader = self
+        sys.meta_path.insert(0, self)
+
+    def load(self, spec: str) -> Callable[[], Strategy]:
+        for n in self.specs:
+            sys.modules.pop(n, None)
+        module, _, cls = spec.partition(":")
+        return getattr(importlib.import_module(module), cls)
+
+    def find_spec(self, name, path=None, target=None):
+        return self.specs.get(name)
+
+    def create_module(self, spec) -> None:
+        return None
+
+    def exec_module(self, module) -> None:
+        exec(self.code[module.__name__], module.__dict__)
+
+
 def _bar(row: list) -> Bar:
     return Bar(row[0], datetime.fromisoformat(row[1]), *row[2:])
 
@@ -243,14 +281,13 @@ def _serve() -> None:
         out.write(json.dumps(x).encode() + b"\n")
         out.flush()
     try:
-        hello = inp.readline()
+        spec = json.loads(inp.readline())
         stop_reading = _seal()
-        module, _, cls = json.loads(hello).partition(":")
-        idea = getattr(importlib.import_module(module), cls)
-        strategy = idea()
+        module, _, cls = spec.partition(":")
+        days = history_days(getattr(importlib.import_module(module), cls)())
         for name in [n for n in sys.modules if n.startswith("strategy.")]:
             linecache.getlines(sys.modules[name].__file__)          # để lời báo lỗi có dòng code: đọc trước khi khoá file
-        days = history_days(strategy)
+        files = _EveryMorning()
         stop_reading()
         say([days])
         today: list[Bar] = []
@@ -260,7 +297,7 @@ def _serve() -> None:
             if new is not None:
                 history = tuple(map(_bar, new))
             if count == 1:
-                strategy = idea()
+                strategy = files.load(spec)()
                 today.clear()
             today.append(_bar(row))
             say([[s.symbol, s.action.value, s.qty, s.stop_loss, s.take_profit, s.take_profits, s.breakeven_after_first_tp]

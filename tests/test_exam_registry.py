@@ -2,12 +2,12 @@
 import json
 import os
 import subprocess
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
 
-from backtest.exam import registry as G
+from backtest.exam import lock, registry as G
 from backtest.exam.rules import RULES
 
 BASE = (Path(__file__).resolve().parent.parent / "strategy" / "base.py").read_text(encoding="utf-8")
@@ -69,13 +69,13 @@ def root(tmp_path):
 
 
 def _registered(root, idea="001", spec=SPEC, yard=YARD, text=TEXT, need=0.56):
-    G.register(root, idea, spec, text, yard, need, date(2027, 1, 4), G.ready(root, idea, spec))
+    G.register(root, idea, spec, text, yard, need, datetime(2027, 1, 4, 8, 30), G.ready(root, idea, spec))
     _commit(root)
 
 
 def _approved(root, idea="001", **kw):
     _registered(root, idea, **kw)
-    G.approve(root, idea, "Duyệt cho thi ý này", today=date(2027, 1, 5))
+    G.approve(root, idea, "Duyệt cho thi ý này", datetime(2027, 1, 5, 9, 15))
     _commit(root)
 
 
@@ -200,6 +200,11 @@ class TestRegister:
         with pytest.raises(G.NotAllowed, match="strategy"):
             _registered(root, spec=spec)
 
+    def test_a_file_that_is_not_here_yet_says_how_to_fetch_it(self, root):
+        """AI viết file trong phiên của nó rồi đẩy; người dùng gõ `register` trên máy mình khi chưa lấy file về."""
+        with pytest.raises(G.NotAllowed, match="chưa có strategy/y_moi.py.*git pull.*git switch"):
+            _registered(root, spec="strategy.y_moi:YMoi")
+
     @pytest.mark.parametrize("name,text", [("strategy/first_hour.py", IDEA + "# sửa\n"), ("core/new.py", "x = 1\n")])
     def test_uncommitted_code_cannot_be_registered(self, root, name, text):
         _write(root, name, text)
@@ -213,7 +218,7 @@ class TestRegister:
 
     def test_the_files_that_registering_writes_do_not_block_the_next_try(self, root):
         commit = G.ready(root, "001", SPEC)
-        G.register(root, "001", SPEC, TEXT, YARD, 0.56, date(2027, 1, 4), commit)
+        G.register(root, "001", SPEC, TEXT, YARD, 0.56, datetime(2027, 1, 4, 8, 30), commit)
         G.log_yard(root, "001", SPEC, commit, {"refused": "x"}, date(2027, 1, 4))
         assert G.ready(root, "001", SPEC) == commit
         with pytest.raises(G.NotAllowed, match="001.json"):                 # hồ sơ của ý KHÁC thì vẫn phải commit
@@ -224,7 +229,7 @@ class TestRegister:
         measured = G.ready(root, "001", SPEC)
         _write(root, "strategy/helper.py", HELPER + "\n\nOTHER = 1\n")
         _commit(root)
-        x = G.register(root, "001", SPEC, TEXT, YARD, 0.56, date(2027, 1, 4), measured)
+        x = G.register(root, "001", SPEC, TEXT, YARD, 0.56, datetime(2027, 1, 4, 8, 30), measured)
         assert x["frozen"]["commit"] == measured
         _commit(root)
         assert any("strategy khác bản đăng ký" in p for p in G.obstacles(root, "001"))
@@ -248,7 +253,7 @@ class TestApprove:
     def test_approval_keeps_the_words_and_adds_one_trial_row(self, root):
         _approved(root)
         x, log = G.load(root, "001"), (root / "research/log.md").read_text(encoding="utf-8")
-        assert x["approval"]["words"] == "Duyệt cho thi ý này" and x["approval"]["date"] == "2027-01-05"
+        assert x["approval"]["words"] == "Duyệt cho thi ý này" and x["approval"]["at"] == "2027-01-05T09:15:00"
         assert G.trials_used(root) == 1
         rows = [ln for ln in log.splitlines() if "Phòng thi ý 001" in ln]
         assert len(rows) == 1 and rows[0].startswith("| 2027-01-05 |")
@@ -263,11 +268,11 @@ class TestApprove:
     def test_words_are_required(self, root, words):
         _registered(root)
         with pytest.raises(G.NotAllowed, match="lời duyệt"):
-            G.approve(root, "001", words, date(2027, 1, 5))
+            G.approve(root, "001", words, datetime(2027, 1, 5))
 
     def test_a_pipe_or_newline_in_the_title_cannot_break_the_table(self, root):
         _registered(root, text={**TEXT, "title": "a | b\n| 2027-01-01 | lậu |"})
-        G.approve(root, "001", "ok", date(2027, 1, 5))
+        G.approve(root, "001", "ok", datetime(2027, 1, 5))
         assert G.trials_used(root) == 1
 
 
@@ -406,7 +411,7 @@ class TestQuota:
         self._fill(root, 24)
         _registered(root)
         with pytest.raises(G.NotAllowed, match="hết quỹ"):
-            G.approve(root, "001", "ok", date(2027, 1, 5))
+            G.approve(root, "001", "ok", datetime(2027, 1, 5))
 
     def test_a_row_smuggled_in_later_blocks_the_run(self, root):
         self._fill(root, 23)
@@ -495,7 +500,10 @@ class TestAgainstLockedIdeas:
         spec = self._new(root, other=IDEA.replace("bar.close", "bar.open"))
         _write(root, "research/log.md", LOG.replace("\n## Mục sau", "| 2027-01-09 | lần thử khác | x |\n\n## Mục sau"))
         _commit(root)
-        assert G.conflicts(root, spec, locks, {}) == ["research/log.md thiếu dòng lần thử của ý 001 đã khoá: gộp nhánh có dòng đó vào đây"]
+        commit = locks["001"]["commit"]
+        assert G.conflicts(root, spec, locks, {}) == [
+            "research/log.md không có dòng nào chứa '| Phòng thi ý 001: ' của ý đã khoá: dòng bị sửa chữ thì trả lại như cũ; dòng nằm ở "
+            f"nhánh khác thì git merge {commit[:12]}"]
 
     def test_a_new_key_in_the_exam_section_is_not_a_new_ruler(self, root, locks):
         spec = self._new(root, other=IDEA.replace("bar.close", "bar.open"))
@@ -512,8 +520,12 @@ class TestAgainstLockedIdeas:
         assert G.ruler_changes(root, locks) == ["config/settings.yaml: risk.max_trades_per_day None → 9"]
         _write(root, "backtest/engine.py", "x = 1\n")
         _commit(root)
-        later = {"commit": _git(root, "rev-parse", "HEAD"), "time": "2027-03-01T03:00:00+00:00"}
         assert G.ruler_changes(root, locks) == ["backtest/engine.py", "config/settings.yaml: risk.max_trades_per_day None → 9"]
+        _write(root, G.MANIFEST, json.dumps({"last_day": "2025-07-21", "months": {}, "sha256": "cd" * 32}))
+        _commit(root)
+        assert G.ruler_changes(root, locks)[1] == f"{G.MANIFEST}: ý này chấm trên kho nến khác ý 001"
+        _registered(root, "002", spec=self._new(root, third=IDEA))
+        later = {"commit": _git(root, "rev-parse", "HEAD"), "time": "2027-03-01T03:00:00+00:00"}
         assert G.ruler_changes(root, {"002": later, **locks}) == []                     # so với ý khoá gần nhất
 
     def test_yard_trades_shared_with_another_idea_are_pointed_out(self, root, locks):
@@ -529,6 +541,73 @@ class TestAgainstLockedIdeas:
         _registered(root)
         assert G.lookalikes(root, "002", YARD["entries"], {}) == {"001": 1.0}
         assert G.lookalikes(root, "001", YARD["entries"], {}) == {}                            # đăng ký lại chính nó
+
+
+class TestIdeasThatShareARuleFile:
+    """Hai ý chưa có chữ mà file chính của ý này nằm trong code của ý kia: ý nào có chữ trước thì ý kia bị coi là đã thi, dù là hai luật
+    khác hẳn. Phải biết từ lúc đăng ký, khi chưa mất gì."""
+    BORROWER = IDEA.replace("bar.close", "bar.open").replace("from strategy.base", "from strategy.first_hour import FirstHour as Cu\nfrom strategy.base")
+
+    def _add(self, root, name, text):
+        _write(root, f"strategy/{name}.py", text)
+        _commit(root)
+        return f"strategy.{name}:FirstHour"
+
+    def _lock(self, root):
+        return {"001": {"commit": _git(root, "rev-parse", "HEAD"), "time": "2027-01-10T03:00:00+00:00"}}
+
+    def test_a_function_borrowed_from_a_waiting_idea(self, root):
+        spec = self._add(root, "second", self.BORROWER)
+        _approved(root)
+        (why,) = G.entangled(root, "002", spec, {}, {})
+        assert "ý 001" in why and "chép" in why
+        _registered(root, "002", spec=spec)
+        assert len(G.entangled(root, "001", SPEC, {}, {})) == 1        # nhìn từ phía ý cho mượn cũng vậy
+        spec = self._add(root, "second", IDEA.replace("bar.close", "bar.open"))
+        assert G.entangled(root, "002", spec, {}, {}) == G.entangled(root, "001", SPEC, {}, {}) == []
+
+    def test_the_same_rule_under_a_second_number(self, root):
+        """Mỗi luật chỉ được một chữ, nên số thứ hai chỉ tốn thêm một lượt của quỹ."""
+        _approved(root)
+        spec = self._add(root, "copy", IDEA.replace("0.3", "0.5"))
+        assert "bằng số 001" in G.entangled(root, "002", spec, {}, {})[0]
+        assert G.entangled(root, "001", spec, {}, {}) == []            # đăng ký lại chính số đó
+
+    def test_a_locked_idea_that_never_got_a_word(self, root):
+        """Máy chấm hỏng ở ý 001: chính luật đó được đi lại bằng số mới, còn ý khác mượn hàm của nó thì vẫn làm nó mất lượt."""
+        _approved(root)
+        locks = self._lock(root)
+        assert G.entangled(root, "002", SPEC, locks, {}) == []
+        spec = self._add(root, "second", self.BORROWER)
+        assert len(G.entangled(root, "002", spec, locks, {})) == 1
+        assert G.entangled(root, "002", spec, locks, {"001": "KHÔNG"}) == []                                 # đã có chữ: `twins` nói
+        _write(root, "strategy/first_hour.py", IDEA.replace("half(bar.close)", "half(half(bar.close))"))      # viết lại file sau khi khoá
+        _commit(root)
+        assert G.entangled(root, "002", spec, locks, {}) == []         # thứ đã khoá là bản cũ, ý mới không chứa nó
+
+    def test_an_idea_whose_file_is_gone(self, root):
+        _approved(root)
+        _git(root, "rm", "-q", "strategy/first_hour.py")
+        spec = self._add(root, "copy", IDEA.replace("0.3", "0.5"))
+        assert G.entangled(root, "002", spec, {}, {}) == []
+
+    def test_a_git_read_that_fails_is_not_a_missing_file(self, root, monkeypatch):
+        """Git hết giờ một nhịp (máy vừa thức dậy): chưa biết gì thì dừng, không bảo thiếu file và không bỏ qua ý kia."""
+        _approved(root)
+        locks = self._lock(root)
+        spec, real = self._add(root, "second", self.BORROWER), lock.git
+        monkeypatch.setattr(lock, "git", lambda r, *a, **kw: (None, b"", "hết giờ chờ") if a == ("show", f"{locks['001']['commit']}:strategy/helper.py")
+                            else real(r, *a, **kw))
+        with pytest.raises(lock.Unsure, match="git show lỗi: hết giờ chờ"):
+            G.sources(root, SPEC, locks["001"]["commit"])
+        with pytest.raises(lock.Unsure, match="git show lỗi: hết giờ chờ"):
+            G.entangled(root, "002", spec, locks, {})
+
+
+class TestTheRepoItself:
+    def test_the_package_file_of_strategy_stays_empty(self):
+        """Nó chạy khi import bất cứ file strategy nào. Nhập lại một ý ở đó thì mọi ý sau bị coi là cùng một luật với ý ấy."""
+        assert (Path(__file__).parent.parent / "strategy/__init__.py").read_text(encoding="utf-8").strip() == ""
 
 
 class TestStopRule:

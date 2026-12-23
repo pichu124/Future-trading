@@ -1257,13 +1257,16 @@ Cách chấm:
 - **Số sân tập** đo trên bản chép sạch của đúng commit sẽ đóng băng, đo lại lần nữa ngay trước khi khoá; khác nhau thì từ chối.
 - **Không nhìn trước:** tín hiệu không được đổi khi nến tương lai đổi.
 - **Không nhớ quá khứ:** ý không bao giờ thấy ngày thật. Mọi ngày bị dời đi cùng một số tuần (giờ, thứ và khoảng cách giữa các ngày giữ nguyên), mã hợp đồng thay bằng
-  `VN30F`. Cùng đường giá sân tập nằm ở mức giá từ 650 tới 1.550 thì lệnh vào không được khác quá 10 % (thử cả cách cộng và cách nhân, đạt một là được: ngưỡng theo điểm,
-  theo phần trăm hay theo ADR đều qua). Hệ quả: ý theo ngày trong tháng, theo tháng hay theo tuần đáo hạn không thi được.
-- **Code** không được gọi tên một ngày, đọc file, đọc đồng hồ, đọc cấu hình, nhớ dữ liệu qua biến chung, hay chứa quá 60 con số và chữ (cộng mọi file nó import). Ý chạy
-  trong tiến trình riêng, được dựng lại mỗi sáng như bot khởi động lại, và không nhớ được gì cũ hơn 60 phiên.
+  `VN30F`. Cùng đường giá sân tập nằm ở mức giá từ 650 tới 1.550 thì lệnh vào không được khác quá 10 % (cùng chiều và lệch không quá 15 phút là cùng một lệnh; thử cả cách
+  cộng và cách nhân, đạt một là được: ngưỡng theo điểm, theo phần trăm hay theo ADR đều qua). Hệ quả: ý theo ngày trong tháng, theo tháng hay theo tuần đáo hạn không thi
+  được.
+- **Code** không được gọi tên một ngày, đọc file, đọc đồng hồ, đọc cấu hình, nhớ dữ liệu qua biến chung, hay chứa quá 60 con số và chữ (cộng mọi file nó import; số dài quá
+  4 chữ số, chữ dài quá 12 ký tự tính thành nhiều). Ý chạy trong tiến trình riêng, mọi file của nó được nạp lại mỗi sáng như bot khởi động lại: thứ cũ hơn hôm nay chỉ có
+  trong lịch sử nó xin (tối đa 60 phiên).
 - **Một luật thi một lần:** bỏ tên, con số và chú thích đi mà file chính của ý trùng một file của ý đã có chữ ĐẠT/KHÔNG, hoặc ngược lại ⇒ từ chối. Trùng từ 80 % lệnh sân
   tập (cùng ngày, cùng chiều) với một ý khác ⇒ máy nói rõ trong hồ sơ để người duyệt quyết.
-- **Phiên chưa đủ lịch sử** mà ý xin (ý xin hơn 10 phiên, đầu mỗi đoạn sân tập) không tính vào số lệnh, số phiên lẫn lãi lỗ.
+- **Phiên chưa đủ lịch sử** mà ý xin thì máy không hỏi ý, ở sân tập lẫn phòng thi: trong kỳ thi chỉ quãng sau chỗ thiếu dữ liệu 04–09/2023 mới như thế, nên số phiên
+  lịch sử có được sẽ nói ra ý đang ở đúng ngày nào. Ở sân tập các phiên đó không tính vào số phiên. Bước chạy thử và bot live phải làm giống vậy.
 - **Kho nến tải dở** ⇒ từ chối cả ở sân tập lẫn phòng thi: phiên có nến mà đứt trước 14:25, hoặc lúc đổi hợp đồng chỉ một trong hai chuỗi có nến nên không đo được chênh
   giá. Đếm trên nhãn giờ của kho thật (không đọc giá, 23/12/2026): kho tải đủ không có chỗ nào như vậy; sáu lần đổi hợp đồng không đo được đều nằm trong quãng
   04–09/2023 mà nguồn không có nến của cả hai chuỗi.

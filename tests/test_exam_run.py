@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 from dataclasses import replace
-from datetime import date
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,10 +20,11 @@ from backtest.exam import child as grader
 from backtest.exam import bars, idea_process, lock, registry
 from backtest.exam import run as R
 from backtest.exam.rules import DAT, KHONG, RULES
-from tests.exam_tools import IDEA, LAST, REPO, WINDOWS, edit, exam_store, sessions, small_tree, write_manifest
+from tests.exam_tools import FIRST, IDEA, LAST, REPO, WINDOWS, edit, exam_store, sessions, small_tree, write_manifest
 
-TODAY = date(2027, 2, 1)
-SMALL = replace(RULES, windows=WINDOWS, sessions=tuple(len(sessions(d, LAST)) for d in WINDOWS))
+NOW = datetime(2027, 2, 1, 9)
+TODAY = NOW.date()
+SMALL = replace(RULES, first_day=FIRST, windows=WINDOWS, sessions=tuple(len(sessions(d, LAST)) for d in WINDOWS))
 YARD = {"days": 230, "trades": 184, "per_day": 0.8, "net_adr": 3.2, "false_alarm": 1.1, "bars": "ab", "entries": ["2026-04-01 L"]}
 TEXT = {"title": "Ý mẫu", "kind": "mẫu", "reason": "để test", "source": "không có", "vn_data": "no", "since_2023": "no"}
 NOTE = {"python": R.PYTHON, "frame": 600}
@@ -37,6 +38,7 @@ IDEAS = {
     "004": IDEA.replace(_SIDE, "        side = 1 if next(iter({str(bar.close), str(bar.open), 'x'})) == 'x' else -1\n"),       # thứ tự của set
     "005": IDEA.replace(_SIDE, _SIDE + "        side = side / (bar.interval_s - 60)\n"),                   # hỏng trên mọi loại nến
 }
+NEW = IDEA.replace(_SIDE, _SIDE + "        side = side * 1\n")                                              # luật khác, chưa có trong sổ
 
 
 def git(root, *args):
@@ -53,9 +55,9 @@ def commit(root):
     git(root, "commit", "-qm", "x", "--allow-empty")
 
 
-def unsettle(root, line):
-    """Kiểm toán chi phí chưa chốt ô này."""
-    edit(root / "config/settings.yaml", line, line.split(":")[0] + ": null")
+def unsettle(root, line, value="null"):
+    """Kiểm toán chi phí chưa chốt ô này, hoặc người dùng điền sai kiểu."""
+    edit(root / "config/settings.yaml", line, line.split(":")[0] + ": " + value)
     commit(root)
 
 
@@ -64,11 +66,11 @@ def asked(**change):
     return [x for k, v in {**TEXT, **change}.items() for x in ("--" + k.replace("_", "-"), v)]
 
 
-def enrol(root, idea, spec, yard=YARD, text=TEXT):
-    """Đăng ký rồi duyệt, mỗi bước một commit."""
-    registry.register(root, idea, spec, text, yard, 0.56, TODAY, registry.ready(root, idea, spec))
+def enrol(root, idea, spec, yard=YARD, text=TEXT, at=NOW):
+    """Đăng ký rồi một phút sau duyệt, mỗi bước một commit."""
+    registry.register(root, idea, spec, text, yard, 0.56, at, registry.ready(root, idea, spec))
     commit(root)
-    registry.approve(root, idea, "Duyệt", TODAY)
+    registry.approve(root, idea, "Duyệt", at + timedelta(minutes=1))
     commit(root)
 
 
@@ -78,7 +80,7 @@ def built(tmp_path_factory):
     tập thật; các ý khác mang số chép tay, chỉ thi được khi bỏ qua diễn tập."""
     tmp = tmp_path_factory.mktemp("phong_thi")
     root, store = small_tree(tmp / "may1"), exam_store(tmp / "kho")
-    for i, text in IDEAS.items():
+    for i, text in {**IDEAS, "moi": NEW}.items():
         (root / f"strategy/y_{i}.py").write_text(text, encoding="utf-8", newline="\n")
     (root / "research/exam").mkdir(parents=True)
     (root / "research/log.md").write_text(LOG, encoding="utf-8", newline="\n")
@@ -182,9 +184,11 @@ class TestTheWholeWay:
     def test_a_real_edge_passes_and_the_report_stays_outside_the_repo(self, w, capfd):
         assert w.run("001") == DAT
         silent(w, capfd)
+        assert "Ý mẫu" in w.said[0] and "“Duyệt”" in w.said[0] and "09:01 01/02" in w.said[0]      # nói sắp khoá cái gì, khi còn dừng được
         assert sorted(w.tags()) == ["exam-result/001", "exam/001"] and lock.results(w.place) == {"001": DAT}
         page = (w.reports / "001.html").read_text(encoding="utf-8")
         assert "KHÔNG dán vào phiên AI" in page and "Win rate" in page
+        assert re.search("KHÔNG</t[dh]>", page) and "không phải chữ của phòng thi" in page      # bảng lẻ vẫn có dòng "Đạt: KHÔNG"
         assert git(w.place.root, "status", "--porcelain") == ""
         w.no_child()
         assert w.run("001") == DAT                                 # gõ lại thì đọc chữ cũ, không chấm lại
@@ -408,6 +412,32 @@ class TestANumberIsUsedOnce:
             assert TestCommandLine().go(w, *cmd) == 1
             assert "exam/006 không phải do phòng thi tạo" in "".join(capfd.readouterr())
 
+    def test_two_numbers_of_one_rule_scored_at_the_same_time_get_one_word(self, w, monkeypatch):
+        """Hai cửa sổ: 001 đã khoá, đang chấm; 006 là chính luật đó đăng ký lại. Lúc 006 bắt đầu thì 001 chưa có chữ."""
+        sha = lock.acquire(w.place, "001", git(w.place.root, "rev-parse", "HEAD"), w.note("001"))
+        w.no_rehearsal()
+        enrol(w.place.root, "006", "strategy.y_001:FirstHour")
+        w.push()
+
+        def score(place, tree, *_):
+            lock.publish(w.place, "001", sha, KHONG)
+            (tree / R.REPORT).write_text("x", encoding="utf-8")
+            return DAT
+        monkeypatch.setattr(R, "score", score)
+        for _ in range(2):
+            with pytest.raises(registry.NotAllowed, match="006.*cùng một luật với ý 001"):
+                w.run("006")
+        assert "exam-result/006" not in w.tags() and not list(w.reports.iterdir())
+
+    def test_another_window_that_finishes_the_same_idea_first_is_no_conflict(self, w, monkeypatch):
+        w.no_rehearsal()
+
+        def score(place, *_):
+            lock.publish(place, "001", lock._remote(place)["exam/001"], KHONG)
+            return KHONG
+        monkeypatch.setattr(R, "score", score)
+        assert w.run("001") == KHONG
+
     def test_an_older_python_does_not_finish_the_work(self, w, monkeypatch):
         """Ý dùng hàm mà Python cũ không có thì hỏng vì máy, không phải vì ý."""
         lock.acquire(w.place, "001", git(w.place.root, "rev-parse", "HEAD"), {**w.note("001"), "python": "3.11"})
@@ -455,6 +485,14 @@ class TestNothingIsReadUnlessTheLockIsOnGitHub:
         monkeypatch.setattr(R, "OFFICIAL", "github.com/pichu124/future-trading")
         self.refused(w, match="origin")
 
+    def test_a_second_address_of_origin_is_named(self, w):
+        """Địa chỉ đẩy phụ để sao lưu: `git remote -v` cho thấy origin đúng, nên phải nói thừa cái nào. Token trong địa chỉ thì không in."""
+        for url in (w.bare, "https://ten:khoa-bi-mat@github.com/ai-do/sao-luu.git"):
+            git(w.place.root, "remote", "set-url", "--add", "--push", "origin", url)
+        with pytest.raises(registry.NotAllowed, match=r"github\.com/ai-do/sao-luu") as e:
+            w.run("001")
+        assert "khoa-bi-mat" not in str(e.value) and str(w.bare).lower() not in str(e.value).split("đang có", 1)[1]
+
     def test_the_commit_is_not_on_github_yet(self, w):
         commit(w.place.root)
         self.refused(w, match="push")
@@ -495,34 +533,57 @@ class TestNothingIsReadUnlessTheLockIsOnGitHub:
         monkeypatch.setattr(registry, "time_is_up", lambda *a: True)
         self.refused(w, match="hai năm")
 
-    @pytest.mark.parametrize("split", [False, True])
-    def test_the_file_on_github_is_newer(self, w, monkeypatch, split):
-        """Người dùng vừa duyệt bản mới, máy thi chưa `git pull` (hoặc đang đứng ở một nhánh khác hẳn): bản cũ không được đem ra thi."""
+    @pytest.mark.parametrize("late_here", [False, True])
+    def test_the_version_approved_last_is_the_one_examined(self, w, monkeypatch, late_here):
+        """Duyệt bản 1 ở một nhánh, bỏ, duyệt bản 2 ở nhánh khác. Gộp squash hay rebase nhánh cũ làm commit của bản 1 trông mới hơn: nếu
+        tin ngày của commit thì bản đã bỏ bị khoá và chấm thay."""
         w.no_rehearsal()
+        days = ["2020-01-01T00:00:00+07:00", "2027-06-01T00:00:00+07:00"]
         other = w.machine("may2")
-        with monkeypatch.context() as clock:
-            if not split:                                          # nhánh kia đi tiếp từ đây thì mới hơn, dù đồng hồ máy đó chạy chậm
-                clock.setenv("GIT_COMMITTER_DATE", "2020-01-01T00:00:00+07:00")
-            enrol(other.root, "001", "strategy.y_002:FirstHour")
-            w.push(other, "nhanh-khac")
-        if split:                                                  # ở đây cũng có một commit mà bên kia không có
-            w.push()
-        self.refused(w, match="nhánh nhanh-khac .*git switch nhanh-khac rồi git pull")
+        monkeypatch.setenv("GIT_COMMITTER_DATE", days[not late_here])
+        enrol(other.root, "001", "strategy.y_moi:FirstHour", at=NOW + timedelta(seconds=1))
+        w.push(other, "nhanh-khac")
+        monkeypatch.setenv("GIT_COMMITTER_DATE", days[late_here])
+        w.push()                                                   # hai nhánh rẽ ra: bên nào cũng có commit mà bên kia không có
+        self.refused(w, match="nhánh nhanh-khac .*git switch nhanh-khac rồi git pull.*duyệt lại")
+        registry.approve(w.place.root, "001", "Vẫn thi bản này", NOW + timedelta(minutes=2))
+        w.push()                                                   # lối ra: bản nào được duyệt sau cùng thì là bản đó
+        assert R.preflight(w.place, "001", w.store, TODAY)[1]["content"] == w.note("001")["content"]
+
+    @pytest.mark.parametrize("step,why", [(1, "chưa được duyệt"), (0, "chưa đăng ký")])
+    def test_the_approval_sits_on_the_branch_of_the_ai_session(self, w, step, why):
+        """Phiên AI không được tự đẩy lên main nên lời duyệt nằm ở nhánh của nó: `git pull` ở đây không lấy được, phải nêu tên nhánh."""
+        root = w.place.root
+        git(root, "push", "-q", "origin", "HEAD:refs/heads/claude/phien-7")
+        git(root, "reset", "-q", "--hard", git(root, "rev-list", "--reverse", "HEAD").split()[step])
+        git(root, "push", "-qf", "origin", "HEAD:main")
+        self.refused(w, match=f"^nhánh claude/phien-7 .*git switch claude/phien-7 rồi git pull.*ý 001 {why}")
+
+    def test_the_newest_of_several_branches_is_the_one_to_go_to(self, w):
+        other = w.machine("may2")
+        for minutes, branch in ((3, "a-duyet-truoc"), (9, "b-duyet-sau")):
+            registry.approve(other.root, "001", "Duyệt", NOW + timedelta(minutes=minutes))
+            w.push(other, branch)
+        self.refused(w, match="nhánh b-duyet-sau, a-duyet-truoc .*git switch b-duyet-sau rồi")
 
     def test_a_branch_that_only_lags_behind_is_no_reason_to_stop(self, w):
         git(w.place.root, "push", "-q", "origin", "HEAD~3:refs/heads/nhanh-cu")
         assert R.preflight(w.place, "001", w.store, TODAY)[1]["content"] == w.note("001")["content"]
 
-    def test_an_abandoned_branch_with_an_older_version_is_no_reason_to_stop(self, w, monkeypatch):
-        """Hồ sơ sửa dở ở một nhánh rồi bỏ, bản cuối làm ở nhánh này: `git pull` không gỡ được gì, nên không được bắt người dùng làm vậy."""
+    def test_a_branch_that_gave_the_number_away_is_no_reason_to_stop(self, w):
+        """Hai phiên AI cùng lấy số 001 rồi phiên kia nhường: sang nhánh đó chỉ gặp "chưa đăng ký", về đây lại bị bảo sang đó."""
         other = w.machine("may2")
-        monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-12-01T00:00:00+07:00")
-        enrol(other.root, "001", "strategy.y_002:FirstHour")
-        w.push(other, "nhanh-bo")
-        monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-12-02T00:00:00+07:00")
-        enrol(w.place.root, "001", "strategy.y_001:FirstHour", text={**TEXT, "title": "Bản cuối"})
-        w.push()
-        assert R.preflight(w.place, "001", w.store, TODAY)[1]["content"] == w.note("001")["content"]
+        (other.root / registry.IDEAS / "001.json").unlink()
+        w.push(other, "nhanh-nhuong")
+        assert R.preflight(w.place, "001", w.store, TODAY)
+
+    def test_a_branch_name_that_is_now_a_folder(self, w):
+        """Nhánh claude/viec đã xoá trên GitHub, nay có claude/viec/phan-2: máy này còn nhớ tên cũ thì `git fetch` hỏng mãi."""
+        git(w.bare, "update-ref", "refs/heads/claude/viec", "main")
+        git(w.place.root, "fetch", "-q", "origin")
+        git(w.bare, "update-ref", "-d", "refs/heads/claude/viec")
+        git(w.bare, "update-ref", "refs/heads/claude/viec/phan-2", "main")
+        assert R.preflight(w.place, "001", w.store, TODAY)
 
     def test_a_branch_deleted_on_github_does_not_count(self, w):
         other = w.machine("may2")
@@ -559,6 +620,16 @@ class TestNothingIsReadUnlessTheLockIsOnGitHub:
         with pytest.raises(registry.NotAllowed, match="001.*cùng một luật với ý 006"):
             w.run("001")
         assert "exam-result/001" not in w.tags()
+
+    def test_two_waiting_ideas_that_share_a_rule_file_are_stopped_before_the_first_lock(self, w):
+        """Ý 006 mượn một hàm ở file chính của ý 001: ý nào có chữ trước thì ý kia bị coi là đã thi."""
+        (w.place.root / "strategy/y_006.py").write_text(
+            NEW.replace("from strategy.indicators", "from strategy.y_001 import FirstHour as Cu\nfrom strategy.indicators"), encoding="utf-8")
+        commit(w.place.root)
+        for i, name in (("001", "y_001"), ("006", "y_006")):
+            enrol(w.place.root, i, f"strategy.{name}:FirstHour")
+        w.push()
+        self.refused(w, match="ý 006.*chép")
 
     def test_ids_outside_the_quota(self, w):
         self.refused(w, match="001 tới 024", idea="025")
@@ -619,7 +690,7 @@ def test_every_spelling_of_the_official_address(url):
 
 class TestCommandLine:
     def go(self, w, *args, store=None):
-        return cli.main(["--store", str(store or w.store), "--reports", str(w.reports), *args], place=w.place, today=TODAY)
+        return cli.main(["--store", str(store or w.store), "--reports", str(w.reports), *args], place=w.place, now=NOW)
 
     @pytest.mark.parametrize("word,here", [(DAT, True), (DAT, False), (KHONG, False)])
     def test_run_ends_with_one_word_and_the_same_exit_code(self, w, monkeypatch, capfd, word, here):
@@ -659,7 +730,9 @@ class TestCommandLine:
 
     def test_a_store_with_too_few_sessions_gets_no_manifest(self, w, monkeypatch, capfd):
         monkeypatch.setattr(cli, "RULES", RULES)
-        assert self.go(w, "bars", "manifest") == 1 and "1255 phiên" in capfd.readouterr().err
+        assert self.go(w, "bars", "manifest") == 1
+        err = capfd.readouterr().err
+        assert "1255 phiên" in err and re.search(r"thiếu phiên: 2019-10 \(\d+\)", err) and "xoá" in err
 
     @pytest.mark.parametrize("what", ["manifest", "check"])
     def test_a_half_downloaded_second_series_is_named_with_the_way_out(self, w, capfd, what):
@@ -685,15 +758,26 @@ class TestCommandLine:
         assert err == "" and "phiên có nến" in out and "đo được chênh giá" in out and "khớp bản kê" in out
         assert not re.search(r"\d+\.\d", out) and git(w.place.root, "status", "--porcelain") == ""
 
+    def test_a_second_manifest_never_replaces_the_first_in_silence(self, w, capfd):
+        """Lập lại bản kê từ một kho khác thì `bars check` luôn khớp với chính kho đó, và ý sau chấm trên nến khác ý trước."""
+        before = (w.place.root / registry.MANIFEST).read_bytes()
+        assert self.go(w, "bars", "manifest") == 0                  # cùng nến thì lập lại bao nhiêu lần cũng vậy
+        assert self.go(w, "bars", "manifest", store=w.spoiled()) == 1
+        err = capfd.readouterr().err
+        assert "VN30F1M/2025-06" in err and "bars check" in err and (w.place.root / registry.MANIFEST).read_bytes() == before
+
     @pytest.mark.parametrize("spoil,why", [(lambda root: (root / "strategy/y_001.py").write_text("x = 1\n", encoding="utf-8"), "chưa commit"),
                                            (lambda root: ((root / registry.MANIFEST).unlink(), commit(root)), "bản kê"),
                                            (lambda root: unsettle(root, "fill_cost: measured"), "exam.fill_cost"),
-                                           (lambda root: unsettle(root, "stop_fill: 0.25"), "exam.stop_fill")])
+                                           (lambda root: unsettle(root, "stop_fill: 0.25"), "exam.stop_fill"),
+                                           (lambda root: unsettle(root, "stop_fill: 0.25", "0,25"), "exam.stop_fill .*dấu chấm.*'0,25'"),
+                                           (lambda root: unsettle(root, "fill_cost: measured", "đã đo"), "exam.fill_cost .*measured")])
     def test_what_cannot_be_registered_is_refused_before_the_slow_yard_run(self, w, monkeypatch, capfd, spoil, why):
         monkeypatch.setattr(R, "measure", lambda *a, **k: pytest.fail("đã chạy sân tập"))
         spoil(w.place.root)
-        assert self.go(w, "register", "007", "--strategy", "strategy.y_001:FirstHour", *asked()) == 1
-        assert why in capfd.readouterr().err
+        assert self.go(w, "register", "007", "--strategy", "strategy.y_moi:FirstHour", *asked()) == 1
+        err = capfd.readouterr().err
+        assert re.search(why, err) and "Traceback" not in err
 
     def test_an_examined_rule_is_refused_before_the_slow_yard_run(self, w, monkeypatch, capfd):
         monkeypatch.setattr(R, "measure", lambda *a, **k: pytest.fail("đã chạy sân tập"))
@@ -701,11 +785,16 @@ class TestCommandLine:
         assert self.go(w, "register", "006", "--strategy", "strategy.y_001:FirstHour", *asked()) == 1
         assert "cùng một luật với ý 001" in capfd.readouterr().err
 
+    def test_a_rule_already_waiting_under_another_number_is_refused_before_the_slow_yard_run(self, w, monkeypatch, capfd):
+        monkeypatch.setattr(R, "measure", lambda *a, **k: pytest.fail("đã chạy sân tập"))
+        assert self.go(w, "register", "006", "--strategy", "strategy.y_001:FirstHour", *asked()) == 1
+        assert "đăng ký lại bằng số 001" in capfd.readouterr().err
+
     @pytest.fixture
     def register(self, w, monkeypatch):
         def go(yard, idea="006"):
             monkeypatch.setattr(R, "measure", lambda *a, **k: dict(yard))
-            return self.go(w, "register", idea, "--strategy", "strategy.y_001:FirstHour", *asked())
+            return self.go(w, "register", idea, "--strategy", "strategy.y_moi:FirstHour", *asked())
         return go
 
     def yard_log(self, w):
@@ -726,10 +815,19 @@ class TestCommandLine:
         assert register({**YARD, "net_adr": -1.0}) == 1 and "sân tập phải dương" in capfd.readouterr().err
         monkeypatch.setattr(R, "child", lambda *a, **k: (1, "ý nhìn trước\n"))
         monkeypatch.setattr(R, "measure", measure)
-        assert self.go(w, "register", "006", "--strategy", "strategy.y_001:FirstHour", *asked()) == 1
+        assert self.go(w, "register", "006", "--strategy", "strategy.y_moi:FirstHour", *asked()) == 1
         assert registry.load(w.place.root, "006") is None
         one, two = self.yard_log(w)
         assert one["net_adr"] == -1.0 and "ý nhìn trước" in two["refused"]
+        monkeypatch.undo()
+
+    def test_the_person_who_approves_sees_how_often_it_was_measured(self, w, register, capfd):
+        """Đo rồi sửa rồi đo lại cho tới khi đẹp thì con số cuối nói ít đi: người duyệt phải biết là lần thứ mấy."""
+        registry.log_yard(w.place.root, "001", "strategy.y_001:FirstHour", "ab", {"net_adr": 9.0}, TODAY)       # số đo của ý khác
+        for net in (-1.0, 0.0, 3.2):
+            register({**YARD, "net_adr": net})
+        assert registry.load(w.place.root, "006")["measured"] == 3
+        assert "Phải nói với người duyệt: số này đã được đo 3 lần ở sân tập" in capfd.readouterr().out
 
     def test_the_person_who_approves_is_told_about_a_lookalike(self, w, register, capfd):
         lock.acquire(w.place, "002", git(w.place.root, "rev-parse", "HEAD"), w.note("002"))
@@ -745,7 +843,8 @@ class TestCommandLine:
     def test_an_idea_for_the_forward_step_is_turned_away_before_the_slow_yard_run(self, w, monkeypatch, capfd, question):
         monkeypatch.setattr(R, "measure", lambda *a, **k: pytest.fail("đã chạy sân tập"))
         args = asked(**{question: "yes"})
-        assert self.go(w, "register", "006", "--strategy", "strategy.y_001:FirstHour", *args) == 1
-        assert "phiên mới" in capfd.readouterr().err
+        assert self.go(w, "register", "006", "--strategy", "strategy.y_moi:FirstHour", *args) == 1
+        err = capfd.readouterr().err
+        assert "phiên mới" in err and "một dòng lần thử" in err      # vẫn trừ vào quỹ, mà máy không tự ghi
         with pytest.raises(SystemExit):                             # hai câu hỏi không có câu trả lời mặc định
-            self.go(w, "register", "006", "--strategy", "strategy.y_001:FirstHour", *args[:-2])
+            self.go(w, "register", "006", "--strategy", "strategy.y_moi:FirstHour", *args[:-2])

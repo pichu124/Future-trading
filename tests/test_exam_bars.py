@@ -77,8 +77,33 @@ class TestLoad:
         df = pd.read_parquet(f)
         df.loc[5, col] = wrong
         df.to_parquet(f)
-        with pytest.raises(B.BarsError, match="^VN30F1M/2021-12: có giá không hợp lệ hoặc phút trùng$"):         # không nêu giá nào
+        with pytest.raises(B.BarsError) as e:
             B.load(store, date(2021, 12, 1), AFTER, CAL, purpose="exam")
+        assert str(e.value) == f"VN30F1M/2021-12: có giá không hợp lệ hoặc phút trùng. {B.RELOAD}"                # không nêu giá nào
+
+    def test_a_file_that_is_unreadable_or_has_no_time_zone_says_how_to_repair_it(self, store):
+        f = store / "VN30F1M" / "2021-12.parquet"
+        df = pd.read_parquet(f)
+        df.assign(ts=df["ts"].dt.tz_localize(None)).to_parquet(f)
+        with pytest.raises(B.BarsError, match="2021-12: cột ts không có múi giờ.*xoá"):
+            B.load(store, date(2021, 12, 1), AFTER, CAL, purpose="exam")
+        f.write_bytes(b"PAR1")
+        with pytest.raises(B.BarsError, match="2021-12: không đọc được file.*xoá"):
+            B.load(store, date(2021, 12, 1), AFTER, CAL, purpose="exam")
+
+    @pytest.mark.parametrize("read", [lambda s: B.load(s, date(2021, 12, 1), date(2022, 1, 14), CAL, purpose="exam"),
+                                      lambda s: B.manifest(s, date(2022, 1, 14))], ids=["chơi", "lập bản kê"])
+    def test_a_month_file_with_bars_of_another_month(self, store, read):
+        """Hai file cùng có những phút đó thì engine thấy thời gian đi lùi và nổ, sau khi đã khoá."""
+        dec, jan = (store / "VN30F1M" / f"{m}.parquet" for m in ("2021-12", "2022-01"))
+        early, late = pd.read_parquet(dec), pd.read_parquet(jan)
+        pd.concat([early.tail(300), late]).to_parquet(jan)
+        with pytest.raises(B.BarsError, match="VN30F1M/2022-01: có nến của tháng khác.*xoá"):
+            read(store)
+        late.to_parquet(jan)
+        pd.concat([early, late.head(5)]).to_parquet(dec)
+        with pytest.raises(B.BarsError, match="VN30F1M/2021-12: có nến của tháng khác"):
+            read(store)
 
     def test_the_same_minute_twice_is_an_error(self, store):
         f = store / "VN30F1M" / "2021-12.parquet"
@@ -182,6 +207,16 @@ class TestManifest:
         with pytest.raises(B.BarsError, match="VN30F2M/2022-01"):
             B.check_manifest(store, want)
 
+    def test_a_month_that_the_manifest_does_not_know_is_only_deleted(self, store):
+        """04/2023 rỗng lúc lập bản kê, sau này nguồn vá lại: xoá rồi tải lại thì lại y như cũ, lời báo quay vòng."""
+        f = store / "VN30F1M" / "2022-01.parquet"
+        late = f.read_bytes()
+        f.unlink()
+        want = B.manifest(store, date(2022, 1, 14))
+        f.write_bytes(late)
+        with pytest.raises(B.BarsError, match="1 tháng: VN30F1M/2022-01.*Riêng VN30F1M/2022-01 thì bản kê không có: chỉ xoá file, đừng tải lại"):
+            B.check_manifest(store, want)
+
     def test_missing_files_are_known_by_name_without_opening_anything(self, store):
         want = B.manifest(store, date(2022, 1, 14))
         assert B.absent(store, want) == []
@@ -201,10 +236,25 @@ class TestManifest:
     def test_a_month_left_out_on_purpose_is_counted(self, store):
         """Bỏ một tháng xấu khỏi kho rồi lập lại bản kê thì hai bên vẫn khớp nhau; chỉ số phiên nói ra."""
         firsts, last = (date(2021, 12, 1), date(2022, 1, 1)), date(2022, 1, 14)
-        rules = replace(RULES, windows=firsts, sessions=tuple(len(_sessions(d, last)) for d in firsts))
-        assert B.too_short(B.manifest(store, last), rules) == []
+        rules = replace(RULES, first_day=firsts[0], windows=firsts, sessions=tuple(len(_sessions(d, last)) for d in firsts))
+        assert B.too_short(B.manifest(store, last), rules, CAL) == []
         (store / "VN30F1M/2021-12.parquet").unlink()                        # F2M còn đủ thì không bù được
-        assert [p for p in B.too_short(B.manifest(store, last), rules)] == ["bản kê nến chỉ có 9 phiên từ 12/2021, luật chấm trên 32 phiên"]
+        assert B.too_short(B.manifest(store, last), rules, CAL) == ["kho chỉ có 9 phiên từ 12/2021, phải có 32 phiên"]
+
+    def test_one_lost_session_is_enough_to_refuse(self, store):
+        """Luật đếm trên kho thật: đúng từng này phiên. Tải lần đầu mà hụt thì mọi ý về sau thi trên kho thủng."""
+        first, last = date(2022, 1, 1), date(2022, 1, 14)
+        rules = replace(RULES, first_day=date(2021, 12, 1), windows=(first,), sessions=(len(_sessions(first, last)),))
+        f = store / "VN30F1M" / "2021-12.parquet"
+        df = pd.read_parquet(f)
+        df[df["ts"].dt.date != date(2021, 12, 7)].to_parquet(f)             # trước cửa sổ chấm: vẫn cần cho ADR10 và lịch sử
+        assert B.too_short(B.manifest(store, last), rules, CAL) == ["kho chỉ có 31 phiên từ 12/2021, phải có 32 phiên"]
+        assert B.thin(B.manifest(store, last), date(2021, 12, 1), CAL) == "2021-12 (1)"
+
+    @pytest.mark.parametrize("days,said", [(1255, []), (1254, ["kho chỉ có 1254 phiên từ 01/2020, phải có 1255 phiên"])])
+    def test_no_share_of_the_sessions_is_written_off(self, days, said):
+        rules = replace(RULES, first_day=RULES.windows[0], windows=RULES.windows[:1], sessions=RULES.sessions[:1])
+        assert B.too_short({"months": {"VN30F1M/2020-01": {"days": days}, "VN30F2M/2020-01": {"days": 9999}}}, rules, CAL) == said
 
     def test_the_mark_of_a_checked_store(self, store):
         """`bars check` ghi dấu, `run` so dấu trước khi khoá: kho hay bản kê đổi thì dấu cũ hết giá trị. Không mở file nào."""
@@ -275,6 +325,14 @@ class TestSurvey:
         """Kho thật phiên nào cũng có nến 14:25–14:29. Thiếu thì ý đang giữ vị thế hôm đó khoá xong không chấm được."""
         self.drop(store, series, lambda t: (t.dt.date == day) & (t.dt.time >= time(14, 25)) & (t.dt.time < time(14, 30)))
         assert self.survey(store)["bad"] == [f"{series}/2021-12 (ngày {day.day}: đứt nến trước giờ đóng vị thế 14:25)"]
+
+    @pytest.mark.parametrize("a,b,torn", [((9, 0), (10, 0), True), ((9, 0), (9, 59), False), ((10, 1), (11, 1), True), ((13, 0), (14, 20), True),
+                                          ((11, 0), (13, 29), True), ((11, 0), (13, 28), False), ((9, 0), (11, 30), True)])
+    def test_an_hour_without_bars_inside_a_session(self, store, a, b, torn):
+        """Kho thật: lỗ dài nhất 35 phút. Từ một tiếng trở lên thì máy chấm coi là mất dữ liệu và tự đóng vị thế; nghỉ trưa không tính.
+        Cũng bắt được một tháng bị lệch đúng một tiếng."""
+        self.drop(store, "VN30F1M", lambda t: (t.dt.date == date(2021, 12, 21)) & (t.dt.time >= time(*a)) & (t.dt.time < time(*b)))
+        assert self.survey(store)["bad"] == (["VN30F1M/2021-12 (ngày 21: có lỗ từ một tiếng trở lên)"] if torn else [])
 
 
 class TestFake:

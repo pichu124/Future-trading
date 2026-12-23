@@ -122,20 +122,77 @@ class TestSameAnswerAsInProcess:
             with pytest.raises(IdeaFault, match="1 nến"):
                 idea.on_bar(NEXT_DAY, StrategyContext(0, None, (NEXT_DAY,)))
 
-    def test_what_it_hides_in_shared_places_lasts_no_longer_than_the_history_it_may_ask_for(self, start, monkeypatch):
-        """Biến của module hay của lớp sống qua đêm được, nên cả tiến trình bị thay sau một số phiên."""
+    @pytest.mark.parametrize("code", [
+        "KHO = []\n\nclass Y:\n    def dem(self):\n        KHO.append(1)\n        return len(KHO)",
+        "class Y:\n    kho = []\n    def dem(self):\n        self.kho.append(1)\n        return len(self.kho)",
+        "@dataclass\nclass Y:\n    so: object = field(default=itertools.count(1))\n    def dem(self):\n        return next(self.so)",
+        "class Kho:\n    n = 0\n    def them(self):\n        self.n += 1\n        return self.n\n\n@dataclass\nclass Y:\n    kho: Kho = field(default=Kho())\n"
+        "    def dem(self):\n        return self.kho.them()",
+        "class Y:\n    n = 0\n    @classmethod\n    def dem(self):\n        self.n += 1\n        return self.n",
+        "class Kho(Enum):\n    A = 1\n    def __init__(self, v):\n        self.nho = []\n\nclass Y:\n    def dem(self):\n        Kho.A.nho.append(1)\n        return len(Kho.A.nho)",
+        "class Y:\n    n = 0\n    def dem(self):\n        self = Y\n        self.n += 1\n        return self.n",
+        "class Y:\n    n = 0\n    def them(self):\n        self.n += 1\n        return self.n\n    def dem(self):\n        return Y.them(Y)",
+        "from strategy.kho_chung import them\n\nclass Y:\n    def dem(self):\n        return them()",
+    ], ids=["biến module", "biến lớp", "field(default=count())", "field(default=Kho())", "classmethod", "Enum", "self = Y", "Y.them(Y)", "file phụ"])
+    def test_nothing_in_its_own_files_remembers_yesterday(self, tree, code):
+        """Đếm được số phiên đã qua, cộng với thứ trong tuần, là tra được bảng thuộc lòng mà không cần gọi tên ngày nào."""
+        (tree / "strategy/kho_chung.py").write_text("DEM = []\n\n\ndef them():\n    DEM.append(1)\n    return len(DEM)\n", encoding="utf-8")
+        name = next(_NAMES)
+        top = "import itertools\nfrom dataclasses import dataclass, field\nfrom enum import Enum\nfrom core.models import Signal, SignalAction\n\n"
+        (tree / f"strategy/{name}.py").write_text(
+            top + code + "\n    def on_bar(self, bar, ctx):\n        return [Signal(SignalAction.HOLD, None, bar.symbol, qty=self.dem())]\n", encoding="utf-8")
+        with idea_process.start(tree, f"strategy.{name}:Y") as idea:
+            days = [replace(BAR, start=BAR.start + timedelta(days=i)) for i in range(4)]
+            assert [idea.on_bar(d, StrategyContext(0, None, (d,)))[0].qty for d in days] == [1, 1, 1, 1]
+            assert idea.on_bar(days[3], StrategyContext(0, None, (days[3], days[3])))[0].qty == 2           # trong ngày thì nhớ được
+
+    def test_the_context_is_still_what_the_idea_imports(self, start):
+        with start("return [] if isinstance(ctx, StrategyContext) and isinstance(bar, Bar) else 1", top="from strategy.base import StrategyContext") as idea:
+            assert idea.on_bar(BAR, FLAT) == idea.on_bar(NEXT_DAY, StrategyContext(0, None, (NEXT_DAY,))) == []
+
+    def _processes(self, idea, first, n):
+        """Tiến trình trả lời ở từng phiên trong `n` phiên kể từ nến `first`."""
+        out = []
+        for i in range(n):
+            day = replace(first, start=first.start + timedelta(days=i))
+            idea.on_bar(day, StrategyContext(0, None, (day,)))
+            out.append(idea._p)
+        return out
+
+    def test_what_it_hides_in_the_library_goes_with_the_process(self, start, monkeypatch):
+        """Gắn vào module của Python thì sống qua đêm được, nên cả tiến trình bị thay sau một số phiên."""
         monkeypatch.setattr(idea_process, "MAX_SESSIONS", 3)
-        count = "SEEN.append(1)\nif len(SEEN) > 3 or bar.close == 1500.9: raise ValueError(f'nhớ {len(SEEN)} phiên, lịch sử {len(ctx.history)} nến')"
-        old = (BAR, BAR)
-        with start(count, top="SEEN = []") as idea:
-            first = idea._p
-            for i in range(8):
-                day = replace(BAR, start=BAR.start + timedelta(days=i))
-                idea.on_bar(day, StrategyContext(0, None, (day,), old))
-            last = replace(BAR, start=BAR.start + timedelta(days=8), close=1500.9)
-            with pytest.raises(IdeaFault, match="nhớ 3 phiên, lịch sử 2 nến"):
-                idea.on_bar(last, StrategyContext(0, None, (last,), old))
-            assert first.poll() is not None
+        memory = dict(on_bar="math.n = getattr(math, 'n', 0) + 1\nif math.n > 3: raise ValueError(f'nhớ {math.n} phiên')", top="import math")
+        with start(**memory) as idea:
+            old = self._processes(idea, BAR, 10)
+            assert all(p.poll() is not None for p in old if p is not old[-1]) and old[-1].poll() is None
+        monkeypatch.setattr(idea_process, "MAX_SESSIONS", 60)
+        with start(**memory) as idea, pytest.raises(IdeaFault, match="nhớ 4 phiên"):
+            self._processes(idea, BAR, 10)
+
+    def test_nobody_can_tell_in_which_session_the_process_is_replaced(self, start, monkeypatch):
+        """Thay đúng ở phiên 61, 121… kể từ nến đầu thì đếm phiên từ lúc tiến trình mới mở là biết đang ở phiên thứ mấy của kỳ thi."""
+        monkeypatch.setattr(idea_process, "MAX_SESSIONS", 5)
+
+        def lives(close):
+            with start() as idea:
+                seen = self._processes(idea, replace(BAR, close=close), 11)
+            return [seen.count(p) for p in dict.fromkeys(seen)]
+        got = {close: lives(close) for close in (1500.1, 1500.2, 1500.3, 1500.4, 1500.5, 1500.6, 1500.7, 1500.8)}
+        assert all(1 <= x[0] <= 5 == x[1] for x in got.values()) and len({x[0] for x in got.values()}) >= 3
+        assert lives(1500.5) == got[1500.5]                                                                # cùng kho nến thì như cũ
+
+    def test_a_morning_without_the_history_it_asked_for_is_skipped(self, tree):
+        """Lịch sử chỉ thiếu ở đầu kho nến và sau quãng thiếu dữ liệu 2023: số phiên có được nói ra đúng đang ở ngày nào."""
+        name = next(_NAMES)
+        (tree / f"strategy/{name}.py").write_text(
+            "from core.models import Signal, SignalAction\n\n\nclass Y:\n    history_days = 2\n\n    def on_bar(self, bar, ctx):\n"
+            "        return [Signal(SignalAction.HOLD, None, bar.symbol, qty=len(ctx.history))]\n", encoding="utf-8")
+        old = [replace(BAR, start=BAR.start - timedelta(days=i)) for i in (2, 1)]
+        with idea_process.start(tree, f"strategy.{name}:Y") as idea:
+            for history, asked in (((), False), ((old[1], old[1]), False), (tuple(old), True), ((old[1],), False), ((*old, old[1]), True)):
+                for today in ((BAR,), (BAR, BAR)):
+                    assert [s.qty for s in idea.on_bar(BAR, StrategyContext(0, None, today, history))] == [len(history)] * asked
 
     def test_sixty_sessions_is_the_longest_memory(self):
         """Con số nói với người duyệt trong docs/phong_thi.md."""
@@ -225,7 +282,7 @@ class TestNothingReachesTheGrader:
     @pytest.mark.parametrize("touch", ["open({f!r}, 'w')", "open({f!r})", "open(__file__)", "__import__('pathlib').Path({f!r}).write_text('x')",
                                        "__import__('os').listdir('.')", "__import__('os').system('echo x')",
                                        "__import__('subprocess').run(['echo'])", "__import__('socket').socket()",
-                                       "__loader__.set_data({f!r}, b'x')"])
+                                       "__import__('core.models').models.__loader__.set_data({f!r}, b'x')"])
     def test_no_file_no_command_no_network(self, start, tmp_path, touch):
         f, said = tmp_path / "bi_mat.txt", "NoneType" if "set_data" in touch else "PermissionError: ý không được phép"    # set_data nuốt lỗi ghi
         with start("return [" + touch.format(f=str(f)) + "]") as idea, pytest.raises(IdeaFault, match=said):

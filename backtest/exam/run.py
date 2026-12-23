@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Mapping, Optional
 
@@ -25,6 +25,7 @@ from backtest.exam.child import BAD_BARS, BROKEN, FAILED, PASSED
 from backtest.exam.idea_process import KEPT_ENV
 from backtest.exam.registry import NotAllowed
 from backtest.exam.rules import DAT, KHONG, RULES
+from core.calendar import TradingCalendar
 from core.settings import load_settings
 from utils.atomic_io import read_json
 
@@ -51,51 +52,46 @@ def _text(place: lock.Place, *args: str) -> str:
 
 
 def _branches(place: lock.Place) -> dict[str, str]:
-    """{nhánh ĐANG có trên GitHub: ref vừa tải về}. Nhánh đã xoá ở đó thì máy này vẫn còn giữ ref cũ, nên không nhìn vào ref để đếm."""
-    lock.must(place, "fetch", "-q", "--no-tags", place.remote, f"+refs/heads/*:refs/remotes/{place.remote}/*", timeout=600)
+    """{nhánh đang có trên GitHub: ref vừa tải về}. `--prune`: máy này còn nhớ nhánh đã xoá thì nhánh mới trùng một phần tên không tải về được."""
+    lock.must(place, "fetch", "-q", "--prune", "--no-tags", place.remote, f"+refs/heads/*:refs/remotes/{place.remote}/*", timeout=600)
     names = [ln.split("\trefs/heads/", 1)[1] for ln in _text(place, "ls-remote", "--heads", place.remote).splitlines()]
     return {n: f"refs/remotes/{place.remote}/{n}" for n in names}
 
 
-def _newer(place: lock.Place, branches: Mapping[str, str], name: str) -> list[str]:
-    """Các nhánh có bản MỚI HƠN của file `name`: nhánh đi tiếp từ đây, hoặc nhánh rẽ mà lần sửa file ở đó không cũ hơn ở đây. Bản sửa dở
-    ở một nhánh đã bỏ thì không tính, vì `git pull` cũng không làm nó mất đi."""
-    def when(ref: str) -> int:
-        return int(_text(place, "log", "-1", "--format=%ct", ref, "--", name) or 0)
-    mine, at, out = _text(place, "rev-parse", f"HEAD:{name}"), when("HEAD"), []
-    for branch, ref in branches.items():
-        there = lock.git(place.root, "rev-parse", "-q", "--verify", f"{ref}:{name}")[1].decode().strip()
-        if there != mine and _text(place, "rev-list", "-1", ref, "^HEAD", "--", name) and (
-                when(ref) >= at or lock.git(place.root, "merge-base", "--is-ancestor", "HEAD", ref)[0] == 0):
-            out.append(branch)
-    return out
+def _newer(place: lock.Place, branches: Mapping[str, str], idea: str) -> list[str]:
+    """Các nhánh có hồ sơ của ý được đăng ký hoặc duyệt SAU bản ở đây, mới nhất đứng đầu. Nhánh không có hồ sơ đó thì không tính."""
+    def when(ref: str) -> str:
+        row = _text(place, "ls-tree", ref, "--", f"{registry.IDEAS}/{idea}.json").split()
+        return registry.saved_at(json.loads(_text(place, "cat-file", "blob", row[2]))) if row else ""
+    here, there = when("HEAD"), {branch: when(ref) for branch, ref in branches.items()}
+    return sorted((b for b, at in there.items() if at > here), key=there.get, reverse=True)
 
 
 def preflight(place: lock.Place, idea: str, store: Path, today: date) -> tuple[str, dict]:
     """(commit sẽ chấm, hồ sơ ghi vào khoá), hoặc `NotAllowed` nêu mọi điều còn thiếu. Không mở file nến nào."""
-    root = place.root
-    if bad := registry.obstacles(root, idea):
+    root, branches, bad = place.root, _branches(place), registry.obstacles(place.root, idea)
+    if newer := _newer(place, branches, idea):              # lời duyệt thường nằm ở nhánh của phiên AI
+        bad.insert(0, f"nhánh {', '.join(newer)} trên GitHub có hồ sơ ý {idea} mới hơn bản ở đây: git switch {newer[0]} rồi git pull (vẫn muốn "
+                      "thi bản ở đây thì duyệt lại nó)")
+    if bad:
         raise NotAllowed("; ".join(bad))
     x = registry.load(root, idea)
     urls = _text(place, "remote", "get-url", "--all", place.remote) + "\n" + _text(place, "remote", "get-url", "--all", "--push", place.remote)
-    if {plain_url(u) for u in urls.splitlines()} != {OFFICIAL}:
-        bad.append(f"{place.remote} phải trỏ tới {OFFICIAL}")
+    if other := {plain_url(u) for u in urls.splitlines()} - {OFFICIAL}:
+        bad.append(f"{place.remote} chỉ được trỏ tới {OFFICIAL}, đang có {', '.join(sorted(other))} (git remote -v)")
     head = _text(place, "rev-parse", "HEAD")
-    branches = _branches(place)
-    if newer := _newer(place, branches, f"{registry.IDEAS}/{idea}.json"):
-        bad.append(f"nhánh {', '.join(newer)} trên GitHub có hồ sơ ý {idea} mới hơn bản ở đây: git switch {newer[0]} rồi git pull")
     if not {*_text(place, "for-each-ref", "--format=%(refname)", "--contains", head).split()} & {*branches.values()}:
         bad.append("commit hiện tại chưa có trên GitHub (git push nhánh này trước)")
     if x["min_per_day"] != room.min_per_day(load_settings(root / "config" / "settings.yaml")):
         bad.append("số lệnh/phiên tối thiểu trong hồ sơ khác luật")
     want, locks, words = json.loads((root / registry.MANIFEST).read_text(encoding="utf-8")), lock.locked(place), lock.results(place)
-    bad += bars.too_short(want, RULES)
+    bad += [f"bản kê nến: {p}" for p in bars.too_short(want, RULES, TradingCalendar.default())]
     if gone := bars.absent(store, want):
         bad.append(f"kho nến {store} thiếu {len(gone)} file: {', '.join(gone[:5])}")
     elif read_json(place.state / bars.CHECKED, {}).get("stamp") != bars.stamp(store, want):
         bad.append(f"kho nến {store} chưa đối chiếu với bản kê trên máy này, hoặc đã đổi từ lần đối chiếu trước: chạy "
                    "python -m backtest.exam bars check rồi gõ lại")
-    bad += registry.conflicts(root, x["strategy"], locks, words)
+    bad += registry.conflicts(root, x["strategy"], locks, words) + registry.entangled(root, idea, x["strategy"], locks, words)
     if registry.time_is_up(locks, words, today):
         bad.append("đã quá hai năm kể từ ý thi đầu tiên mà chưa ý nào ĐẠT: dừng (CLAUDE.md mục 6b)")
     if bad:
@@ -199,6 +195,13 @@ def score(place: lock.Place, tree: Path, idea: str, store: Path, frame: int) -> 
     raise NotGraded(f"ý {idea} chưa chấm xong: " + why.get(code, f"tiến trình chấm bị ngắt (mã {code}); gõ lại đúng lệnh này"))
 
 
+def _one_word_a_rule(place: lock.Place, idea: str, commit: str) -> None:
+    """Dừng khi một ý khác cùng luật đã có chữ. Hỏi cả trước lẫn sau khi chấm: hai cửa sổ có thể chấm hai số của một luật cùng lúc."""
+    words = {i: w for i, w in lock.results(place).items() if i != idea}
+    if twins := registry.twins_of_locked(place.root, idea, {"commit": commit}, lock.locked(place), words):
+        raise NotAllowed(f"ý {idea} đã khoá, nhưng là cùng một luật với ý {', '.join(twins)} đã có chữ: ý {idea} không được chữ nào nữa")
+
+
 def run(place: lock.Place, idea: str, store: Path, today: date, reports: Path, take_over: bool = False,
         say: Callable[[str], None] = print) -> str:
     if bad := lock.audit(place):
@@ -209,8 +212,8 @@ def run(place: lock.Place, idea: str, store: Path, today: date, reports: Path, t
                          "muốn thi nó thì đăng ký bằng số chưa dùng")
     if word := lock.results(place).get(idea):
         return word                                        # đã chấm: chỉ đọc lại chữ
-    if was and (twins := registry.twins_of_locked(place.root, idea, was, lock.locked(place), lock.results(place))):
-        raise NotAllowed(f"ý {idea} đã khoá nhưng chưa chấm, và là cùng một luật với ý {', '.join(twins)} đã có chữ: không chấm nữa")
+    if was:
+        _one_word_a_rule(place, idea, was["commit"])
     if was and was["note"]["python"] != PYTHON:
         raise NotGraded(f"ý {idea} đã khoá trên Python {was['note']['python']}, máy này là {PYTHON}: cài đúng bản đó rồi gõ lại")
     commit, note = (was["commit"], was["note"]) if was else preflight(place, idea, store, today)
@@ -219,11 +222,14 @@ def run(place: lock.Place, idea: str, store: Path, today: date, reports: Path, t
         tree = Path(tmp)
         export(place, commit, tree)
         if not was:
+            say(f"Sắp khoá ý {idea}: {x['title']}. Lời duyệt lúc {datetime.fromisoformat(x['approval']['at']):%H:%M %d/%m}: "
+                f"“{x['approval']['words']}”. Không phải ý này thì bấm Ctrl+C.")
             say("Diễn tập trên nến giả và đo lại ở sân tập, mất vài phút…")
             note |= {"python": PYTHON, "frame": rehearse(tree, x, store)}
         sha = lock.acquire(place, idea, commit, note, take_over)
         say(f"Đã khoá ý {idea} trên GitHub. Đang chấm. Ý nào cũng đợi đúng {note['frame'] // 60} phút mới có kết quả.")
         word = score(place, tree, idea, store, note["frame"])
+        _one_word_a_rule(place, idea, commit)
         if word == DAT:
             try:
                 shutil.copyfile(tree / REPORT, page := Path(reports) / f"{idea}.html")

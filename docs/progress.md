@@ -10,13 +10,20 @@
   (chạy code của ý trong tiến trình riêng; ý chỉ thấy ngày GIẢ), `room` (máy chấm dùng chung cho sân tập, diễn tập, thi), `registry` (sổ ý), `lock` (tag trên
   GitHub, một lần), `run` + `child` (chạy trọn đường). Lệnh: `python -m backtest.exam register|approve|run|list|bars`.
 - Engine: giới hạn lỗ ngày riêng từng phiên, `stop_depth`; paper broker: thuế theo giá. Mặc định giữ hành vi cũ. Lịch nghỉ 08/2018–2024.
-- Hai vòng phản biện, mỗi vòng năm người độc lập, chỉ trên nến giả. Vòng một nêu 36 lỗi: sửa 34. Hai cái còn
+- Ba vòng phản biện, hai vòng năm người và một vòng bốn người độc lập, chỉ trên nến giả. Vòng một nêu 36 lỗi: sửa 34. Hai cái còn
   lại đụng luật đã duyệt: nến chứa cả stop lẫn chốt lời thì đo lại thấy không cần đổi (mục dưới); ý vào lệnh quá thưa thì **chờ người dùng quyết**.
 - Vòng hai nêu 38 lỗi (34 sau khi gộp chỗ trùng): sửa 33, một lỗi nhỏ (soi tiến trình chấm tắt sớm hay muộn thì đoán được ý hỏng hay thua) chỉ dặn trong hướng dẫn. Bốn
   lỗi nặng: (1) bảng thuộc lòng 90 ngày biến một luật lỗ thành ĐẠT ⇒ nay ý không bao giờ thấy ngày
   thật; (2) phép thử ngày vu oan ý thật thà cần từ 13 phiên lịch sử ⇒ bỏ phép đó, chỉ còn dời mức giá; (3) kho VN30F2M thiếu tháng làm ý tốt ra KHÔNG mà không ai
   biết ⇒ `bars manifest`, `bars check` và sân tập đều từ chối kho tải dở; (4) lời báo `(git pull)` là ngõ cụt khi hồ sơ nằm ở nhánh khác ⇒ nêu đúng nhánh, đúng lệnh.
+- Vòng ba nêu 35 lỗi, đã sửa hết. Ba lỗi nặng: (1) hai nhánh cùng có hồ sơ của một ý thì bản đã bỏ có thể bị khoá thay bản duyệt sau cùng (do chính một chỗ sửa ở vòng hai
+  sinh ra) ⇒ so giờ duyệt ghi trong hồ sơ, không tin ngày của commit; (2) ý đếm được mình đang ở phiên thứ mấy nhờ trí nhớ sống qua đêm trong tiến trình, tra bảng 64
+  chiều là luật lỗ thành ĐẠT (p 0,0008) ⇒ mỗi sáng nạp lại mọi file của ý, mốc thay tiến trình được giấu: cùng bảng đó nay KHÔNG (p 0,99); (3) sau quãng thiếu dữ liệu
+  2023, số phiên lịch sử nói ra đúng ngày ⇒ phiên nào chưa đủ lịch sử thì không hỏi ý.
 - Một máy chấm viết lại từ đầu, không dùng code repo, chơi 5 lượt trên nến giả: 1.612 lệnh, 0 lệnh lệch, cùng chữ cuối.
+- Cài 346 lỗi cố ý vào code phòng thi qua các bản: 341 làm test đỏ, 2 làm test treo nên bị giới hạn giờ bắt, 1 bị một lớp khác chặn, 2 không đổi hành vi nào.
+- Kho Entrade thật chỉ đếm nhãn giờ, không xem giá: F1M 474.589 nến, F2M 296.420 nến, không nến nào hỏng, không phút nào trùng; phần thi có 1.321/1.450 phiên
+  (thiếu 129, gần hết ở 03–09/2023), lỗ dài nhất trong một phiên 35 phút.
 - Vì sao cần mức tối thiểu số ngày có lệnh trong kỳ thi: ý thắng nhỏ thua to mà vào lệnh thưa thì lọt nhờ chưa kịp gặp lần thua. Mô phỏng giá không xu hướng, trả đủ
   phí 0,57 điểm, chốt lời 0,7 điểm / stop 14 điểm: có lệnh ở 1 / 4 / 8 / 15 / 28 % số phiên ⇒ ĐẠT 52 / 22 / 6 / 0,5 / 0,05 % (mức định 0,256 %); chốt lời 3 / stop 3 thì
   luôn 0. Sân tập chỉ canh được tần suất ở sân tập. Đề nghị: mỗi cửa sổ phải có lệnh ở ít nhất 28 % số phiên (212 ngày từ 2022, 351 ngày từ 2020), thưa hơn ⇒ KHÔNG.

@@ -80,6 +80,22 @@ def test_an_empty_or_broken_month_is_downloaded_again(tmp_path):
     assert calls == [_ts(2020, 1, 1, 0, 0), _ts(2020, 3, 1, 0, 0)]
 
 
+def test_an_empty_answer_never_replaces_bars_and_the_screen_says_so(tmp_path, monkeypatch, capsys):
+    """Nguồn trả rỗng cho tháng hiện tại: file cũ còn nguyên, nên không được báo là tháng đó rỗng."""
+    bars = {"t": [_ts(2020, 3, 2, 9, 0)], "o": [1], "h": [1], "l": [1], "c": [1], "v": [1]}
+    today = E.datetime.now(E.VN).date().replace(day=1)
+    f = tmp_path / "VN30F1M" / f"{today:%Y-%m}.parquet"
+    f.parent.mkdir()
+    E.parse(bars).to_parquet(f)
+    monkeypatch.setattr(E, "fetch_month", lambda *a: E.parse({"t": []}))
+    assert E.main(["--start", today.isoformat(), "--out", str(tmp_path), "--pause", "0"]) == 0
+    assert "nguồn trả rỗng, giữ file cũ" in capsys.readouterr().out and len(pd.read_parquet(f)) == 1
+    f.unlink()
+    E.main(["--start", today.isoformat(), "--out", str(tmp_path), "--pause", "0"])
+    out = capsys.readouterr().out
+    assert "nguồn trả rỗng" in out and "giữ file cũ" not in out
+
+
 def test_an_old_windows_code_page_cannot_break_the_script(tmp_path):
     """PowerShell chuyển đầu ra vào file dùng bảng mã cũ, không có chữ "ế" hay dấu ❌."""
     done = subprocess.run([sys.executable, "scripts/import_entrade_1m.py", "--start", "2099-01-01", "--out", str(tmp_path)],

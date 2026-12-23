@@ -4,6 +4,7 @@ import shutil
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -66,6 +67,11 @@ class TestSettings:
     def test_unknown_cost_case_is_refused(self):
         with pytest.raises(ValueError, match="fill_cost"):
             room.exam_settings(repo_settings(fill_cost="rẻ"))
+
+    @pytest.mark.parametrize("wrong", ["0,25", 25, -0.1, True, float("nan")])
+    def test_the_depth_of_a_stop_is_a_number_from_0_to_1(self, wrong):
+        with pytest.raises(ValueError, match="exam.stop_fill"):
+            room.exam_settings(repo_settings(stop_fill=wrong))
 
     def test_live_limits_are_kept_and_the_original_is_untouched(self):
         s = repo_settings()
@@ -220,6 +226,41 @@ class TestSameIdeaAtTheExamPrices:
         assert self.strange(only_if(lambda bar, first: bar.close * 0.001 > low - 0.1), autumn)          # ở sân tập thì như không có
         assert not self.strange(only_if(lambda bar, first: bar.close * 0.001 < high + 5), autumn)       # không đổi gì trong kỳ thi
 
+    def test_a_rule_that_enters_when_a_threshold_is_crossed_may_move_by_minutes(self, autumn):
+        """Giá làm tròn 0,1 ở mức 650 thô gấp ba ở mức 1.950: phút vượt ngưỡng phần trăm nhích đi mà luật vẫn là luật cũ."""
+        class Crossing(FirstHour):
+            def on_bar(self, bar, ctx):
+                if not time(9, 15) <= bar.start.time() < time(14, 0):
+                    return super().on_bar(bar, ctx) if ctx.position_qty else []
+                move, day = bar.close / ctx.bars_today[0].open - 1, bar.start.date()
+                if day in self._done or abs(move) < 0.002:
+                    return []
+                self._done.add(day)
+                side = 1 if move > 0 else -1
+                return [Signal(SignalAction.ENTER_LONG if side > 0 else SignalAction.ENTER_SHORT, bar.start + timedelta(minutes=1), bar.symbol,
+                               stop_loss=round(bar.close * (1 - side * 0.01), 1))]
+        assert not self.strange(Crossing, autumn, levels=10)
+
+    @pytest.mark.parametrize("minutes,side,moved,strange", [(15, "LONG", 100, False), (16, "LONG", 100, True), (16, "LONG", 5, False),
+                                                            (16, "LONG", 8, True), (0, "SHORT", 5, False), (0, "SHORT", 8, True)])
+    def test_a_trade_is_the_same_when_day_side_and_quarter_hour_agree(self, monkeypatch, minutes, side, moved, strange):
+        """100 lệnh, `moved` lệnh vào lệch `minutes` phút hoặc đổi chiều; cho lệch 2 cộng 10 % số lệnh, lệnh lệch tính ở cả hai lượt."""
+        days = [datetime(2025, 9, 15, 10, 0) + timedelta(days=i) for i in range(100)]
+        lot = lambda n: SimpleNamespace(trades=[SimpleNamespace(entry_ts=d + timedelta(minutes=minutes * (i < n)), side=side if i < n else "LONG")   # noqa: E731
+                                                for i, d in enumerate(days)])
+        monkeypatch.setattr(room, "play", lambda *a: lot(moved))
+        bars = [Bar("VN30F2510", days[0], 1800.0, 1801.0, 1799.0, 1800.0, 0, 60, False)]
+        assert room.remembers_prices(None, bars, lot(0), None, CAL, YARD_RULES) is strange
+
+    def test_entering_at_another_hour_below_a_price_is_caught_even_if_day_and_side_agree(self, autumn):
+        middle = sorted(b.close for b in autumn)[len(autumn) // 2] / 1000
+
+        class Later(FirstHour):
+            def on_bar(self, bar, ctx):
+                late = ctx.bars_today[0].open * 0.001 < middle and not ctx.position_qty and bar.start.time() < time(11, 0)
+                return [] if late else super().on_bar(bar, ctx)
+        assert self.strange(Later, autumn)
+
     def test_every_price_level_of_the_exam_years_is_tried(self, autumn, monkeypatch):
         """Giá VN30F1M 2020–07/2025 nằm trong khoảng 650 tới 1.550; con số nói trong docs/phong_thi.md."""
         tried, real = [], room.play
@@ -284,12 +325,25 @@ class TestYard:
         with pytest.raises(room.BadIdea, match="không ra tín hiệu"):
             quick(yard_store, only_if(lambda bar, first: False))
 
+    def test_an_idea_whose_orders_are_all_refused_is_told_why(self, quick, yard_store):
+        """Đặt 2 hợp đồng thì lệnh vào nào cũng bị từ chối; nói "0 lệnh/phiên" thì người viết không biết phải sửa gì."""
+        class Two(FirstHour):
+            first = True
+
+            def on_bar(self, bar, ctx):
+                if self.first and len(ctx.bars_today) == 20:           # lệnh đầu tiên bị từ chối vì chuyện khác: không có stop
+                    self.first = False
+                    return [Signal(SignalAction.ENTER_LONG, bar.start + timedelta(minutes=1), bar.symbol)]
+                return [replace(s, qty=2) for s in super().on_bar(bar, ctx)]
+        with pytest.raises(room.BadIdea, match="không lệnh nào được vào: .*max_contracts 1"):
+            quick(yard_store, Two)
+
     def test_a_store_with_missing_months_is_not_measured(self, quick, yard_store, tmp_path):
         """Script tải ghi file rỗng cho tháng API trả rỗng; đo trên vài chục phiên thì tốn một lượt thi vì con số không đáng tin."""
         shutil.copytree(yard_store, tmp_path / "kho")
         f = tmp_path / "kho/VN30F1M/2026-04.parquet"
         pd.read_parquet(f).iloc[:0].to_parquet(f)
-        with pytest.raises(B.BarsError, match="2026-04"):
+        with pytest.raises(B.BarsError, match="2026-04.*xoá.*import_entrade_1m"):               # script bỏ qua file đọc được
             quick(tmp_path / "kho")
 
     @pytest.mark.parametrize("series,gone,why", [

@@ -17,7 +17,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 REPLACE_RETRIES = 6
 REPLACE_BACKOFF_S = 0.01          # 10ms, 20ms, 40ms, 80ms, 160ms, 320ms
@@ -30,12 +30,15 @@ def _tmp_path(out_path: Path) -> Path:
 
 
 def replace_with_retry(tmp: Path, dest: Path, retries: int = REPLACE_RETRIES,
-                       backoff_s: float = REPLACE_BACKOFF_S) -> None:
+                       backoff_s: float = REPLACE_BACKOFF_S, move: Optional[Callable[[str, str], None]] = None) -> None:
+    """`move` khác `os.replace` khi chỉ được tạo mới: đích đã có ⇒ FileExistsError ngay, thử lại cũng vậy."""
     last: Optional[BaseException] = None
     for attempt in range(retries):
         try:
-            os.replace(str(tmp), str(dest))
+            (move or os.replace)(str(tmp), str(dest))
             return
+        except FileExistsError:
+            raise
         except OSError as exc:        # PermissionError là lớp con của OSError
             last = exc
             if attempt < retries - 1:

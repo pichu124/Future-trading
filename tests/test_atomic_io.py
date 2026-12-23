@@ -55,6 +55,19 @@ def test_replace_retries_transient_permission_error(tmp_path, monkeypatch):
     assert calls["n"] == 3
 
 
+def test_a_name_already_taken_is_not_waited_for(tmp_path, monkeypatch):
+    """Chỉ-tạo-mới (`move`): file bị giữ thì thử lại, còn tên đã có người lấy thì nói ngay."""
+    calls = []
+
+    def taken(src, dst):
+        calls.append(src)
+        raise PermissionError("đang bị giữ") if len(calls) == 1 else FileExistsError("đã có")
+    monkeypatch.setattr(atomic_io.time, "sleep", lambda s: None)
+    with pytest.raises(FileExistsError):
+        atomic_io.replace_with_retry(tmp_path / "nhap", tmp_path / "x", move=taken)
+    assert len(calls) == 2
+
+
 def test_replace_gives_up_and_cleans_tmp(tmp_path, monkeypatch):
     def always_locked(src, dst):
         raise PermissionError("khoá mãi")

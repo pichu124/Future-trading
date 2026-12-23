@@ -10,7 +10,7 @@ from typing import Callable, ContextManager, Sequence
 
 from backtest import fence
 from backtest.engine import BacktestEngine, detect_lookahead
-from backtest.exam.bars import BarsError, adr_table, day_ranges, load, must_be_whole, survey
+from backtest.exam.bars import RELOAD, BarsError, adr_table, day_ranges, load, must_be_whole, survey
 from backtest.exam.idea_process import Start
 from backtest.exam.rules import RULES, Rules, day_scores, false_alarm
 from backtest.report import TradeRecord
@@ -18,11 +18,13 @@ from backtest.robustness import with_overrides
 from core.calendar import TradingCalendar
 from core.models import Bar, SignalAction
 from core.settings import Settings
+from risk.risk_manager import Rejected
 from strategy.base import Strategy, history_days
 
 # exam.fill_cost → (spread giả, số lệnh/phiên tối thiểu ở sân tập); research/log.md 23/12/2026, luật 1
 FILL_COST = {"measured": (0, 0.56), "assumed": (1, 0.87)}
 MAX_GONE = 0.02                                             # tỉ lệ phiên được phép thiếu nến ở mỗi đoạn sân tập
+NEAR = timedelta(minutes=15)                                # hai lượt vào cùng chiều, lệch nhau không quá chừng này = cùng một lệnh
 
 
 class BadIdea(ValueError):
@@ -32,7 +34,7 @@ class BadIdea(ValueError):
 def _fill_cost(settings: Settings) -> tuple[int, float]:
     case = settings.require("exam.fill_cost")
     if case not in FILL_COST:
-        raise ValueError(f"exam.fill_cost phải là {' hoặc '.join(FILL_COST)}")
+        raise ValueError(f"exam.fill_cost phải là {' hoặc '.join(FILL_COST)}, đang là {case!r}")
     return FILL_COST[case]
 
 
@@ -46,7 +48,9 @@ def exam_settings(settings: Settings, rules: Rules = RULES) -> Settings:
     Giới hạn rủi ro giữ như bot live, trừ hai chỗ: lỗ ngày co theo ADR10 (`play`), và luôn 1 hợp đồng, vì đường giá giả trong nến còn
     tặng lãi cho kiểu chốt từng phần rồi dời stop về giá vốn.
     """
-    settings.require("exam.stop_fill")
+    depth = settings.require("exam.stop_fill")
+    if type(depth) not in (int, float) or not 0 <= depth <= 1:
+        raise ValueError(f"exam.stop_fill phải là số từ 0 tới 1, viết bằng dấu chấm (0.25), đang là {depth!r}")
     point = float(settings.require("contract.multiplier_vnd_per_point"))
     return with_overrides(settings, {
         "backtest.synthetic_spread_ticks": _fill_cost(settings)[0],
@@ -68,6 +72,7 @@ class Played:
     days: list[date]                                        # phiên có ADR10 ⇒ chấm được; mẫu số của số lệnh/phiên
     scores: dict[date, float]                               # ngày vào lệnh → Σ lãi ròng / ADR10
     signal_times: list[datetime]                            # lúc ý ra tín hiệu (khác HOLD)
+    refused: list[Rejected]                                 # lệnh bị risk_manager từ chối
     history_days: int                                       # số phiên lịch sử ý cần
 
     def fingerprint(self) -> str:
@@ -90,7 +95,7 @@ def play(start: Start, bars: Sequence[Bar], settings: Settings, cal: TradingCale
     if overnight:
         raise BarsError(f"{overnight[0]}: nến đứt trước giờ đóng vị thế, không chấm được")
     return Played(res.trades, [d for d, x in adr.items() if x is not None], day_scores(res.trades, adr, rules),
-                  [ts for ts, s in res.signals if s.action is not SignalAction.HOLD], needs)
+                  [ts for ts, s in res.signals if s.action is not SignalAction.HOLD], res.rejections, needs)
 
 
 def looks_ahead(make: Callable[[Sequence[Bar]], ContextManager[Strategy]], bars: Sequence[Bar], played: Played, settings: Settings,
@@ -109,21 +114,34 @@ def looks_ahead(make: Callable[[Sequence[Bar]], ContextManager[Strategy]], bars:
     return False
 
 
+def _strangers(a: Sequence[TradeRecord], b: Sequence[TradeRecord]) -> int:
+    """Số lệnh của hai lượt không có lệnh nào ở lượt kia vào cùng chiều, lệch nhau không quá `NEAR`."""
+    left, alone = [(t.entry_ts, t.side) for t in b], 0
+    for t in a:
+        mate = next((x for x in left if x[1] == t.side and abs(x[0] - t.entry_ts) <= NEAR), None)
+        if mate:
+            left.remove(mate)
+        else:
+            alone += 1
+    return alone + len(left)
+
+
 def remembers_prices(start: Start, bars: Sequence[Bar], played: Played, settings: Settings, cal: TradingCalendar, rules: Rules = RULES,
                      levels: int = 10) -> bool:
     """Cùng đường giá nằm ở mức giá của kỳ thi (650 tới 1.550) thì ý vào lệnh khác đi ⇒ nó nhớ một mức giá cũ. Ngày thì ý không bao giờ
     thấy (`idea_process`), mỗi mức giá lại là một bộ ngày giả khác.
 
     Ngưỡng theo điểm không đổi khi CỘNG, theo phần trăm không đổi khi NHÂN, theo ADR không đổi ở cả hai ⇒ chỉ cần giữ nguyên ở một
-    trong hai. Cho lệch 10 % vì giá làm tròn khác nhau khi nhân."""
-    base, lowest, here = bars[0].open, min(b.low for b in bars), {(t.entry_ts, t.side) for t in played.trades}
+    trong hai. Giá làm tròn khác nhau khi nhân, nên luật chờ giá vượt ngưỡng vào sớm muộn vài phút: cho lệch `NEAR` và 10 % số lệnh."""
+    base, lowest = bars[0].open, min(b.low for b in bars)
 
     def same(change: Callable[[float], Callable[[float], float]]) -> bool:
         for i in range(levels):
             to = change(650 + 900 * i / max(1, levels - 1))
             moved = [replace(b, **{f: round(to(getattr(b, f)), 1) for f in ("open", "high", "low", "close")}) for b in bars]
-            there = {(t.entry_ts, t.side) for t in play(start, moved, settings, cal, rules).trades}
-            if len(here ^ there) > 2 + 0.1 * len(here | there):
+            there = play(start, moved, settings, cal, rules).trades
+            alone = _strangers(played.trades, there)
+            if alone > 2 + 0.1 * (len(played.trades) + len(there) + alone) / 2:
                 return False
         return True
     return not (same(lambda level: lambda x: x + max(round(level - base), round(100 - lowest))) or
@@ -142,16 +160,19 @@ def yard(start: Start, store: Path, settings: Settings, cal: TradingCalendar,
         want = [d for d in (first + timedelta(days=i) for i in range((last - first).days + 1)) if cal.is_trading_day(d)]
         gone = sorted(set(want) - set(day_ranges(bars, cal)))
         if len(gone) > MAX_GONE * len(want):
-            raise BarsError(f"kho nến sân tập thiếu {len(gone)}/{len(want)} phiên (tháng {', '.join(sorted({f'{d:%Y-%m}' for d in gone}))}): "
-                            "tải lại bằng scripts/import_entrade_1m.py")
+            raise BarsError(f"kho nến sân tập thiếu {len(gone)}/{len(want)} phiên (tháng {', '.join(sorted({f'{d:%Y-%m}' for d in gone}))}). {RELOAD}")
         must_be_whole(survey(bars, first, last, cal, settings))
         seen.update(repr(bars).encode())
         got = play(start, bars, cfg, cal, rules)
         if not got.signal_times:
             raise BadIdea("ý không ra tín hiệu nào")
+        if not got.trades:
+            codes = [r.code for r in got.refused]
+            why = next((r.reason for r in got.refused if r.code is max(codes, key=codes.count)), "không giá nào khớp")
+            raise BadIdea(f"ý ra tín hiệu nhưng không lệnh nào được vào: {why}")
         if looks_ahead(lambda _: start(), bars, got, cfg, cal, cuts):
             raise BadIdea("ý nhìn trước: tín hiệu đổi khi nến tương lai đổi")
-        ready = set(got.days[max(0, got.history_days - rules.adr_days):])     # phiên đầu ý còn đợi đủ lịch sử, trong phòng thi thì không
+        ready = set(got.days[max(0, got.history_days - rules.adr_days):])     # chưa đủ lịch sử thì ý chưa được hỏi; kỳ thi đã nạp sẵn 66 phiên
         days += ready
         entries += [f"{t.entry_ts:%Y-%m-%d} {t.side[0]}" for t in got.trades if t.entry_ts.date() in ready]
         scores |= {d: x for d, x in got.scores.items() if d in ready}

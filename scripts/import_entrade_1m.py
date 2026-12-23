@@ -114,7 +114,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     a = ap.parse_args(argv)
     rep = run(a.symbol, date.fromisoformat(a.start), datetime.now(VN).date(), Path(a.out), pause=a.pause)
     for (y, m), n in rep.items():
-        print(f"{y}-{m:02d}: {n} ngày" + ("  ⚠️ rỗng" if n == 0 else ""))
+        kept = n == 0 and _rows(Path(a.out) / a.symbol / f"{y}-{m:02d}.parquet")
+        print(f"{y}-{m:02d}: {n} ngày" + ("" if n else "  ⚠️ nguồn trả rỗng" + (", giữ file cũ" if kept else "")))
     n_days = count_days(a.symbol, Path(a.out))
     print(f"{a.symbol}: {n_days} ngày có nến 1 phút" if n_days else "❌ không có dữ liệu")
     return 0 if n_days else 1

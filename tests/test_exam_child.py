@@ -67,7 +67,7 @@ class TestScoring:
         assert not (tmp_path / "bao_cao.html").exists()
 
     def test_dying_at_a_different_place_each_time_is_the_machines_fault(self, grade):
-        code, said = grade(idea("SEEN.append(1)\n        if len(SEEN) == 1 + os.getpid() % 997: os._exit(1)", "import os\nSEEN = []"))
+        code, said = grade(idea("os.dem = getattr(os, 'dem', 0) + 1\n        if os.dem == 1 + os.getpid() % 997: os._exit(1)", "import os"))
         assert code == BROKEN and "hai chỗ khác nhau" in said and not re.search(r"\d", said)
 
     def test_a_fault_of_the_grader_names_a_line_and_no_price(self, grade, world, tmp_path):

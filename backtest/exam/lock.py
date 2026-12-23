@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Optional, Sequence
 
 from backtest.exam.rules import DAT, KHONG
-from utils.atomic_io import write_json_atomic
+from utils.atomic_io import replace_with_retry, write_json_atomic
 
 _ID = re.compile(r"0(0[1-9]|1[0-9]|2[0-4])", re.ASCII)              # quỹ 24 ý ⇒ ý thứ 25 không có số để khoá
 # biến lái git sang kho khác; giữ các biến đăng nhập và proxy
@@ -99,7 +99,7 @@ def git(root: Path, *args: str, data: bytes = b"", timeout: float = 60.0) -> tup
     env = {k: v for k, v in os.environ.items() if k.upper() not in _STEERING}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="", GCM_INTERACTIVE="never", GIT_NO_REPLACE_OBJECTS="1", LC_ALL="C")
     rc, out, err = call(["git", "-C", str(root), *args], env, data=data, timeout=timeout)
-    return rc, out, err.decode("utf-8", "replace").strip()[:300]
+    return rc, out, err.decode("utf-8", "replace").strip()[:300] or ("hết giờ chờ" if rc is None else "")
 
 
 def must(place: Place, *args: str, data: bytes = b"", timeout: float = 60.0) -> bytes:
@@ -129,9 +129,12 @@ def _contents(place: Place, refs: Mapping[str, str]) -> dict[str, dict]:
         must(place, "fetch", "-q", "--no-tags", place.remote, *missing)
     out: dict[str, dict] = {}
     for name, sha in refs.items():
+        rc, text, err = git(place.root, "cat-file", "tag", sha)
+        if rc != 0 and must(place, "cat-file", "-t", sha).strip() == b"tag":      # đúng là tag mà git đọc hỏng: chưa biết gì, không phải tag giả
+            raise Unsure(f"không đọc được {name}: {err}")
         try:
-            note = json.loads(must(place, "cat-file", "tag", sha).decode("utf-8").rstrip("\n").rsplit("\n", 1)[1])
-        except (Unsure, ValueError, IndexError):
+            note = json.loads(text.decode("utf-8").rstrip("\n").rsplit("\n", 1)[1])
+        except (ValueError, IndexError):
             note = {}
         out[name] = note if isinstance(note, dict) else {}
     return out
@@ -150,7 +153,7 @@ def _push(place: Place, name: str, sha: str) -> str:
     ref = f"refs/tags/{name}"
     rc, _, err = git(place.root, "push", "--porcelain", "--no-verify", "--no-signed", "--no-follow-tags",
                       f"--force-with-lease={ref}:", place.remote, f"{sha}:{ref}")
-    return "" if rc == 0 else err or "hết giờ chờ"
+    return "" if rc == 0 else err
 
 
 def _create(place: Place, name: str, sha: str) -> None:
@@ -189,7 +192,7 @@ def _save(place: Place, idea: str, claim: Mapping, new: bool = False) -> None:
     draft = f.with_name(f"{secrets.token_hex(8)}.nhap")
     try:                                                            # viết xong hẳn rồi mới đặt tên thật: mất điện thì có đủ hoặc không có
         write_json_atomic(claim, draft)
-        (os.rename if os.name == "nt" else os.link)(draft, f)       # chỉ-tạo-mới: hai tiến trình cùng máy thì đúng một được chỗ
+        replace_with_retry(draft, f, move=os.rename if os.name == "nt" else os.link)   # chỉ-tạo-mới: hai tiến trình thì đúng một được chỗ
     except FileExistsError:
         raise Refused(f"tiến trình khác trên máy này vừa nhận ý {idea}") from None
     finally:
@@ -245,8 +248,9 @@ def acquire(place: Place, idea: str, commit: str, note: Mapping, take_over: bool
         raise Tampered("; ".join(bad))
     claim, mine = _claim(place, idea), (place.host, commit, note)
     if claim and not claim["held"] and (refs[name] != claim["sha"] if name in refs else
-                                        (claim["host"], claim["commit"], claim["note"]) != mine):
-        (place.state / f"{idea}.json").unlink()                     # lần đẩy trước chưa tới GitHub; ý đã sửa, hoặc máy khác đã khoá
+                                        (claim["host"], claim["commit"], claim["note"]) != mine
+                                        or git(place.root, "cat-file", "-e", claim["sha"])[0] != 0):
+        (place.state / f"{idea}.json").unlink()                     # lần đẩy trước chưa tới GitHub; ý đã sửa, máy khác đã khoá, hoặc git đã dọn tag đó
         claim = None
     if claim is None:
         if name in refs:

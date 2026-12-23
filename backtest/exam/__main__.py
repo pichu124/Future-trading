@@ -13,7 +13,7 @@ import argparse
 import json
 import sys
 import tempfile
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 from typing import Optional, Sequence
 
@@ -41,34 +41,41 @@ def _unused(place: lock.Place, idea: str) -> dict[str, dict]:
     return locks
 
 
-def _register(a, place: lock.Place, settings: Settings, store: Path, today: date) -> int:
+def _register(a, place: lock.Place, settings: Settings, store: Path, now: datetime) -> int:
     root, locks, text = place.root, _unused(place, a.idea), {k: getattr(a, k) for k in (*_TEXTS, *registry.QUESTIONS)}
     commit = registry.ready(root, a.idea, a.strategy)               # soát code TRƯỚC khi chạy nó; sân tập mất vài phút
-    if bad := registry.must_skip(text) + registry.conflicts(root, a.strategy, locks, lock.results(place)):
+    words = lock.results(place)
+    if bad := (registry.must_skip(text) + registry.conflicts(root, a.strategy, locks, words)
+               + registry.entangled(root, a.idea, a.strategy, locks, words)):
         raise registry.NotAllowed("; ".join(bad))
-    room.exam_settings(settings)                                    # hai ô chi phí còn trống thì dừng ở đây
+    try:
+        room.exam_settings(settings)                                # hai ô chi phí còn trống hay điền sai kiểu thì dừng ở đây
+    except ValueError as e:
+        raise registry.NotAllowed(f"config/settings.yaml: {e}") from None
     print("Đang đo ở sân tập, mất vài phút…", flush=True)
     try:
         with tempfile.TemporaryDirectory(prefix="phong-thi-", ignore_cleanup_errors=True) as tmp:
             runner.export(place, commit, Path(tmp))
             yard = runner.measure(Path(tmp), a.strategy, store)
     except registry.NotAllowed as e:
-        registry.log_yard(root, a.idea, a.strategy, commit, {"refused": str(e)}, today)
+        registry.log_yard(root, a.idea, a.strategy, commit, {"refused": str(e)}, now.date())
         raise
     shown = {k: v for k, v in yard.items() if k != "entries"}
-    registry.log_yard(root, a.idea, a.strategy, commit, shown, today)
+    registry.log_yard(root, a.idea, a.strategy, commit, shown, now.date())
     print(f"Sân tập (không phải bằng chứng): {json.dumps(shown, ensure_ascii=False)}")
     alike, ruler = registry.lookalikes(root, a.idea, yard["entries"], locks), registry.ruler_changes(root, locks)
+    if (times := registry.times_measured(root, a.idea)) > 1:
+        print(f"Phải nói với người duyệt: số này đã được đo {times} lần ở sân tập ({registry.YARD_LOG}).")
     for idea, share in alike.items():
         print(f"Phải nói với người duyệt: {share:.0%} lệnh sân tập trùng ngày và chiều với ý {idea}.")
     if ruler:
         print(f"Phải nói với người duyệt: từ lần khoá gần nhất, máy chấm đã đổi: {'; '.join(ruler)}")
-    registry.register(root, a.idea, a.strategy, text, yard, room.min_per_day(settings), today, commit, alike, ruler)
+    registry.register(root, a.idea, a.strategy, text, yard, room.min_per_day(settings), now, commit, alike, ruler)
     print(f"Đã ghi {registry.IDEAS}/{a.idea}.json và một dòng vào {registry.YARD_LOG}. Commit cả hai, rồi hỏi người dùng duyệt.")
     return 0
 
 
-def _list(place: lock.Place, today: date) -> int:
+def _list(place: lock.Place, now: datetime) -> int:
     bad, words = lock.audit(place), lock.results(place)
     locks = {i: x for i, x in lock.locked(place).items() if x}      # tag làm tay không có nội dung: đã nằm trong `bad`
     for idea in sorted({f.stem for f in (place.root / registry.IDEAS).glob("0??.json")} | set(locks)):
@@ -79,7 +86,7 @@ def _list(place: lock.Place, today: date) -> int:
             state = words.get(idea) or ("đã khoá, chưa có kết quả" if idea in locks else "đã duyệt, chưa thi" if x["approval"] else "chờ duyệt")
         print(f"{idea}  {state}  {x['title'] if x else '(hồ sơ nằm ở nhánh khác)'}")
     print(f"Quỹ: đã dùng {registry.trials_used(place.root)}/{RULES.quota} lượt.")
-    if registry.time_is_up(locks, words, today):
+    if registry.time_is_up(locks, words, now.date()):
         print("Đã quá hai năm kể từ ý thi đầu tiên mà chưa ý nào ĐẠT: dừng.")
     print("Khoá trên GitHub: " + ("; ".join(bad) if bad else "còn nguyên."))
     return 1 if bad else 0
@@ -95,8 +102,12 @@ def _bars(a, place: lock.Place, settings: Settings, store: Path) -> int:
     bars.must_be_whole(n)
     if a.what == "manifest":
         want = bars.manifest(store, last)
-        if short := bars.too_short(want, RULES):
-            raise bars.BarsError("; ".join(short) + ": tải nốt bằng scripts/import_entrade_1m.py")
+        if short := bars.too_short(want, RULES, cal):
+            raise bars.BarsError(f"{'; '.join(short)}. Tháng thiếu phiên: {bars.thin(want, first, cal)}. {bars.RELOAD}")
+        if f.is_file() and (old := json.loads(f.read_text(encoding="utf-8")))["sha256"] != want["sha256"]:
+            raise registry.NotAllowed(
+                f"đã có {registry.MANIFEST} và nó khác kho này ở {bars.different_months(want, old)}. Máy thi thứ hai không lập bản kê, chỉ chạy "
+                "bars check. Muốn mọi ý từ nay chấm trên kho này thì chấm xong các ý đã khoá, xoá file đó rồi gõ lại")
         write_json_atomic(want, f)
         print(f"Đã ghi {registry.MANIFEST} (chỉ hash và số đếm). Commit file này, rồi chạy bars check.")
         return 0
@@ -107,7 +118,7 @@ def _bars(a, place: lock.Place, settings: Settings, store: Path) -> int:
     return 0
 
 
-def main(argv: Optional[Sequence[str]] = None, place: Optional[lock.Place] = None, today: Optional[date] = None) -> int:
+def main(argv: Optional[Sequence[str]] = None, place: Optional[lock.Place] = None, now: Optional[datetime] = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m backtest.exam", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--store", type=Path, help="kho nến Entrade 1 phút (mặc định <data_dir>/ext/entrade_1m)")
     ap.add_argument("--reports", type=Path, default=Path.home() / "phong-thi", help="nơi ghi báo cáo của ý ĐẠT, ngoài repo")
@@ -131,20 +142,20 @@ def main(argv: Optional[Sequence[str]] = None, place: Optional[lock.Place] = Non
     a = ap.parse_args(argv)
     settings = load_settings((place.root if place else REPO_ROOT) / "config" / "settings.yaml")
     place = place or lock.Place(REPO_ROOT, settings.path("paths.state_dir") / "exam")
-    today, store = today or SystemClock().now().date(), a.store or settings.path("paths.data_dir") / "ext" / "entrade_1m"
+    now, store = now or SystemClock().now(), a.store or settings.path("paths.data_dir") / "ext" / "entrade_1m"
     try:
         if a.cmd == "register":
-            return _register(a, place, settings, store, today)
+            return _register(a, place, settings, store, now)
         if a.cmd == "approve":
             _unused(place, a.idea)
-            registry.approve(place.root, a.idea, a.words, today)
+            registry.approve(place.root, a.idea, a.words, now)
             print(f"Đã ghi lời duyệt ý {a.idea} và một dòng lần thử vào {registry.LOG}. Commit rồi push.")
             return 0
         if a.cmd == "list":
-            return _list(place, today)
+            return _list(place, now)
         if a.cmd == "bars":
             return _bars(a, place, settings, store)
-        word, report = runner.run(place, a.idea, store, today, a.reports, a.take_over), a.reports / f"{a.idea}.html"
+        word, report = runner.run(place, a.idea, store, now.date(), a.reports, a.take_over), a.reports / f"{a.idea}.html"
         print(word)
         if word == DAT and report.is_file():
             print(f"Báo cáo: {report} (chỉ bạn mở; không dán vào phiên AI trước khi chạy thử xong)")
