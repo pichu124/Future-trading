@@ -259,11 +259,10 @@ def acquire(place: Place, idea: str, commit: str, note: Mapping[str, str], take_
     return claim["sha"]
 
 
-def result(place: Place, idea: str) -> Optional[str]:
-    """Chữ đã công bố của ý, hoặc None."""
-    name = f"exam-result/{idea}"
-    refs = {n: s for n, s in _remote(place).items() if n == name}
-    return _contents(place, refs)[name].get("result") if refs else None
+def results(place: Place) -> dict[str, str]:
+    """{mã ý: chữ đã công bố}."""
+    refs = {n: s for n, s in _remote(place).items() if n.startswith("exam-result/")}
+    return {n.split("/")[1]: note.get("result") for n, note in _contents(place, refs).items()}
 
 
 def publish(place: Place, idea: str, sha: str, word: str) -> None:
@@ -272,13 +271,13 @@ def publish(place: Place, idea: str, sha: str, word: str) -> None:
         raise ValueError(f"chỉ được công bố {DAT} hoặc {KHONG}")
     if _remote(place).get(f"exam/{idea}") != sha:
         raise Tampered(f"khoá của ý {idea} đã mất hoặc bị thay trong lúc chấm")
-    if result(place, idea) is None:
+    if idea not in results(place):
         try:
             _create(place, f"exam-result/{idea}", _object(place, f"exam-result/{idea}", sha, "tag",
                                                           {"id": idea, "lock": sha, "result": word}))
         except Refused:
             pass                                   # máy khác vừa ghi xong: so chữ ở dưới
-    if result(place, idea) != word:
+    if results(place).get(idea) != word:
         raise Tampered(f"kết quả ý {idea} khác lần trước")
     if claim := _claim(place, idea):
         _save(place, idea, {**claim, "result": _remote(place)[f"exam-result/{idea}"]})

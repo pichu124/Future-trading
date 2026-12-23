@@ -13,10 +13,14 @@ from typing import Optional
 MAX_NUMBERS = 60                 # nhiều hằng số hơn = bảng thuộc lòng, không phải một luật
 _PRICE_LIKE = 300                # hằng số từ mức này trở lên giống mức giá VN30F, năm hoặc ngày viết liền
 
-_ANY = None
+_ANY = None                       # chỉ cho thư viện không mang theo sys, builtins hay random
 _IMPORTS: dict[str, Optional[frozenset[str]]] = {
-    "__future__": frozenset({"annotations"}), "typing": _ANY, "math": _ANY, "statistics": _ANY, "bisect": _ANY,
-    "itertools": _ANY, "enum": _ANY, "collections": _ANY,
+    "math": _ANY, "bisect": _ANY, "itertools": _ANY,
+    "__future__": frozenset({"annotations"}),
+    "typing": frozenset({"Any", "Callable", "ClassVar", "Final", "Iterable", "Iterator", "Literal", "Mapping", "NamedTuple",
+                         "Optional", "Sequence", "Union"}),
+    "statistics": frozenset({"fmean", "mean", "median", "pstdev", "pvariance", "quantiles", "stdev", "variance"}),
+    "enum": frozenset({"Enum", "IntEnum"}), "collections": frozenset({"Counter", "OrderedDict", "defaultdict", "deque"}),
     "dataclasses": frozenset({"dataclass", "field"}), "datetime": frozenset({"date", "datetime", "time", "timedelta"}),
     "core.models": frozenset({"Bar", "Signal", "SignalAction"}), "core.settings": frozenset({"Settings"}),
     "core.calendar": frozenset({"TradingCalendar"}),
@@ -74,7 +78,7 @@ def _check_imports(n: ast.AST, bad) -> None:
                 bad(n, f"import {'.' * n.level}{module}.{a.name} không nằm trong danh sách được phép")
 
 
-def _check_module_level(tree: ast.Module, functions: set[str], bad) -> None:
+def _check_module_level(tree: ast.Module, bad) -> None:
     for i, n in enumerate(tree.body):
         if isinstance(n, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.ClassDef)):
             continue
@@ -95,8 +99,16 @@ def _check_class(n: ast.ClassDef, bad) -> None:
             bad(x, "thuộc tính đổi được ở cấp lớp, dùng chung giữa các lần chạy")
 
 
-def _check_attribute(n: ast.Attribute, functions: set[str], bad) -> None:
-    if n.attr.startswith(_FRAMES) or n.attr == "raw":
+def _declared(tree: ast.Module) -> set[int]:
+    """`<hàm của file này>.<thuộc tính> = hằng số` ở mức module: khai báo, không phải trí nhớ."""
+    functions = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
+    return {id(t) for n in tree.body if isinstance(n, ast.Assign) for t in n.targets
+            if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id in functions}
+
+
+def _check_attribute(n: ast.Attribute, declared: set[int], bad) -> None:
+    owner = n.value.id if isinstance(n.value, ast.Name) else None
+    if n.attr.startswith(_FRAMES) or n.attr == "raw" or (n.attr.startswith("_") and owner not in ("self", "cls")):
         bad(n, f"thuộc tính .{n.attr} chọc vào ruột Python hoặc cấu hình chung")
     elif n.attr in _CLOCK:
         bad(n, f".{n.attr} đọc đồng hồ máy")
@@ -104,10 +116,8 @@ def _check_attribute(n: ast.Attribute, functions: set[str], bad) -> None:
         bad(n, f".{n.attr} gọi tên được một ngày hoặc một năm cụ thể")
     if isinstance(n.value, ast.Attribute) and n.value.attr == "symbol":
         bad(n, "mổ xẻ mã hợp đồng để biết tháng năm")
-    if isinstance(n.ctx, (ast.Store, ast.Del)):
-        owner = n.value.id if isinstance(n.value, ast.Name) else None
-        if owner != "self" and owner not in functions:
-            bad(n, f"sửa thuộc tính .{n.attr} của đối tượng không phải của mình")
+    if isinstance(n.ctx, (ast.Store, ast.Del)) and owner != "self" and id(n) not in declared:
+        bad(n, f"sửa thuộc tính .{n.attr} của đối tượng không phải của mình")
 
 
 def _check_constant(n: ast.Constant, bad) -> None:
@@ -126,17 +136,16 @@ def problems(source: str) -> list[str]:
         return [f"dòng {exc.lineno or 0}: không phải Python hợp lệ"]
     found: set[tuple[int, str]] = set()
     bad = lambda n, why: found.add((getattr(n, "lineno", 0), why))   # noqa: E731
-    functions = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
-    docs = _docstrings(tree)
+    declared, docs = _declared(tree), _docstrings(tree)
     in_reason = {id(x) for n in ast.walk(tree) if isinstance(n, ast.keyword) and n.arg == "reason" for x in ast.walk(n)}
-    _check_module_level(tree, functions, bad)
+    _check_module_level(tree, bad)
     numbers = 0
     for n in ast.walk(tree):
         _check_imports(n, bad)
         if isinstance(n, ast.Name) and n.id in _NAMES:
             bad(n, f"dùng {n.id}")
         elif isinstance(n, ast.Attribute):
-            _check_attribute(n, functions, bad)
+            _check_attribute(n, declared, bad)
         elif isinstance(n, ast.Subscript) and isinstance(n.value, ast.Attribute) and n.value.attr == "symbol":
             bad(n, "mổ xẻ mã hợp đồng để biết tháng năm")
         elif isinstance(n, (ast.Global, ast.Nonlocal)):
@@ -165,6 +174,9 @@ def problems(source: str) -> list[str]:
                     bad(n, "decorator ngoài danh sách được phép")
         elif isinstance(n, (ast.AsyncFunctionDef, ast.Await)):
             bad(n, "async")
+    calendar = {n.attr: n.lineno for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr in ("month", "day")}
+    if len(calendar) == 2:
+        found.add((max(calendar.values()), "ghép .month với .day là gọi tên một ngày cụ thể; chỉ dùng một trong hai"))
     if numbers > MAX_NUMBERS:
         found.add((0, f"{numbers} hằng số trong một file (> {MAX_NUMBERS}): giống bảng thuộc lòng hơn là một luật"))
     return [f"dòng {line}: {why}" for line, why in sorted(found)]

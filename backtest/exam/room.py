@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import copy
 import hashlib
-from dataclasses import dataclass
-from datetime import date, timedelta
+from dataclasses import dataclass, replace
+from datetime import date
+from pathlib import Path
 from typing import Callable, Sequence
 
+from backtest import fence
 from backtest.engine import BacktestEngine, detect_lookahead
-from backtest.exam.bars import BarsError, adr_table, day_ranges
-from backtest.exam.rules import RULES, Rules, day_scores
+from backtest.exam.bars import BarsError, adr_table, day_ranges, load
+from backtest.exam.rules import RULES, Rules, day_scores, false_alarm
 from backtest.report import TradeRecord
 from backtest.robustness import with_overrides
 from core.calendar import TradingCalendar
@@ -19,6 +21,10 @@ from strategy.base import Strategy, history_days
 
 # exam.fill_cost → (spread giả, số lệnh/phiên tối thiểu ở sân tập); research/log.md 23/12/2026, luật 1
 FILL_COST = {"measured": (0, 0.56), "assumed": (1, 0.87)}
+
+
+class BadIdea(ValueError):
+    """Ý không qua phép thử lúc chạy. Chưa mở phòng thi nên không tốn lượt."""
 
 
 def _fill_cost(settings: Settings) -> tuple[int, float]:
@@ -91,7 +97,7 @@ def looks_ahead(make: Callable[[Sequence[Bar]], Strategy], bars: Sequence[Bar], 
     found = BacktestEngine(settings, strategy, calendar=cal).run_bars(bars).signals
     times = sorted({ts for ts, s in found if s.action is not SignalAction.HOLD})
     if not times:
-        raise ValueError("Ý không ra tín hiệu nào trên nến giả")
+        raise BadIdea("ý không ra tín hiệu nào")
     days = sorted({b.start.date() for b in bars})
     for i in range(min(cuts, len(times))):
         cut = times[i * len(times) // min(cuts, len(times))]
@@ -101,3 +107,36 @@ def looks_ahead(make: Callable[[Sequence[Bar]], Strategy], bars: Sequence[Bar], 
         if detect_lookahead(settings, make, part, cut, calendar=cal).detected:
             return True
     return False
+
+
+def reads_price_level(idea: type, bars: Sequence[Bar], settings: Settings, cal: TradingCalendar, rules: Rules = RULES) -> bool:
+    """Lệnh vào đổi cả khi cộng 500 điểm lẫn khi nhân đôi mọi giá ⇒ ý dựa vào mức giá tuyệt đối (thuộc lòng đáy, đỉnh lịch sử).
+
+    Ngưỡng theo điểm không đổi ở phép cộng, theo % không đổi ở phép nhân, theo ADR không đổi ở cả hai."""
+    def entries(k: float, plus: float) -> set:
+        moved = [replace(b, **{f: round(getattr(b, f) * k + plus, 1) for f in ("open", "high", "low", "close")}) for b in bars]
+        return {(t.entry_ts, t.side) for t in play(idea, moved, settings, cal, rules).trades}
+    base = entries(1, 0)
+    return all(len(base & other) < 0.95 * max(len(base), len(other)) for other in (entries(1, 500), entries(2, 0)))
+
+
+def yard(idea: type, store: Path, settings: Settings, cal: TradingCalendar,
+         parts: Sequence[tuple[date, date]] = fence.spans(fence.YARD), cuts: int = 10, rules: Rules = RULES) -> dict:
+    """Số liệu để đăng ký, đo ở sân tập bằng đúng máy chấm. Hai đoạn chơi RIÊNG vì ngày niêm phong nằm giữa."""
+    cfg, rules = exam_settings(settings, rules), replace(rules, last_day=parts[-1][1])
+    days: list[date] = []
+    trades, scores = 0, {}
+    for first, last in parts:
+        bars = load(store, first, last, cal, "research")
+        if looks_ahead(lambda _: build(idea, cfg), bars, cfg, cal, cuts):
+            raise BadIdea("ý nhìn trước: tín hiệu đổi khi nến tương lai đổi")
+        if reads_price_level(idea, bars, cfg, cal, rules):
+            raise BadIdea("ý dựa vào mức giá tuyệt đối: lệnh vào đổi khi dời hoặc nhân mọi giá; viết ngưỡng theo ADR")
+        got = play(idea, bars, cfg, cal, rules)
+        scorable = set(got.days)
+        days += got.days
+        trades += sum(t.entry_ts.date() in scorable for t in got.trades)
+        scores |= got.scores
+    return {"days": len(days), "trades": trades, "per_day": round(trades / len(days), 4),
+            "net_adr": round(sum(scores.values()), 4),
+            "false_alarm": round(false_alarm(list(scores.values()), len(scores) / len(days), rules), 4)}

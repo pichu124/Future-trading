@@ -44,32 +44,28 @@ def _git(root: Path, *args: str) -> str:
 
 # -------------------------------------------------------------------- code ----
 
-def _module_file(root: Path, module: str) -> Path:
-    return Path(root) / (module.replace(".", "/") + ".py")
-
-
 def sources(root: Path, spec: str) -> dict[str, str]:
-    """{đường dẫn: mã nguồn} của file chứa ý và mọi `strategy.*` nó dùng, trừ interface `strategy/base.py`."""
+    """{đường dẫn: mã nguồn trong HEAD} của file chứa ý, mọi `strategy.*` nó dùng và `strategy/__init__.py` (chạy khi import);
+    trừ interface `strategy/base.py`. Không nhận gói con: `__init__` của gói con chạy mà không ai soát."""
     module, _, cls = spec.partition(":")
-    if not re.fullmatch(r"strategy(\.\w+)+", module) or not cls or not _module_file(root, module).is_file():
-        raise NotAllowed(f"chiến lược phải có dạng strategy.<file>:<Lớp> và file phải có thật, nhận {spec!r}")
     out: dict[str, str] = {}
-    todo = [module]
+    todo = [module, "strategy.__init__"]
     while todo:
         m = todo.pop(0)
-        f = _module_file(root, m)
-        name = f.relative_to(root).as_posix()
-        if m == "strategy.base" or name in out or not f.is_file():
+        name = m.replace(".", "/") + ".py"
+        if m == "strategy.base" or name in out:
             continue
-        out[name] = f.read_text(encoding="utf-8")
+        rc, text, _ = lock.git(root, "show", f"HEAD:{name}") if re.fullmatch(r"strategy\.\w+", m) else (1, b"", "")
+        if rc != 0:
+            raise NotAllowed(f"{m}: ý phải có dạng strategy.<file>:<Lớp> và chỉ dùng các file strategy/<tên>.py đã commit")
+        out[name] = text.decode("utf-8", "replace")
         try:
             tree = ast.parse(out[name])
-        except SyntaxError:
-            continue                                               # `purity.problems` sẽ nêu
+        except SyntaxError:                                        # `purity.problems` sẽ nêu
+            continue
+        if m == module and cls not in {n.name for n in tree.body if isinstance(n, ast.ClassDef)}:
+            raise NotAllowed(f"strategy: không có lớp {cls!r} trong {name}")
         todo += [n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("strategy.")]
-    main = ast.parse(next(iter(out.values()))) if not purity.problems(next(iter(out.values()))) else None
-    if main is not None and not any(isinstance(n, ast.ClassDef) and n.name == cls for n in main.body):
-        raise NotAllowed(f"strategy: không có lớp {cls} trong {next(iter(out))}")
     return out
 
 

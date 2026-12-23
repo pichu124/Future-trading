@@ -170,3 +170,50 @@ class TestVerdict:
         block = R.flip_pvalue(x, block=5, flips=FAST.flips, seed=FAST.seed)
         assert plain != block
         assert R.window_pvalue(x, FAST) == plain
+
+
+def _shape(win, lose, n=4_000, seed=1):
+    """Lãi/lỗ hai mức, trung bình 0, mức rung nhẹ 20 %."""
+    rng = np.random.default_rng(seed)
+    size = np.exp(0.2 * rng.standard_normal(n))
+    return np.where(rng.random(n) < lose / (win + lose), win, -lose) * size
+
+
+def test_both_windows_are_always_computed(monkeypatch):
+    """Dừng sớm thì thời gian chạy nói ra ý trượt vì điều kiện nào."""
+    seen = []
+    monkeypatch.setattr(R, "window_pvalue", lambda x, rules: seen.append(len(x)) or 0.5)
+    assert R.verdict({date(2021, 1, 4): 1.0, date(2022, 1, 4): -1.0, date(2022, 1, 5): -1.0}) == R.KHONG
+    assert seen == [3, 2]
+
+
+class TestFalseAlarm:
+    """Kiểu lãi lỗ của ý làm luật ĐẠT báo động giả gấp mấy lần mức định 0,1/39."""
+
+    def test_ordinary_shapes_stay_near_the_nominal_rate(self):
+        assert 0.7 < R.false_alarm(np.random.default_rng(2).standard_normal(4_000), 1.0, sets=60_000) < 1.2
+
+    def test_many_small_wins_with_rare_big_losses_are_refused(self):
+        assert R.false_alarm(_shape(3, 15), 0.56, sets=60_000) > 1.5
+
+    def test_cut_losses_and_long_wins_are_fine(self):
+        assert R.false_alarm(_shape(15, 3), 0.56, sets=60_000) < 0.7
+
+    def test_only_the_shape_counts_not_the_yard_profit_or_the_unit(self):
+        x = _shape(5, 10, n=300)
+        assert R.false_alarm(x, 0.8, sets=20_000) == pytest.approx(R.false_alarm(7 * x + 3, 0.8, sets=20_000))
+
+    @pytest.mark.parametrize("x", [[], [1.0], [2.0] * 50, [0.0] * 50, [1.0, float("nan"), 2.0]])
+    def test_a_shape_that_cannot_be_measured_never_passes(self, x):
+        assert R.false_alarm(x, 0.8, sets=1_000) == float("inf")
+
+    def test_the_fast_p_value_matches_the_real_one_near_the_threshold(self):
+        """Phép đo dùng công thức gần đúng cho p lật dấu (không lật 2 triệu lần cho từng bộ giả)."""
+        rng = np.random.default_rng(5)
+        for x in (rng.standard_normal(700), rng.standard_normal(420), _shape(3, 15, 420, 7), _shape(15, 3, 420, 8)):
+            x = x - x.mean()
+            for z in (2.8, 3.0, 3.2):
+                y = x + z * x.std() / len(x) ** 0.5
+                real = R.flip_pvalue(y, flips=1_000_000, seed=3)
+                fast = float(R._fast_pvalue(np.array([y.sum()]), np.array([(y ** 2).sum()]), np.array([(y ** 4).sum()]))[0])
+                assert fast == pytest.approx(real, rel=0.12)

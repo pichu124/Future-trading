@@ -12,7 +12,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
-from typing import Sequence
+from collections import deque
+from enum import Enum
+from math import sqrt
+from statistics import fmean, median
+from typing import ClassVar, Optional, Sequence
 
 from core.models import Bar, Signal, SignalAction
 from core.settings import Settings
@@ -69,16 +73,29 @@ class TestCheatsAreRefused:
         "import logging", "import numpy as np", "import pandas", "import importlib", "import inspect", "import time as t",
         "from core.models import *", "from core.models import Position", "from backtest import engine", "from . import base",
         "from backtest.fence import check", "from datetime import timezone",
+        # thư viện chuẩn mang theo sys, builtins, random ⇒ chỉ được lấy từng tên có trong danh sách
+        "from typing import sys", "from enum import bltns", "from statistics import random", "from collections import _sys",
+        "import typing", "import statistics", "import collections", "import enum", "from math import *",
     ])
     def test_import_outside_the_short_list(self, line):
         assert P.problems(_with("MODULE", line))
 
     @pytest.mark.parametrize("line", [
         "_NHO = {}", "_DA_THAY = []", "_TAP = set()", "Bar.close = 1.0", "Signal.reason = property(lambda s: 'x')",
-        "print('import')", "for _i in range(3): pass", "_X = open",
+        "print('import')", "for _i in range(3): pass", "_X = open", "timedelta.nho = 1",
     ])
     def test_shared_state_or_work_at_import_time(self, line):
         assert P.problems(_with("MODULE", line))
+
+    def test_a_function_may_carry_a_constant_but_not_a_memory(self):
+        """`f.history_days = 10` ở mức module là khai báo; `f.dem += 1` trong hàm là nhớ từ nến này, lượt này sang lượt khác."""
+        module = _with("MODULE", "def _dem():\n    return 0\n\n\n_dem.n = 0")
+        assert P.problems(module) == []
+        assert P.problems(module.replace("#BODY", "_dem.n += 1"))
+
+    @pytest.mark.parametrize("line", ["x = bar._fields", "x = ctx._cache", "x = SignalAction._member_map_"])
+    def test_private_parts_of_other_objects(self, line):
+        assert P.problems(_with("BODY", line))
 
     def test_mutable_class_attribute_shared_by_all_runs(self):
         assert P.problems(_with("CLASS", "chung = set()"))
@@ -119,6 +136,11 @@ class TestMemorisedHistoryIsRefused:
     def test_naming_a_date_a_contract_or_a_price_level(self, line):
         assert P.problems(_with("BODY", line))
 
+    def test_month_and_day_together_name_a_date(self):
+        """Từng cái riêng là hiệu ứng lịch (đầu tháng, tháng Giêng); ghép lại thì né được đúng tuần sập năm 2022."""
+        assert P.problems(_with("BODY", "x = bar.start.month == 5 and bar.start.day > 10"))
+        assert P.problems(_with("BODY", "x = day.month\n        y = bar.start.day"))
+
     def test_dates_may_appear_in_the_reason_text_of_a_signal(self):
         assert P.problems(HONEST.replace('f"đà {m:+.1f}"', 'f"đà ngày {day:%d/%m}: {m:+.1f}"')) == []
 
@@ -135,7 +157,7 @@ class TestMemorisedHistoryIsRefused:
 class TestProblemText:
     def test_it_names_the_line_and_the_reason(self):
         text = P.problems(_with("MODULE", "import os"))[0]
-        assert "dòng 13" in text and "os" in text
+        assert "dòng 17" in text and "os" in text
 
     def test_broken_python_is_a_problem_not_a_crash(self):
         assert P.problems("def x(:\n")

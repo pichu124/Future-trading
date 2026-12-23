@@ -8,7 +8,7 @@ Hàng rào chặn NHẦM LẪN (chạy quên --from/--to, trỏ vào cả kho), 
 from __future__ import annotations
 
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -44,6 +44,12 @@ def zone(d: date) -> str:
     return next((name for last, name in _ZONE_ENDS if d <= last), NEW)
 
 
+def spans(name: str) -> tuple[tuple[date, date], ...]:
+    """((ngày đầu, ngày cuối), …) của một vùng."""
+    firsts = [date.min] + [last + timedelta(days=1) for last, _ in _ZONE_ENDS]
+    return tuple((first, last) for first, (last, zone_name) in zip(firsts, _ZONE_ENDS) if zone_name == name)
+
+
 def allowed(d: date, purpose: str = "research") -> bool:
     if purpose not in READERS:
         raise ValueError(f"Mục đích đọc dữ liệu {purpose!r} không có trong hàng rào ({', '.join(READERS)})")
@@ -63,8 +69,8 @@ def sealed_note(days: Iterable[date], purpose: str = "research") -> str:
 def check(days: Iterable[date], purpose: str = "research", what: str = "dữ liệu") -> None:
     """Mọi ngày trong `days` đều được phép với `purpose`, không thì `SealedDates` (nêu vùng, số ngày, cách sửa)."""
     if bad := sealed_note(days, purpose):
-        raise SealedDates(f"{what}: chạm ngày bị niêm phong — {bad}. Giới hạn bằng --from/--to trong sân tập "
-                          "(2025-07-22 → 2025-12-31 hoặc 2026-03-25 → 2026-10-14; CLAUDE.md mục 6b)")
+        yard = " hoặc ".join(f"{a} → {b}" for a, b in spans(YARD))
+        raise SealedDates(f"{what}: chạm ngày bị niêm phong — {bad}. Giới hạn bằng --from/--to trong sân tập ({yard}; CLAUDE.md mục 6b)")
 
 
 def name_day(p: Path) -> Optional[date]:

@@ -19,7 +19,7 @@ def _git(repo, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@x",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@x")
-    r = subprocess.run(["git", "-C", str(repo), *map(str, args)], capture_output=True, text=True, env=env)
+    r = subprocess.run(["git", "-C", str(repo), *map(str, args)], capture_output=True, encoding="utf-8", env=env)
     assert r.returncode == 0, r.stderr
     return r.stdout.strip()
 
@@ -246,9 +246,9 @@ class TestResult:
     def test_one_word_is_published_and_read_back_by_any_machine(self, origin):
         a, b = origin.machine("may1"), origin.machine("may2")
         sha = L.acquire(a, "001", origin.commit, NOTE)
-        assert L.result(b, "001") is None
+        assert L.results(b).get("001") is None
         L.publish(a, "001", sha, "KHÔNG")
-        assert L.result(a, "001") == L.result(b, "001") == "KHÔNG"
+        assert L.results(a).get("001") == L.results(b).get("001") == "KHÔNG"
 
     def test_publishing_the_same_word_again_is_fine_another_word_is_not(self, origin):
         a = origin.machine("may1")

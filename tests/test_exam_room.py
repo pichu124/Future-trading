@@ -5,6 +5,7 @@ from datetime import date, datetime, time, timedelta
 
 import pytest
 
+from backtest import fence
 from backtest.exam import bars as B
 from backtest.exam import fake, purity, room
 from backtest.exam.rules import DAT, KHONG, RULES, net_points, verdict
@@ -159,3 +160,78 @@ class TestLookAhead:
 def test_sample_idea_would_pass_the_static_check():
     from pathlib import Path
     assert purity.problems((Path(__file__).parent / "exam_idea.py").read_text(encoding="utf-8")) == []
+
+
+YARD_RULES = replace(RULES, last_day=date(2026, 10, 14))
+
+
+class TestPriceLevel:
+    """Ý thuộc lòng mức giá lịch sử ("chỉ mua khi dưới 1.000") thì tín hiệu đổi cả khi cộng thêm lẫn khi nhân đôi mọi giá."""
+
+    @pytest.fixture(scope="class")
+    def bars(self, tmp_path_factory):
+        root = tmp_path_factory.mktemp("muc_gia")
+        fake.write_store(root, sessions(date(2025, 9, 1), date(2025, 10, 10)), CAL, seed=11)
+        return B.load(root, date(2025, 9, 1), date(2025, 10, 10), CAL, "research")
+
+    def test_rules_in_adr_points_or_percent_do_not_depend_on_the_level(self, bars):
+        class Percent(FirstHour):
+            def on_bar(self, bar, ctx):
+                out = super().on_bar(bar, ctx)
+                return [] if out and out[0].stop_loss and abs(bar.close / ctx.bars_today[0].open - 1) < 0.001 else out
+
+        class Points(FirstHour):
+            def on_bar(self, bar, ctx):
+                out = super().on_bar(bar, ctx)
+                return [] if out and out[0].stop_loss and abs(bar.close - ctx.bars_today[0].open) < 1.5 else out
+        for idea in (FirstHour, Percent, Points):
+            assert not room.reads_price_level(idea, bars, room.exam_settings(repo_settings()), CAL, YARD_RULES), idea.__name__
+
+    def test_a_remembered_price_level_is_caught_even_when_hidden_in_arithmetic(self, bars):
+        middle = sorted(b.close for b in bars)[len(bars) // 2] / 1000
+
+        class Level(FirstHour):
+            def on_bar(self, bar, ctx):
+                out = super().on_bar(bar, ctx)
+                return [] if out and out[0].stop_loss and bar.close * 0.001 > middle else out
+        assert room.reads_price_level(Level, bars, room.exam_settings(repo_settings()), CAL, YARD_RULES)
+
+
+YARD_PARTS = (date(2025, 11, 3), date(2025, 12, 31)), (date(2026, 3, 25), date(2026, 5, 29))
+
+
+@pytest.fixture(scope="module")
+def yard_store(tmp_path_factory):
+    root = tmp_path_factory.mktemp("san_tap")
+    fake.write_store(root, sessions(date(2025, 11, 3), date(2026, 5, 29)), CAL, seed=5, trend=1.0)          # có cả OOS-A
+    return root
+
+
+@pytest.fixture(scope="module")
+def yard(yard_store):
+    return room.yard(FirstHour, yard_store, repo_settings(), CAL, YARD_PARTS, cuts=2)
+
+
+class TestYard:
+    """Số liệu để đăng ký: đo ở sân tập bằng đúng máy chấm của phòng thi, hai đoạn chơi riêng."""
+
+    def test_both_parts_are_counted_and_the_sealed_days_between_them_are_not(self, yard):
+        assert yard["days"] == sum(len(sessions(*p)) - RULES.adr_days for p in YARD_PARTS)     # 10 phiên đầu mỗi đoạn chưa có ADR10
+        assert 0 < yard["trades"] <= yard["days"] and yard["per_day"] == pytest.approx(yard["trades"] / yard["days"], abs=1e-4)
+
+    def test_scores_come_from_the_same_grader(self, yard, yard_store):
+        total = sum(sum(room.play(FirstHour, B.load(yard_store, a, b, CAL, "research"), room.exam_settings(repo_settings()), CAL, YARD_RULES)
+                        .scores.values()) for a, b in YARD_PARTS)
+        assert yard["net_adr"] == pytest.approx(total, abs=1e-3) and yard["net_adr"] > 0
+        assert 0 < yard["false_alarm"] < 5
+
+    def test_the_default_is_the_yard_of_the_fence(self):
+        assert fence.spans(fence.YARD) == ((date(2025, 7, 22), date(2025, 12, 31)), (date(2026, 3, 25), date(2026, 10, 14)))
+        assert room.yard.__defaults__[0] == fence.spans(fence.YARD)
+
+    @pytest.mark.parametrize("check,why", [("looks_ahead", "nhìn trước"), ("reads_price_level", "mức giá")])
+    def test_an_idea_that_fails_a_live_check_is_stopped_here(self, yard_store, monkeypatch, check, why):
+        monkeypatch.setattr(room, "looks_ahead", lambda *a, **k: False)
+        monkeypatch.setattr(room, check, lambda *a, **k: True)
+        with pytest.raises(room.BadIdea, match=why):
+            room.yard(FirstHour, yard_store, repo_settings(), CAL, YARD_PARTS)

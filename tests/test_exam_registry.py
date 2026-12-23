@@ -32,7 +32,7 @@ def _git(root, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@x",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@x")
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, env=env)
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", env=env)
     assert r.returncode == 0, r.stderr
     return r.stdout.strip()
 
@@ -109,6 +109,30 @@ class TestRegister:
         _commit(root)
         with pytest.raises(G.NotAllowed, match=r"strategy/helper.py.*biến chung"):
             _registered(root)
+
+    @pytest.mark.parametrize("name,line", [
+        ("strategy/kit/__init__.py", "from strategy.kit import half"),            # gói con: `__init__` chạy mà không ai soát
+        ("strategy/kit/tool.py", "from strategy.kit.tool import half"),
+        ("strategy/other.txt", "from strategy.other import half"),                # không có file .py nào để soát
+    ])
+    def test_every_strategy_module_it_uses_must_be_a_plain_scanned_file(self, root, name, line):
+        _write(root, name, HELPER)
+        _write(root, "strategy/first_hour.py", IDEA.replace("from strategy.helper import half", line))
+        _commit(root)
+        with pytest.raises(G.NotAllowed, match="strategy"):
+            _registered(root)
+
+    def test_the_package_file_of_strategy_is_scanned_too(self, root):
+        _write(root, "strategy/__init__.py", "import os\n")
+        _commit(root)
+        with pytest.raises(G.NotAllowed, match=r"strategy/__init__.py.*import os"):
+            _registered(root)
+
+    def test_the_scan_reads_the_committed_code_not_the_disk(self, root):
+        _write(root, "strategy/helper.py", HELPER + "\nseen = {}\n")
+        _commit(root)
+        _write(root, "strategy/helper.py", HELPER)
+        assert any("biến chung" in p for p in G.code_problems(root, "strategy.first_hour:FirstHour"))
 
     @pytest.mark.parametrize("spec", ["strategy.first_hour", "backtest.x:Y", "strategy.nope:Y", "strategy.first_hour:Nope",
                                       "strategy.first_hour:half"])

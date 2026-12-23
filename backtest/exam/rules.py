@@ -25,6 +25,7 @@ class Rules:
     quota: int = 24
     alpha: float = 0.1
     windows: tuple[date, ...] = (date(2020, 1, 1), date(2022, 1, 1))
+    sessions: tuple[int, ...] = (1255, 756)   # số phiên có nến của từng cửa sổ, tới hết `last_day`
     last_day: date = date(2025, 7, 21)
     fixed_fee_points: float = 0.0625          # phí cố định mỗi chiều, điểm/HĐ (0,125 một lượt)
     tax_rate: float = 9.24e-5                 # thuế mỗi chiều = 9,24e-5 × giá, điểm/HĐ
@@ -110,12 +111,47 @@ def window_pvalue(x: Sequence[float], rules: Rules = RULES) -> Optional[float]:
 
 
 def verdict(scores: Mapping[date, float], rules: Rules = RULES) -> str:
-    """Một chữ: ĐẠT hoặc KHÔNG."""
+    """Một chữ: ĐẠT hoặc KHÔNG. Luôn tính đủ mọi cửa sổ, để thời gian chạy không nói ra ý trượt vì điều kiện nào."""
     days = sorted(scores)
-    if not sum(scores[d] for d in days if d >= rules.windows[-1]) > 0:
-        return KHONG
-    for first in rules.windows:
-        p = window_pvalue([scores[d] for d in days if d >= first], rules)
-        if p is not None and p < rules.window_alpha:
-            return DAT
-    return KHONG
+    ps = [window_pvalue([scores[d] for d in days if d >= first], rules) for first in rules.windows]
+    recent = sum(scores[d] for d in days if d >= rules.windows[-1])
+    return DAT if recent > 0 and any(p is not None and p < rules.window_alpha for p in ps) else KHONG
+
+
+# ------------------------------------------------------------ kiểu lãi lỗ ----
+
+def _fast_pvalue(total: np.ndarray, sq: np.ndarray, fourth: np.ndarray) -> np.ndarray:
+    """p lật dấu gần đúng từ Σx, Σx², Σx⁴ (Edgeworth: tổng lật dấu có cumulant bậc bốn −2Σx⁴). Không dùng để chấm."""
+    z = total / np.sqrt(np.maximum(sq, 1e-300))
+    out, far = np.ones_like(z), z > 2                     # z ≤ 2 ⇒ p > 0,02, không bao giờ vượt ngưỡng
+    t = z[far]
+    normal = np.array([math.erfc(v / math.sqrt(2)) / 2 for v in t])
+    out[far] = normal - np.exp(-t * t / 2) / math.sqrt(2 * math.pi) * fourth[far] / sq[far] ** 2 / 12 * (t ** 3 - 3 * t)
+    return out
+
+
+def false_alarm(x: Sequence[float], share: float, rules: Rules = RULES, sets: int = 200_000, seed: int = 42,
+                chunk: int = 4_000) -> float:
+    """Ý KHÔNG có lợi thế nhưng lãi lỗ có kiểu như `x` lọt luật ĐẠT gấp mấy lần mức định α. Không đo được ⇒ inf.
+
+    `x`: điểm từng ngày có lệnh ở sân tập; `share`: tỉ lệ phiên có lệnh. Mỗi bộ giả bốc lại các ngày của `x` đã trừ trung bình,
+    đủ số ngày của hai cửa sổ thi. Cùng ý với `backtest.power.simulated_power` lợi thế 0 mà luật nêu; hàm đó chỉ lặp 400 lần nên
+    không đo được mức 0,26 %.
+    """
+    v = np.asarray(x, dtype=float)
+    if len(v) < 3 or not np.isfinite(v).all() or v.std() == 0:
+        return math.inf
+    v = ((v - v.mean()) / v.std()).astype(np.float32)
+    ends = [round(n * share) for n in rules.sessions] + [0]
+    rng, hits = np.random.default_rng(seed), 0
+    for done in range(0, sets, chunk):
+        sums, passed = np.zeros((3, min(chunk, sets - done))), False
+        for k in reversed(range(len(rules.sessions))):    # cửa sổ ngắn (gần nhất) trước, rồi nối thêm các ngày cũ hơn
+            y = v[rng.integers(0, len(v), size=(sums.shape[1], ends[k] - ends[k + 1]))]
+            sq = y * y
+            sums += [part.sum(axis=1, dtype=float) for part in (y, sq, sq * sq)]
+            if k == len(rules.sessions) - 1:
+                recent_ok = sums[0] > 0
+            passed = passed | (_fast_pvalue(*sums) < rules.window_alpha)
+        hits += int(np.count_nonzero(passed & recent_ok))
+    return hits / sets / rules.idea_alpha
