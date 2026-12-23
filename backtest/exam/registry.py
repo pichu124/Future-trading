@@ -74,9 +74,10 @@ def code_problems(root: Path, spec: str) -> list[str]:
 
 
 def _dirty(root: Path) -> list[str]:
-    """File đang theo dõi bị sửa, file lạ trong thư mục code, và file bị giấu khỏi `git status`."""
+    """File đang theo dõi bị sửa, file lạ trong thư mục code hoặc sổ ý, và file bị giấu khỏi `git status`."""
+    ours = tuple(f"{d}/" for d in CODE_DIRS) + ("research/exam/",)
     out = [f"chưa commit: {ln[3:]}" for ln in _git(root, "status", "--porcelain", "--untracked-files=all").splitlines()
-           if not ln.startswith("??") or ln[3:].strip('"').split("/")[0] in CODE_DIRS]
+           if not ln.startswith("??") or ln[3:].strip('"').startswith(ours)]
     # `ls-files -v`: chữ thường = assume-unchanged, S = skip-worktree
     return out + [f"bị giấu khỏi git status: {ln[2:]}" for ln in _git(root, "ls-files", "-v").splitlines()
                   if ln[0].islower() or ln[0] == "S"]

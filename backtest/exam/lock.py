@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Mapping, Optional
+from typing import Callable, Mapping, Optional, Sequence
 
 from backtest.exam.rules import DAT, KHONG
 from utils.atomic_io import write_json_atomic
@@ -72,27 +72,36 @@ def _kill_tree(p: subprocess.Popen) -> None:
     p.wait()
 
 
-def git(root: Path, *args: str, data: Optional[bytes] = None, timeout: float = 60.0) -> tuple[Optional[int], bytes, str]:
+def call(cmd: Sequence[str], env: Mapping[str, str], cwd: Optional[Path] = None, data: bytes = b"",
+         timeout: Optional[float] = None) -> tuple[Optional[int], bytes, bytes]:
     """(mã thoát | None khi hết giờ, stdout, stderr). Ra file tạm thay vì ống: trên Windows ống bị tiến trình cháu giữ làm treo."""
+    own_group = {"creationflags": 0x08000000} if os.name == "nt" else {"start_new_session": True}   # Windows: không bật cửa sổ đen
+    end = None if timeout is None else time.monotonic() + timeout
+    with tempfile.TemporaryFile() as inp, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        inp.write(data), inp.seek(0)
+        p = subprocess.Popen(cmd, stdin=inp, stdout=out, stderr=err, env=dict(env), cwd=cwd, **own_group)
+        rc: Optional[int] = None
+        try:
+            while rc is None and (end is None or time.monotonic() < end):
+                try:
+                    rc = p.wait(0.5 if end is None else min(0.5, max(0.0, end - time.monotonic())))
+                except subprocess.TimeoutExpired:                   # chờ từng nhịp: trên Windows Ctrl+C không ngắt được một lần chờ dài
+                    pass
+        finally:                                                    # Ctrl+C không tới được nhóm tiến trình riêng
+            if rc is None:
+                _kill_tree(p)
+        out.seek(0), err.seek(0)
+        return rc, out.read(), err.read()
+
+
+def git(root: Path, *args: str, data: bytes = b"", timeout: float = 60.0) -> tuple[Optional[int], bytes, str]:
     env = {k: v for k, v in os.environ.items() if k.upper() not in _STEERING}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="", GCM_INTERACTIVE="never", GIT_NO_REPLACE_OBJECTS="1", LC_ALL="C")
-    own_group = {"creationflags": 0x08000000} if os.name == "nt" else {"start_new_session": True}   # Windows: không bật cửa sổ đen
-    with tempfile.TemporaryFile() as inp, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        inp.write(data or b""), inp.seek(0)
-        p = subprocess.Popen(["git", "-C", str(root), *args], stdin=inp, stdout=out, stderr=err, env=env, **own_group)
-        try:
-            rc: Optional[int] = p.wait(timeout)
-        except subprocess.TimeoutExpired:
-            _kill_tree(p)
-            rc = None
-        except BaseException:                                       # Ctrl+C không tới được nhóm tiến trình riêng
-            _kill_tree(p)
-            raise
-        out.seek(0), err.seek(0)
-        return rc, out.read(), err.read().decode("utf-8", "replace").strip()[:300]
+    rc, out, err = call(["git", "-C", str(root), *args], env, data=data, timeout=timeout)
+    return rc, out, err.decode("utf-8", "replace").strip()[:300]
 
 
-def _must(place: Place, *args: str, data: Optional[bytes] = None) -> bytes:
+def must(place: Place, *args: str, data: bytes = b"") -> bytes:
     rc, out, err = git(place.root, *args, data=data)
     if rc != 0:
         raise Unsure(f"git {args[0]} lỗi: {err}")
@@ -116,11 +125,11 @@ def _contents(place: Place, refs: Mapping[str, str]) -> dict[str, dict]:
     """Nội dung JSON của từng tag; {} nếu tag không do phòng thi tạo."""
     missing = [sha for sha in refs.values() if git(place.root, "cat-file", "-e", sha)[0] != 0]
     if missing:
-        _must(place, "fetch", "-q", "--no-tags", place.remote, *missing)
+        must(place, "fetch", "-q", "--no-tags", place.remote, *missing)
     out: dict[str, dict] = {}
     for name, sha in refs.items():
         try:
-            note = json.loads(_must(place, "cat-file", "tag", sha).decode("utf-8").rstrip("\n").rsplit("\n", 1)[1])
+            note = json.loads(must(place, "cat-file", "tag", sha).decode("utf-8").rstrip("\n").rsplit("\n", 1)[1])
         except (Unsure, ValueError, IndexError):
             note = {}
         out[name] = note if isinstance(note, dict) else {}
@@ -129,10 +138,10 @@ def _contents(place: Place, refs: Mapping[str, str]) -> dict[str, dict]:
 
 def _object(place: Place, name: str, target: str, kind: str, note: Mapping) -> str:
     """Tạo object tag, chưa đẩy. Không dùng `git tag -a`: nó vướng chữ ký, tên người dùng, trình soạn thảo và để lại tag cục bộ."""
-    _must(place, "cat-file", "-e", f"{target}^{{{kind}}}")
+    must(place, "cat-file", "-e", f"{target}^{{{kind}}}")
     text = (f"object {target}\ntype {kind}\ntag {name}\ntagger phong-thi <phong-thi@localhost> {int(time.time())} +0000\n\n"
             f"Phòng thi VN30F (research/log.md 23/12/2026). Đừng xoá, đừng ghi đè.\n\n{json.dumps(note, ensure_ascii=False, sort_keys=True)}\n")
-    return _must(place, "hash-object", "-t", "tag", "-w", "--stdin", data=text.encode("utf-8")).decode().strip()
+    return must(place, "hash-object", "-t", "tag", "-w", "--stdin", data=text.encode("utf-8")).decode().strip()
 
 
 def _push(place: Place, name: str, sha: str) -> str:
@@ -218,7 +227,8 @@ def locked(place: Place) -> dict[str, dict]:
 
 def opened(place: Place, idea: str) -> Optional[dict]:
     """{'commit', 'note'} mà ý này đã khoá (máy này nhớ, hoặc đọc từ GitHub); None = chưa ai mở."""
-    found = _claim(place, idea) or locked(place).get(idea)
+    claim, there = _claim(place, idea), locked(place).get(idea)
+    found = claim if claim and (claim["held"] or there) else there      # đẩy chưa tới GitHub ⇒ coi như chưa mở
     return found and {k: found[k] for k in ("commit", "note")}
 
 
@@ -233,6 +243,9 @@ def acquire(place: Place, idea: str, commit: str, note: Mapping[str, str], take_
     if bad := _problems(place, refs, notes):
         raise Tampered("; ".join(bad))
     claim = _claim(place, idea)
+    if claim and not claim["held"] and name not in refs and (claim["commit"], claim["note"]) != (commit, note):
+        (place.state / f"{idea}.json").unlink()                     # lần đẩy trước chưa tới GitHub, ý đã được sửa và duyệt lại
+        claim = None
     if claim is None:
         if name in refs:
             if not take_over:

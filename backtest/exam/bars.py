@@ -79,6 +79,25 @@ def load(store: Path, first: date, last: date, cal: TradingCalendar, purpose: st
     return sorted(out, key=lambda b: (b.start, b.symbol))
 
 
+def survey(store: Path, first: date, last: date, cal: TradingCalendar, roll_days: int) -> dict[str, int]:
+    """Đếm: phiên có nến của hợp đồng bot giao dịch, phiên thiếu, quãng thiếu dài nhất, số lần roll, số lần đo được chênh giá."""
+    have: dict[tuple[date, str], set] = {}
+    for b in load(store, first, last, cal, "exam", roll_days):
+        have.setdefault((b.start.date(), b.symbol), set()).add(b.start)
+    n = {"sessions": 0, "missing": 0, "longest": 0, "rolls": 0, "measured": 0}
+    run = 0
+    for d in filter(cal.is_trading_day, _calendar_days(first, last)):
+        now, after = (contracts.trading_contract(x, cal, roll_days) for x in (d, cal.next_trading_day(d)))
+        here = have.get((d, now), set())
+        run = 0 if here else run + 1
+        n["sessions" if here else "missing"] += 1
+        n["longest"] = max(n["longest"], run)
+        if after != now:
+            n["rolls"] += 1
+            n["measured"] += bool(here & have.get((d, after), set()))       # cần ít nhất một phút chung, như core.continuous
+    return n
+
+
 # ------------------------------------------------------------------ ADR10 ----
 
 def day_ranges(bars: Iterable[Bar], cal: TradingCalendar) -> dict[date, float]:
@@ -124,6 +143,11 @@ def manifest(store: Path, last_day: date) -> dict:
                                           "sha256": hashlib.sha256(np.column_stack([minute, price]).tobytes()).hexdigest()}
     total = hashlib.sha256(json.dumps(months, sort_keys=True).encode()).hexdigest()
     return {"last_day": last_day.isoformat(), "months": months, "sha256": total}
+
+
+def absent(store: Path, want: Mapping) -> list[str]:
+    """Các tháng có trong bản kê mà kho không có file. Chỉ nhìn tên, không mở file nào."""
+    return [name for name in want["months"] if not (Path(store) / f"{name}.parquet").is_file()]
 
 
 def check_manifest(store: Path, want: Mapping) -> None:

@@ -1,0 +1,127 @@
+"""Phòng thi: chấm mỗi ý trong ngày đúng một lần. Hướng dẫn: docs/phong_thi.md.
+
+    python -m backtest.exam register 001 --strategy strategy.ten_file:TenLop --title … --kind … --reason … --source …
+    python -m backtest.exam approve 001 --words "nguyên lời duyệt của người dùng"
+    python -m backtest.exam run 001              (chỉ trên máy có kho nến và đẩy được tag lên GitHub)
+    python -m backtest.exam list                 (trạng thái mọi ý, kiểm khoá trên GitHub còn nguyên)
+    python -m backtest.exam bars check           (kho nến khớp bản kê không; chỉ in số đếm)
+"""
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import sys
+from datetime import date
+from pathlib import Path
+from typing import Optional, Sequence
+
+from backtest.exam import bars, lock, registry, room
+from backtest.exam import run as runner
+from backtest.exam.rules import DAT, RULES
+from backtest.fence import SealedDates
+from core.calendar import TradingCalendar
+from core.clock import SystemClock
+from core.settings import REPO_ROOT, MissingSetting, Settings, load_settings
+from utils.atomic_io import write_json_atomic
+
+_EXPECTED = (registry.NotAllowed, lock.Refused, lock.Unsure, lock.Tampered, runner.NotGraded, bars.BarsError, room.BadIdea,
+             SealedDates, MissingSetting)
+
+
+def idea_class(spec: str) -> type:
+    module, _, cls = spec.partition(":")
+    return getattr(importlib.import_module(module), cls)
+
+
+def _register(a, place: lock.Place, settings: Settings, store: Path, today: date) -> int:
+    if bad := registry.code_problems(place.root, a.strategy):       # soát code TRƯỚC khi chạy nó
+        raise registry.NotAllowed("; ".join(bad))
+    yard = room.yard(idea_class(a.strategy), store, settings, TradingCalendar.default())
+    print(f"Sân tập (không phải bằng chứng): {json.dumps(yard, ensure_ascii=False)}")
+    registry.register(place.root, a.idea, a.strategy, {k: getattr(a, k) for k in ("title", "kind", "reason", "source")},
+                      yard, room.min_per_day(settings), today)
+    print(f"Đã ghi {registry.IDEAS}/{a.idea}.json. Commit file này, rồi hỏi người dùng duyệt.")
+    return 0
+
+
+def _list(place: lock.Place, today: date) -> int:
+    bad, locks, words = lock.audit(place), lock.locked(place), lock.results(place)
+    for f in sorted((place.root / registry.IDEAS).glob("0??.json")):
+        x = registry.load(place.root, f.stem)
+        state = words.get(f.stem) or ("đã khoá, chưa có kết quả" if f.stem in locks else
+                                      "đã duyệt, chưa thi" if x["approval"] else "chờ duyệt")
+        print(f"{f.stem}  {state}  {x['title']}")
+    print(f"Quỹ: đã dùng {registry.trials_used(place.root)}/{RULES.quota} lượt.")
+    if registry.time_is_up(locks, words, today):
+        print("Đã quá hai năm kể từ ý thi đầu tiên mà chưa ý nào ĐẠT: dừng.")
+    print("Khoá trên GitHub: " + ("; ".join(bad) if bad else "còn nguyên."))
+    return 1 if bad else 0
+
+
+def _bars(a, place: lock.Place, settings: Settings, store: Path) -> int:
+    f = place.root / registry.MANIFEST
+    if a.what == "manifest":
+        write_json_atomic(bars.manifest(store, RULES.last_day), f)
+        print(f"Đã ghi {registry.MANIFEST} (chỉ hash và số đếm). Commit file này.")
+        return 0
+    if not f.is_file():
+        raise registry.NotAllowed(f"chưa có {registry.MANIFEST} (python -m backtest.exam bars manifest)")
+    n = bars.survey(store, RULES.first_day, RULES.last_day, TradingCalendar.default(),
+                    settings.require("contract.roll_days_before_expiry"))
+    print(f"{n['sessions']} phiên có nến, thiếu {n['missing']} phiên so với lịch, quãng thiếu dài nhất {n['longest']} phiên.")
+    print(f"{n['rolls']} lần đổi hợp đồng, đo được chênh giá ở {n['measured']} lần.")
+    bars.check_manifest(store, json.loads(f.read_text(encoding="utf-8")))
+    print("Kho nến khớp bản kê.")
+    return 0
+
+
+def main(argv: Optional[Sequence[str]] = None, place: Optional[lock.Place] = None, today: Optional[date] = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m backtest.exam", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--store", type=Path, help="kho nến Entrade 1 phút (mặc định <data_dir>/ext/entrade_1m)")
+    ap.add_argument("--reports", type=Path, default=Path.home() / "phong-thi", help="nơi ghi báo cáo của ý ĐẠT, ngoài repo")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("register", help="đo ở sân tập rồi đăng ký ý")
+    p.add_argument("idea")
+    p.add_argument("--strategy", required=True, help="strategy.<file>:<Lớp>")
+    for k, what in (("title", "tên ý"), ("kind", "loại hiệu ứng"), ("reason", "lý do kinh tế"), ("source", "nguồn")):
+        p.add_argument(f"--{k}", required=True, help=what)
+    p = sub.add_parser("approve", help="ghi lời duyệt của người dùng")
+    p.add_argument("idea")
+    p.add_argument("--words", required=True, help="nguyên lời duyệt")
+    p = sub.add_parser("run", help="khoá rồi chấm, đúng một lần")
+    p.add_argument("idea")
+    p.add_argument("--take-over", action="store_true", help="nhận tiếp ý đã khoá ở máy khác nhưng chưa có kết quả")
+    sub.add_parser("list", help="trạng thái các ý và khoá trên GitHub")
+    p = sub.add_parser("bars", help="kho nến")
+    p.add_argument("what", choices=["manifest", "check"])
+    a = ap.parse_args(argv)
+    settings = load_settings((place.root if place else REPO_ROOT) / "config" / "settings.yaml")
+    place = place or lock.Place(REPO_ROOT, settings.path("paths.state_dir") / "exam")
+    today, store = today or SystemClock().now().date(), a.store or settings.path("paths.data_dir") / "ext" / "entrade_1m"
+    try:
+        if a.cmd == "register":
+            return _register(a, place, settings, store, today)
+        if a.cmd == "approve":
+            registry.approve(place.root, a.idea, a.words, today)
+            print(f"Đã ghi lời duyệt ý {a.idea} và một dòng lần thử vào {registry.LOG}. Commit rồi push.")
+            return 0
+        if a.cmd == "list":
+            return _list(place, today)
+        if a.cmd == "bars":
+            return _bars(a, place, settings, store)
+        word, report = runner.run(place, a.idea, store, today, a.reports, a.take_over), a.reports / f"{a.idea}.html"
+        print(word)
+        if word == DAT and report.is_file():
+            print(f"Báo cáo: {report} (chỉ bạn mở; không dán vào phiên AI trước khi chạy thử xong)")
+        return 0                                                    # ĐẠT và KHÔNG cùng một mã thoát
+    except _EXPECTED as e:
+        print(e.args[0], file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Đã dừng. Làm tiếp: gõ lại đúng lệnh vừa rồi.", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

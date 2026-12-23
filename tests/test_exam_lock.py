@@ -63,6 +63,18 @@ def origin(tmp_path):
     return Origin(tmp_path)
 
 
+class TestCall:
+    """Chạy một tiến trình con: thu đủ đầu ra, không treo, giết được cả cháu."""
+
+    def test_output_and_exit_code(self):
+        rc, out, err = L.call([sys.executable, "-c", "import sys; print(sys.stdin.read()); print('e', file=sys.stderr); sys.exit(7)"],
+                              dict(os.environ), data=b"xin chao")
+        assert (rc, out.strip(), err.strip()) == (7, b"xin chao", b"e")
+
+    def test_time_limit(self):
+        assert L.call([sys.executable, "-c", "import time; time.sleep(60)"], dict(os.environ), timeout=0.5)[0] is None
+
+
 class TestOnlyOneMachine:
     def test_the_second_machine_is_refused(self, origin):
         a, b = origin.machine("may1"), origin.machine("may2")
@@ -221,6 +233,17 @@ class TestResume:
             L.acquire(a, "001", origin.commit, NOTE)
         monkeypatch.undo()
         assert L.acquire(a, "001", origin.commit, NOTE) == origin.ref("exam/001")
+
+    def test_a_claim_that_never_reached_github_does_not_freeze_the_idea(self, origin):
+        """Lần đầu hỏng đăng nhập ⇒ chưa có khoá nào: ý vẫn được sửa, duyệt lại rồi thi bản mới."""
+        hook = origin.hook("exit 1\n")
+        a, new = origin.machine("may1"), {"content": "c2", "skeleton": "s2"}
+        with pytest.raises(L.Unsure):
+            L.acquire(a, "001", origin.commit, NOTE)
+        hook.unlink()
+        assert L.opened(a, "001") is None
+        assert L.acquire(a, "001", origin.commit, new) == origin.ref("exam/001")
+        assert L.opened(a, "001")["note"] == new
 
     def test_a_wrong_commit_does_not_burn_the_idea(self, origin):
         a = origin.machine("may1")

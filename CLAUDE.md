@@ -22,7 +22,8 @@ recorder/     ghi tick + sổ lệnh ra Parquet theo ngày (data/raw/YYYY-MM-DD/
 strategy/     hàm THUẦN: nhận Bar/Tick + state → trả Signal. KHÔNG I/O, KHÔNG gọi API, KHÔNG đọc giờ hệ thống
 risk/         risk_manager.py — cổng duy nhất giữa Signal và Order. Có quyền phủ quyết mọi lệnh
 brokers/      base.py (interface BrokerAdapter), dnse.py, ssi.py, tcbs.py, paper.py
-backtest/     engine dùng chính strategy/ + risk/ + brokers/paper.py; validation.py (kiểm định thống kê)
+backtest/     engine dùng chính strategy/ + risk/ + brokers/paper.py; validation.py (kiểm định thống kê);
+              fence.py (hàng rào ngày), exam/ (phòng thi, mục 6b; docs/phong_thi.md) — bot không được import exam/
 live/         runner.py — vòng lặp sự kiện, heartbeat, kill-switch; instance_lock.py
 monitoring/   logger có cấu trúc (JSON), telegram.py
 utils/        atomic_io.py (ghi Parquet/JSON tmp-rồi-tráo)

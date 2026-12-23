@@ -28,7 +28,7 @@ def _sessions(first: date, last: date, cal=CAL) -> list[date]:
 
 @pytest.fixture
 def store(tmp_path):
-    fake.write_store(tmp_path, _sessions(date(2021, 12, 1), date(2022, 1, 14)), CAL, seed=1)
+    fake.write_store(tmp_path, _sessions(date(2021, 12, 1), date(2022, 1, 14)), seed=1)
     return tmp_path
 
 
@@ -78,7 +78,7 @@ class TestLoad:
 
     def test_a_bar_on_a_day_the_market_was_closed_is_an_error(self, tmp_path):
         """Lịch nghỉ sai hoặc kho lẫn ngày lạ: dừng, không đoán hợp đồng."""
-        fake.write_store(tmp_path, [EVE, EXPIRY, AFTER], TradingCalendar.from_dates([]), seed=1)
+        fake.write_store(tmp_path, [EVE, EXPIRY, AFTER], seed=1)
         with pytest.raises(B.BarsError, match="2021-12-16"):
             B.load(tmp_path, EVE, AFTER, TradingCalendar.from_dates([EXPIRY]), purpose="exam")
 
@@ -94,7 +94,7 @@ class TestRollsNextToHolidays:
     def test_contract_of_each_day_and_the_roll_gap(self, tmp_path, old, eve, expiry, after):
         cal = TradingCalendar.default()
         assert cal.next_trading_day(eve) == expiry and cal.next_trading_day(expiry) == after
-        fake.write_store(tmp_path, [eve, expiry, after], cal, seed=1)
+        fake.write_store(tmp_path, [eve, expiry, after], seed=1)
         by_day = {}
         for b in B.load(tmp_path, eve, after, cal, purpose="exam"):
             by_day.setdefault(b.start.date(), set()).add(b.symbol)
@@ -171,6 +171,15 @@ class TestManifest:
         with pytest.raises(B.BarsError, match="VN30F2M/2022-01"):
             B.check_manifest(store, want)
 
+    def test_missing_files_are_known_by_name_without_opening_anything(self, store):
+        want = B.manifest(store, date(2022, 1, 14))
+        assert B.absent(store, want) == []
+        for f in store.rglob("*.parquet"):
+            f.write_bytes(b"khong phai parquet")
+        assert B.absent(store, want) == []
+        (store / "VN30F2M" / "2022-01.parquet").unlink()
+        assert B.absent(store, want) == ["VN30F2M/2022-01"]
+
     def test_days_after_the_last_day_do_not_matter(self, store):
         """Kho được tải thêm mỗi tháng; phần sau cửa sổ thi không làm đổi bản kê."""
         want = B.manifest(store, date(2021, 12, 31))
@@ -186,20 +195,27 @@ class TestManifest:
             assert set(entry) == {"bars", "days", "sha256"}
 
 
+class TestSurvey:
+    """Kho đủ phiên, đủ chênh roll chưa: máy đếm, không ai phải nhìn giá."""
+
+    FROM, TO = date(2021, 12, 1), date(2022, 1, 14)
+
+    def test_full_store(self, store):
+        n = len(_sessions(self.FROM, self.TO))
+        assert B.survey(store, self.FROM, self.TO, CAL, 1) == {"sessions": n, "missing": 0, "longest": 0, "rolls": 1, "measured": 1}
+
+    def test_holes_and_a_roll_that_cannot_be_measured(self, store):
+        """F2M mất ngày trước roll ⇒ không đo được chênh; F1M mất ba phiên liền và một phiên lẻ ⇒ thiếu bốn, dài nhất ba."""
+        gone = {"VN30F2M": [EVE], "VN30F1M": [date(2021, 12, 6), date(2021, 12, 7), date(2021, 12, 8), date(2021, 12, 21)]}
+        for series, days in gone.items():
+            f = store / series / "2021-12.parquet"
+            df = pd.read_parquet(f)
+            df[~df["ts"].dt.date.isin(days)].to_parquet(f)
+        n = len(_sessions(self.FROM, self.TO))
+        assert B.survey(store, self.FROM, self.TO, CAL, 1) == {"sessions": n - 4, "missing": 4, "longest": 3, "rolls": 1, "measured": 0}
+
+
 class TestFake:
-    def test_twin_keeps_time_and_symbol_and_replaces_every_price(self, store):
-        real = B.load(store, date(2021, 12, 1), date(2021, 12, 31), CAL, purpose="exam")
-        twin = fake.twin(real, seed=7)
-        assert [(b.symbol, b.start) for b in twin] == [(b.symbol, b.start) for b in real]
-        same = sum(1 for a, b in zip(real, twin) if (a.open, a.high, a.low, a.close) == (b.open, b.high, b.low, b.close))
-        assert same < len(real) * 0.02
-        assert all(b.low <= min(b.open, b.close) and b.high >= max(b.open, b.close) for b in twin)
-
-    def test_twin_is_repeatable_and_ignores_the_real_prices(self, store):
-        real = B.load(store, date(2021, 12, 1), date(2021, 12, 10), CAL, purpose="exam")
-        moved = [type(b)(b.symbol, b.start, b.open + 100, b.high + 100, b.low + 100, b.close + 100) for b in real]
-        assert [b.close for b in fake.twin(real, seed=7)] == [b.close for b in fake.twin(moved, seed=7)]
-
     def test_store_has_the_same_shape_as_the_downloaded_one(self, store):
         df = pd.read_parquet(store / "VN30F1M" / "2021-12.parquet")
         assert list(df.columns) == ["ts", "open", "high", "low", "close", "volume"]
@@ -207,3 +223,19 @@ class TestFake:
         labels = set(df[df["ts"].dt.date == EVE]["ts"].dt.time)
         assert {time(9, 0), time(11, 29), time(13, 0), time(14, 29), time(14, 45)} <= labels
         assert time(12, 0) not in labels
+
+    def test_rough_store_has_the_defects_of_the_real_one(self, tmp_path):
+        """Diễn tập phải gặp đủ thứ có trong kho thật: thiếu phiên, lỗ dài, thiếu 09:00, thiếu phút, lúc êm lúc dữ."""
+        days = _sessions(date(2020, 1, 2), date(2021, 6, 30))
+        fake.write_store(tmp_path, days, seed=3, rough=True)
+        got = B.load(tmp_path, days[0], days[-1], CAL, purpose="exam")
+        minutes = {}
+        for b in got:
+            minutes.setdefault(b.start.date(), set()).add(b.start.time())
+        gone = [d for d in days if d not in minutes]
+        assert 0.03 < len(gone) / len(days) < 0.25
+        assert any(all(d in gone for d in days[i:i + 15]) for i in range(len(days)))
+        assert 0.02 < sum(time(9, 0) not in m for m in minutes.values()) / len(minutes) < 0.3
+        assert min(map(len, minutes.values())) < 235 and all(time(14, m) in x for x in minutes.values() for m in range(25, 30))
+        width = sorted(B.day_ranges(got, CAL).values())
+        assert width[-len(width) // 20] > 3 * width[len(width) // 20]

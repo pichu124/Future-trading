@@ -31,7 +31,7 @@ def repo_settings(**exam) -> Settings:
 @pytest.fixture(scope="module")
 def trending(tmp_path_factory):
     root = tmp_path_factory.mktemp("kho")
-    fake.write_store(root, sessions(FIRST, LAST), CAL, seed=3, trend=1.0)
+    fake.write_store(root, sessions(FIRST, LAST), seed=3, trend=1.0)
     return B.load(root, FIRST, LAST, CAL, "exam")
 
 
@@ -85,7 +85,7 @@ class TestPlay:
 
     def test_a_real_edge_passes_and_no_edge_does_not(self, played, tmp_path):
         assert verdict(played.scores) == DAT
-        fake.write_store(tmp_path, sessions(FIRST, LAST), CAL, seed=3)
+        fake.write_store(tmp_path, sessions(FIRST, LAST), seed=3)
         flat = room.play(FirstHour, B.load(tmp_path, FIRST, LAST, CAL, "exam"), room.exam_settings(repo_settings()), CAL)
         assert len(flat.scores) >= 20 and verdict(flat.scores) == KHONG
 
@@ -165,16 +165,17 @@ def test_sample_idea_would_pass_the_static_check():
 YARD_RULES = replace(RULES, last_day=date(2026, 10, 14))
 
 
+@pytest.fixture(scope="module")
+def autumn(tmp_path_factory):
+    root = tmp_path_factory.mktemp("muc_gia")
+    fake.write_store(root, sessions(date(2025, 9, 1), date(2025, 10, 10)), seed=11)
+    return B.load(root, date(2025, 9, 1), date(2025, 10, 10), CAL, "research")
+
+
 class TestPriceLevel:
     """Ý thuộc lòng mức giá lịch sử ("chỉ mua khi dưới 1.000") thì tín hiệu đổi cả khi cộng thêm lẫn khi nhân đôi mọi giá."""
 
-    @pytest.fixture(scope="class")
-    def bars(self, tmp_path_factory):
-        root = tmp_path_factory.mktemp("muc_gia")
-        fake.write_store(root, sessions(date(2025, 9, 1), date(2025, 10, 10)), CAL, seed=11)
-        return B.load(root, date(2025, 9, 1), date(2025, 10, 10), CAL, "research")
-
-    def test_rules_in_adr_points_or_percent_do_not_depend_on_the_level(self, bars):
+    def test_rules_in_adr_points_or_percent_do_not_depend_on_the_level(self, autumn):
         class Percent(FirstHour):
             def on_bar(self, bar, ctx):
                 out = super().on_bar(bar, ctx)
@@ -185,16 +186,16 @@ class TestPriceLevel:
                 out = super().on_bar(bar, ctx)
                 return [] if out and out[0].stop_loss and abs(bar.close - ctx.bars_today[0].open) < 1.5 else out
         for idea in (FirstHour, Percent, Points):
-            assert not room.reads_price_level(idea, bars, room.exam_settings(repo_settings()), CAL, YARD_RULES), idea.__name__
+            assert not room.reads_price_level(idea, autumn, room.exam_settings(repo_settings()), CAL, YARD_RULES), idea.__name__
 
-    def test_a_remembered_price_level_is_caught_even_when_hidden_in_arithmetic(self, bars):
-        middle = sorted(b.close for b in bars)[len(bars) // 2] / 1000
+    def test_a_remembered_price_level_is_caught_even_when_hidden_in_arithmetic(self, autumn):
+        middle = sorted(b.close for b in autumn)[len(autumn) // 2] / 1000
 
         class Level(FirstHour):
             def on_bar(self, bar, ctx):
                 out = super().on_bar(bar, ctx)
                 return [] if out and out[0].stop_loss and bar.close * 0.001 > middle else out
-        assert room.reads_price_level(Level, bars, room.exam_settings(repo_settings()), CAL, YARD_RULES)
+        assert room.reads_price_level(Level, autumn, room.exam_settings(repo_settings()), CAL, YARD_RULES)
 
 
 YARD_PARTS = (date(2025, 11, 3), date(2025, 12, 31)), (date(2026, 3, 25), date(2026, 5, 29))
@@ -203,7 +204,7 @@ YARD_PARTS = (date(2025, 11, 3), date(2025, 12, 31)), (date(2026, 3, 25), date(2
 @pytest.fixture(scope="module")
 def yard_store(tmp_path_factory):
     root = tmp_path_factory.mktemp("san_tap")
-    fake.write_store(root, sessions(date(2025, 11, 3), date(2026, 5, 29)), CAL, seed=5, trend=1.0)          # có cả OOS-A
+    fake.write_store(root, sessions(date(2025, 11, 3), date(2026, 5, 29)), seed=5, trend=1.0)          # có cả OOS-A
     return root
 
 

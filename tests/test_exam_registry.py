@@ -230,6 +230,12 @@ class TestReadyToRun:
         _write(root, "core/lạ.py", "x = 1\n")
         assert any("chưa commit" in p for p in G.obstacles(root, "001"))
 
+    def test_the_registration_itself_must_be_committed(self, root):
+        """Bản chấm lấy từ commit: hồ sơ chưa commit thì máy chấm không thấy, mà lúc đó khoá đã đẩy rồi."""
+        _approved(root)
+        _write(root, f"{G.IDEAS}/002.json", "{}")
+        assert any("002.json" in p for p in G.obstacles(root, "001"))
+
     def test_a_stray_untracked_file_outside_the_code_folders_is_fine(self, root):
         _approved(root)
         _write(root, "ghi chú.txt", "x")

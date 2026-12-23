@@ -86,7 +86,7 @@
 "2024-09-03": Quốc khánh (ngày liền kề)
 
 # ---- 2025: theo thông báo HNX qua báo chí (nhandan.vn, thitruongtaichinhtiente.vn, thuvienphapluat.vn) —
-# CHƯA kiểm chéo bằng dữ liệu (dữ liệu ngày VN30 của connector chỉ có từ 10/11/2025). Dùng cho backtest dữ liệu 2025.
+# Kiểm chéo 23/12/2026 với các ngày có nến 1 phút Entrade: khớp cả 12 ngày. Dùng cho backtest dữ liệu 2025.
 "2025-01-01": Tết Dương lịch
 "2025-01-27": Tết Nguyên đán Ất Tỵ
 "2025-01-28": Tết Nguyên đán Ất Tỵ

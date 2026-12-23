@@ -26,6 +26,7 @@ class Rules:
     alpha: float = 0.1
     windows: tuple[date, ...] = (date(2020, 1, 1), date(2022, 1, 1))
     sessions: tuple[int, ...] = (1255, 756)   # số phiên có nến của từng cửa sổ, tới hết `last_day`
+    first_day: date = date(2019, 10, 1)       # nạp nến từ đây để đủ lịch sử và ADR10; trước 2020 không chấm
     last_day: date = date(2025, 7, 21)
     fixed_fee_points: float = 0.0625          # phí cố định mỗi chiều, điểm/HĐ (0,125 một lượt)
     tax_rate: float = 9.24e-5                 # thuế mỗi chiều = 9,24e-5 × giá, điểm/HĐ
