@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        part: ["test_exam", "not test_exam"]      # phòng thi chiếm hơn nửa thời gian, nhất là trên Windows
+        part: ["test_exam_run", "test_exam and not test_exam_run", "not test_exam"]      # phòng thi chiếm phần lớn thời gian, nhất là trên Windows
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

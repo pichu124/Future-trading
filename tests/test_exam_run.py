@@ -41,12 +41,12 @@ IDEAS = {
 NEW = IDEA.replace(_SIDE, _SIDE + "        side = side * 1\n")                                              # luật khác, chưa có trong sổ
 
 
-def git(root, *args):
+def git(root, *args, ok=True):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k == "GIT_COMMITTER_DATE"}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@x",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@x")
     r = subprocess.run(["git", "-C", str(root), *map(str, args)], capture_output=True, encoding="utf-8", env=env)
-    assert r.returncode == 0, r.stderr
+    assert (r.returncode == 0) is ok, r.stderr
     return r.stdout.strip()
 
 
@@ -908,7 +908,7 @@ class TestCommandLine:
         edit(root / "research/log.md", "# Nhật ký", "# Nhật ký mới")
         commit(root)
         for what, *how in (("rebase",), ("rebase", "--apply"), ("merge",), ("cherry-pick",)):
-            assert lock.git(root, what, *how, "khac")[0] != 0
+            git(root, what, *how, "khac", ok=False)              # có khai tên: thiếu tên thì git không chịu bắt đầu, nên không có gì dở
             assert self.go(w, *args) == 1
             err = capfd.readouterr().err
             assert f"đang {what} dở" in err and f"git {what} --continue" in err and f"git {what} --abort" in err

@@ -54,8 +54,9 @@
 - Đi trọn đường trên kho nến giả cỡ thật (1.341 phiên thi có đủ tật): đăng ký ~3 phút, cả lượt thi ~14 phút, chạy lại ra đúng chữ cũ.
 - **Chưa làm và chưa mở gì:** chưa chấm ý nào, chưa đọc nến phòng thi, `n_trials` giữ 15. Đăng ký còn bị chặn tới khi kiểm toán chi phí lần 2 điền
   `exam.fill_cost` và `exam.stop_fill`.
-- Test: `tests/test_exam_*.py`, `tests/test_fence*.py`, `tests/test_stop_depth.py`, `tests/test_import_entrade_1m.py`; cả bộ chạy được trên Python 3.11, 3.12, 3.13. CI
-  chia hai phần chạy song song (test phòng thi / phần còn lại) trên Linux và Windows, giới hạn 20 phút.
+- Test: `tests/test_exam_*.py`, `tests/test_fence*.py`, `tests/test_stop_depth.py`, `tests/test_import_entrade_1m.py`; cả bộ chạy được trên Python 3.11, 3.12, 3.13.
+  Test phòng thi xanh với git 2.35, 2.39, 2.43, 2.56, kể cả khi máy không khai tên người dùng git hoặc có cấu hình git lạ. CI chia ba phần chạy song song
+  (`test_exam_run.py` / test phòng thi khác / phần còn lại) trên Linux và Windows, giới hạn 20 phút.
 - `scripts/import_entrade_1m.py` hỏi lại tháng nào file rỗng hoặc hỏng, và tháng tải khi chưa hết tháng; nguồn vẫn rỗng thì giữ nguyên file cũ.
 - Ý không thi được ở đây: ý theo ngày trong tháng, theo tháng, theo tuần đáo hạn; ý cần khối lượng, basis hay chỉ số VN30. Bảy chiến lược có sẵn muốn thi phải chép
   sang một file riêng, số đặt ngay trong file (nay chúng đọc số từ `settings.yaml`).
