@@ -186,6 +186,7 @@ Tắt máy, mất điện hay Ctrl+C lúc nào cũng được: gõ lại đúng 
 | `có bản khác của ý …, mà bản ở đây chưa biết` | hai nơi cùng dùng một số mà chưa thấy bản của nhau, hoặc bản kia được duyệt sau lúc đăng ký bản ở đây | chọn một bản; ở nhánh của bản đó đăng ký lại (miễn phí) rồi duyệt. Hai ý khác nhau thì một ý đổi sang số chưa dùng |
 | `invalid reference` khi gõ `git switch` | thư mục trên máy này chỉ theo dõi một nhánh | `git remote set-branches origin "*"`, `git fetch`, rồi gõ lại |
 | `Need to specify how to reconcile divergent branches` | máy này và GitHub cùng có commit mới, mà gõ `git pull` trơn | `git pull --rebase`, rồi `git push` |
+| `Please tell me who you are` khi gõ `git commit` | máy này chưa khai tên cho git | `git config user.name "pichu124"`, `git config user.email "pichu124@users.noreply.github.com"`, rồi commit lại. Đừng khai email thật: ai xem được repo cũng đọc được nó |
 | `git đang rebase dở`, `git đang merge dở` | lần `git pull` trước bị xung đột, chưa làm xong | nhờ AI gỡ, hoặc gõ lệnh `--abort` nó nêu để quay về như trước khi `git pull` |
 | `commit hiện tại chưa có trên GitHub` | máy này có commit chưa đẩy | gõ lệnh `git push` nó nêu; bị từ chối thì `git pull --rebase`, rồi `git push` |
 | `chưa đối chiếu với bản kê trên máy này` | chưa chạy `bars check`, hoặc kho nến đổi từ lần chạy trước | `python -m backtest.exam bars check` rồi gõ lại |
