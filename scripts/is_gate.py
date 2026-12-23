@@ -92,7 +92,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = ap.parse_args(argv)
     mod, _, cls = args.strategy.partition(":")
     strat = getattr(importlib.import_module(mod), cls)
-    bars, skipped = load_bars_parquet(args.bars)
+    try:
+        bars, skipped = load_bars_parquet(args.bars)
+    except ValueError as exc:
+        print(f"❌ {exc}")
+        return 2
     bars = cut_until(bars, UNTIL)
     rob = run_robustness(load_settings(), strat.from_settings, bars, SPLIT, tuple(strat.ROBUSTNESS_PARAMS),
                          folds=4, n_trials=count_logged_trials())

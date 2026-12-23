@@ -19,12 +19,15 @@ Dữ liệu bar (không có bid/ask) ⇒ tick GIẢ, theo hướng bi quan:
   tại chính cực trị (giả định xấu nhất) dù độ trễ dài; LO chờ chỉ khớp khi cực trị xuyên qua giá LO;
 - thời điểm trong bar: O +1s, cực trị +15s và +30s (lặp sau thời gian giữ), C +59s; khối lượng sổ
   lệnh coi như vô hạn. Báo cáo luôn ghi rõ là "tick giả".
+- `BacktestEngine(..., stop_depth=d)`: stop khớp ở giá stop + d × (quãng từ stop tới cực trị nến), 0 = đúng giá stop, 1 =
+  cực trị; nến MỞ đã vượt stop ⇒ khớp ở giá mở. Trần lỗ ngày cũng vậy. Mặc định None = khớp ở cực trị như trên.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
 import importlib
+import math
 import sys
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -33,15 +36,16 @@ from typing import Callable, Iterable, Iterator, Optional, Sequence, Union
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from backtest import fence  # noqa: E402
 from backtest.report import TradeBook, TradeRecord  # noqa: E402
 from backtest.validation import bar_high_first  # noqa: E402
 from brokers.paper import PaperBroker, PaperConfig  # noqa: E402
 from core.calendar import TradingCalendar  # noqa: E402
 from core.clock import FakeClock, MarketClock  # noqa: E402
 from core.execution import ExecEvent, ExecutionManager  # noqa: E402
-from core.models import AccountState, Bar, Fill, Order, Signal, SignalAction, Tick  # noqa: E402
+from core.models import AccountState, Bar, Fill, Order, OrderType, Signal, SignalAction, Tick  # noqa: E402
 from core.settings import MissingSetting, Settings, load_settings  # noqa: E402
-from risk.risk_manager import Rejected, RiskManager  # noqa: E402
+from risk.risk_manager import Rejected, RiskLimits, RiskManager  # noqa: E402
 from core.continuous import HistoryBuilder, check_gap_minutes  # noqa: E402
 from strategy.base import Strategy, StrategyContext, history_days  # noqa: E402
 
@@ -122,6 +126,35 @@ def synthetic_ticks(bar: Bar, net_qty: int, tick_size: float, spread_ticks: int,
     return out
 
 
+def pause_at_stops(path: list[Tick], marks_now: Callable[[], list[tuple[float, int]]], depth: float,
+                   hold_s: float) -> Iterator[Tick]:
+    """Đường giả DỪNG ở mức làm stop kích hoạt: một tick ở đúng mức, `hold_s` giây sau một tick sâu thêm `depth` × quãng
+    còn lại tới nút kế (cực trị) ⇒ lệnh khớp ở đó, không ở cực trị.
+
+    `marks_now()` → [(giá `last` làm kích hoạt, chiều đi −1/+1)]. Engine xử lý xong từng tick rồi mới kéo tick kế ⇒ thấy cả
+    stop vừa đặt sau lệnh vào ở giá mở. Nến MỞ đã vượt mức ⇒ lặp giá mở: khớp ở đó, không chờ cực trị gần giá mở (có thể
+    là cực trị CÓ LỢI). Mức đọc cả TRƯỚC tick mở: chạm trần lỗ ngày thì risk khoá ngày ngay ở tick đó, mức biến mất.
+    """
+    def at(t: Tick, px: float, ts: datetime) -> Tick:
+        d = px - t.last
+        return replace(t, ts=ts, last=round(px, 6), bid=round(t.bid + d, 6), ask=round(t.ask + d, 6))
+    hold, prev, before = timedelta(seconds=hold_s), None, marks_now()
+    for i, t in enumerate(path):
+        if prev is not None:
+            way = 1 if t.last > prev.last else -1
+            hit = [m for m, d in marks_now() if d == way and (m - prev.last) * way > 0 and (t.last - m) * way > 0]
+            if hit:
+                m = min(hit, key=lambda v: v * way)                        # mức gặp trước
+                ts = prev.ts + (t.ts - prev.ts) / 3
+                yield at(t, m, ts)
+                yield at(t, m + depth * (t.last - m), ts + min(hold, (t.ts - ts) / 2))
+        yield t
+        if i == 0 and any((t.last - m) * d >= 0 for m, d in before + marks_now()):
+            t = at(t, t.last, t.ts + min(hold, (path[1].ts - t.ts) / 2))
+            yield t
+        prev = t
+
+
 BAR_COLUMNS = ("symbol", "start", "open", "high", "low", "close")
 
 
@@ -138,7 +171,7 @@ def _bar_files(path: Union[str, Path, Sequence[Union[str, Path]]]) -> list[Path]
 
 
 def load_bars_parquet(path: Union[str, Path, Sequence[Union[str, Path]]],
-                      stats: Optional[dict] = None) -> tuple[list[Bar], int]:
+                      stats: Optional[dict] = None, *, purpose: str = "research") -> tuple[list[Bar], int]:
     """Đọc bar 1 phút (schema `import_dashboard_bars.py` / `download_history.py`). Trả (bars, số dòng hỏng bị bỏ).
 
     Nhận file, thư mục (đọc ĐỆ QUY, mỗi hợp đồng một thư mục con) hoặc danh sách các thứ đó. Bar trùng
@@ -147,7 +180,7 @@ def load_bars_parquet(path: Union[str, Path, Sequence[Union[str, Path]]],
     """
     import pandas as pd
 
-    files = _bar_files(path)
+    files = fence.readable(_bar_files(path), purpose, str(path), stats)       # theo TÊN, trước khi mở file
     best: dict[tuple[str, datetime], Bar] = {}
     skipped = dups = conflicts = 0
     for f in files:
@@ -160,6 +193,7 @@ def load_bars_parquet(path: Union[str, Path, Sequence[Union[str, Path]]],
         reliable = df["volume_reliable"] if "volume_reliable" in df else [False] * len(df)
         interval = df["interval_s"] if "interval_s" in df else [60] * len(df)
         volume = df["volume"] if "volume" in df else [0] * len(df)
+        fence.check(pd.to_datetime(df["start"], errors="coerce").dropna().dt.date.unique(), purpose, str(f))   # theo NỘI DUNG
         for row, rel, iv, vol in zip(df.itertuples(index=False), reliable, interval, volume):
             try:
                 b = Bar(str(row.symbol), pd.Timestamp(row.start).to_pydatetime(),
@@ -205,8 +239,16 @@ class BacktestResult:
 
 class BacktestEngine:
     def __init__(self, settings: Settings, strategy: Strategy,
-                 calendar: Optional[TradingCalendar] = None, trading_contract_only: bool = True):
+                 calendar: Optional[TradingCalendar] = None, trading_contract_only: bool = True,
+                 daily_loss_points: Optional[Callable[[date], Optional[float]]] = None,
+                 stop_depth: Optional[float] = None):
+        """`daily_loss_points(ngày)`: giới hạn lỗ ngày riêng cho phiên đó (phòng thi co theo ADR10); None ⇒ số trong settings.
+        `stop_depth`: giá khớp của stop trong run_bars (xem docstring module); None ⇒ ở cực trị nến."""
+        if stop_depth is not None and not 0 <= stop_depth <= 1:
+            raise ValueError("stop_depth phải là None (khớp ở cực trị nến) hoặc số từ 0 tới 1")
+        self.stop_depth = stop_depth
         self.settings = settings
+        self.daily_loss_points = daily_loss_points or (lambda d: None)
         self.strategy = strategy
         self.calendar = calendar or TradingCalendar.default()
         self.trading_contract_only = trading_contract_only
@@ -240,6 +282,7 @@ class BacktestEngine:
         clock = FakeClock(datetime(2000, 1, 3))
         mclock = MarketClock.from_settings(self.settings, clock=clock, calendar=self.calendar)
         risk = RiskManager.from_settings(self.settings, mclock, kill_file=None)
+        base_limits = risk.limits
         state = AccountState()
         broker = PaperBroker(self.paper_config, clock, name=risk.limits.primary_broker, session=mclock)
         execu = ExecutionManager(broker, risk, state, clock, self.paper_config.tick_size)
@@ -300,9 +343,14 @@ class BacktestEngine:
                         raise ValueError("run_bars chỉ nhận Bar")
                     # chiều bất lợi tính theo vị thế lúc bar bắt đầu + lệnh vào đang chờ
                     # (lệnh đặt cuối bar trước sẽ khớp ngay ở tick mở của bar này)
-                    yield from synthetic_ticks(ev, _exposure(state, ev.symbol),
-                                               self.paper_config.tick_size, self.spread_ticks,
-                                               hold_s=self._hold_s)
+                    path = synthetic_ticks(ev, _exposure(state, ev.symbol),
+                                           self.paper_config.tick_size, self.spread_ticks,
+                                           hold_s=self._hold_s)
+                    if self.stop_depth is not None:
+                        half = path[0].ask - path[0].last
+                        path = pause_at_stops(path, lambda sym=ev.symbol, h=half: self._trigger_marks(state, risk, sym, h),
+                                              self.stop_depth, self._hold_s)
+                    yield from path
                 yield ev
 
         async def step() -> None:
@@ -333,6 +381,7 @@ class BacktestEngine:
                     if history is not None:
                         close_day(state.trading_day)
                 risk.new_day(state, ts.date())
+                risk.limits = self._limits_of(ts.date(), base_limits)
                 bars_today.clear()
                 history_view.clear()
                 quality["days"] += 1
@@ -384,6 +433,25 @@ class BacktestEngine:
             open_orders_at_end=await broker.open_orders(), data_quality=quality,
             assumptions=self._assumptions(synthetic))
 
+    def _limits_of(self, d: date, base: RiskLimits) -> RiskLimits:
+        x = self.daily_loss_points(d)
+        if x is None:
+            return base
+        if not (math.isfinite(x) and x > 0):
+            raise ValueError(f"{d}: giới hạn lỗ ngày phải là số dương hữu hạn")
+        return replace(base, max_daily_loss_points=float(x))
+
+    def _trigger_marks(self, state: AccountState, risk: RiskManager, symbol: str, half: float) -> list[tuple[float, int]]:
+        """[(giá `last`, chiều đi)] làm một lệnh STOP đang chờ kích hoạt, hoặc làm lỗ ngày chạm trần (risk đóng bằng MTL)."""
+        marks = [(round(o.price - o.side.sign * half, 6), o.side.sign) for o in state.working_orders.values()
+                 if o.symbol == symbol and o.order_type is OrderType.STOP]
+        net, pnl = state.net_qty(symbol), risk.daily_pnl_points(state)
+        if net and pnl is not None and not state.locked_for_day:
+            tick = self.paper_config.tick_size
+            px = (state.last_prices[symbol] - (risk.limits.max_daily_loss_points + pnl) / net) / tick
+            marks.append((round((math.floor(px + 1e-6) if net > 0 else math.ceil(px - 1e-6)) * tick, 6), -1 if net > 0 else 1))
+        return marks
+
     @staticmethod
     def _end_day(state: AccountState, warnings: list[str]) -> None:
         for p in state.positions.values():
@@ -432,6 +500,8 @@ class BacktestEngine:
         }
         if synthetic:
             out["synthetic_spread_ticks"] = self.spread_ticks
+            if self.stop_depth is not None:
+                out["stop_depth"] = self.stop_depth
         if self.history_days:
             out["history"] = (f"{self.history_days} phiên trước, back-adjust cộng điểm tại thời điểm (chênh lệch = "
                               f"trung vị {self.gap_minutes} phút chung cuối của ngày trước roll, không dùng roll "
@@ -544,6 +614,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     load_stats: dict = {}
     skipped = n_fake_quotes = 0
+    try:
+        fence.check([date.fromisoformat(x) for x in (args.date_from, args.date_to) if x], what="--from/--to")
+    except ValueError as exc:
+        print(f"❌ {exc}")
+        return 2
 
     def in_range(d: date) -> bool:
         return (not args.date_from or d >= date.fromisoformat(args.date_from)) and \
@@ -561,7 +636,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             date_to=date.fromisoformat(args.date_to) if args.date_to else None)))
         n_fake_quotes = store.fake_quotes()
     else:
-        bars, skipped = load_bars_parquet(args.bars, stats=load_stats)
+        try:
+            bars, skipped = load_bars_parquet(args.bars, stats=load_stats)
+        except ValueError as exc:
+            print(f"❌ {exc}")
+            return 2
         res = engine.run_bars([b for b in bars if in_range(b.start.date())])
     rep = build_report(res, split_date=date.fromisoformat(args.split) if args.split else None,
                        n_trials=args.n_trials, title=args.strategy, initial_capital_vnd=capital)
@@ -574,6 +653,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if load_stats.get("duplicates"):
         rep["warnings"].append(f"{load_stats['duplicates']} bar trùng giữa các nguồn ({load_stats['conflicts']} "
                                "bản khác giá OHLC) — giữ bản có volume tin được")
+    if load_stats.get("sealed"):
+        rep["warnings"].append(f"Hàng rào ngày: không mở {load_stats['sealed']}")
     write_html(rep, Path(args.out))
     m = rep["sections"]["all"]["metrics"]
     print(f"{m['n_trades']} lệnh, P&L sau phí {m['total_pnl_vnd']:,.0f} VNĐ → {args.out}")

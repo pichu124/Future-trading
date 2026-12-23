@@ -540,6 +540,14 @@ def test_collect_with_reference_reports_missing_reference_days(session_cfg, cal)
     assert info["ref_missing_days"] == [d2] and info["ref_days"] == 1
 
 
+def test_index_coverage_counts_the_measured_window_only(session_cfg, cal):
+    """Luật #12: thiếu chỉ số > 10 % số ngày CỦA CỬA SỔ ⇒ KHÔNG ĐO ĐƯỢC. Phiên nạp thêm phía trước chỉ để làm lịch sử, không tính."""
+    d1, d2 = DAY, DAY + timedelta(days=1)
+    bars = flat_day(d1, 20, SYM, start="09:10") + flat_day(d2, 20, SYM, start="09:10")
+    _, info = collect(cfg(session_cfg), ref_fn, bars, horizon=1, calendar=cal, date_from=d2, ref_bars=idx_bars(d2, 40, start="09:00"))
+    assert (info["days"], info["ref_window_days"], info["ref_days"], info["ref_missing_days"]) == (2, 1, 1, [])
+
+
 def test_cli_reference_bars(tmp_path, capsys):
     from core.settings import load_settings
     mclock = MarketClock.from_settings(load_settings(), clock=FakeClock(datetime(2000, 1, 3)))

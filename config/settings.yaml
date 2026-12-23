@@ -58,6 +58,9 @@ fees:
   # ⇒ ≈ 9,24đ × giá. Ước lượng cố định ở giá ~1.850 điểm (giá 1.700 ⇒ ~15.700đ, 2.000 ⇒ ~18.500đ).
   # Cập nhật khi giá đi xa mức này hoặc tỷ lệ ký quỹ đổi.
   tax_vnd_per_contract: 17100
+  # Thuế theo GIÁ KHỚP (đ/HĐ/chiều cho mỗi điểm giá, ≈ 9,24), cộng thêm vào số cố định ở trên. 0 = tắt. Chỉ phòng thi bật (và đặt số
+  # cố định về 0), vì giá các năm 2018–2025 thấp hơn hẳn 1.850 nên số cố định tính dư.
+  tax_vnd_per_point: 0
 
 backtest:
   slippage_ticks: 1                     # trượt giá tối thiểu mỗi lần khớp
@@ -65,6 +68,14 @@ backtest:
   # Dữ liệu không có bid/ask (bar, hoặc khớp lệnh tải từ DNSE): bid/ask giả = giá ∓ max(1, ⌈N/2⌉) bước
   # (cả mua lẫn bán chịu nửa spread; N = 0 ⇒ bid = ask = giá). Đo lại spread thật khi có dữ liệu recorder.
   synthetic_spread_ticks: 1
+
+# Phòng thi (CLAUDE.md mục 6b): hai lựa chọn chốt SAU kiểm toán chi phí lần 2, TRƯỚC ý thi đầu tiên. null ⇒ phòng thi từ chối chạy.
+exam:
+  # measured: cận trên kiểm toán ≤ 0,1 điểm/chiều ⇒ spread giả 0 + trượt 1 bước, ý phải có ≥ 0,56 lệnh/phiên;
+  # assumed: không đạt ⇒ giữ spread giả 1 + trượt 1 bước, ý phải có ≥ 0,87 lệnh/phiên.
+  fill_cost: null
+  # Giá khớp stop trên nến: 0 = đúng giá stop, 1 = cực trị nến (số ở giữa = phần quãng đường từ stop tới cực trị).
+  stop_fill: null
 
 # Paper broker (dùng chung cho backtest và paper trading). Độ trễ từ lúc gửi lệnh tới lúc lệnh
 # có thể khớp. KIỂM TRA LẠI bằng đo thực tế round-trip tới DNSE khi có API key.

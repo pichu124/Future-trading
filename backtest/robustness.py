@@ -374,7 +374,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"❌ {exc}")
             return 2
     else:
-        data, skipped = load_bars_parquet(args.bars)
+        try:
+            data, skipped = load_bars_parquet(args.bars)
+        except ValueError as exc:
+            print(f"❌ {exc}")
+            return 2
         data = cut_until(data, date.fromisoformat(args.until) if args.until else None)
         if args.until:
             print(f"Nạp nến tới hết {args.until}: {len(data)} nến (bỏ mọi nến sau mốc)")

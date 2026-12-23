@@ -449,3 +449,39 @@ class TestGolive14:
         ot = res.open_trades[0]
         assert ot.fees_vnd == pytest.approx(2 * FEE)                          # phí vào + ƯỚC phí đóng
         assert any("còn mở cuối dữ liệu" in w for w in rep["warnings"])
+
+
+# --------------------------------------------- giới hạn lỗ ngày theo từng phiên ----
+
+class TestDailyLossPerDay:
+    """Phòng thi co giới hạn lỗ ngày theo ADR10 (research/log.md 23/12/2026); mặc định vẫn là con số trong settings."""
+
+    PLAN = {"10:00": ("long", 1300.0)}
+
+    def _bars(self, day):                                            # vào ở 10:01 giá 1350; từ 10:03 giá còn 1344
+        return flat("09:55", 8, 1350, day) + flat("10:03", 30, 1344, day)
+
+    def _run(self, session_cfg, cal, daily_loss_points=None):
+        s = bt_settings(session_cfg)
+        eng = BacktestEngine(s, Script(dict(self.PLAN)), calendar=cal, daily_loss_points=daily_loss_points)
+        return eng.run_bars(self._bars(DAY) + self._bars(DAY2))
+
+    def test_each_day_uses_its_own_limit_and_the_next_day_starts_afresh(self, session_cfg, cal):
+        # lỗ ~6 điểm: chạm giới hạn 5 của ngày đầu, không chạm giới hạn 50 của ngày sau
+        res = self._run(session_cfg, cal, {DAY: 5.0, DAY2: 50.0}.get)
+        assert [t.exit_ts.date() for t in res.trades] == [DAY]
+        assert res.trades[0].exit_ts.time() < time(10, 5)
+        assert [t.entry_ts.date() for t in res.open_trades] == [DAY2]
+
+    def test_no_value_for_a_day_means_the_limit_in_settings(self, session_cfg, cal):
+        a, b = self._run(session_cfg, cal), self._run(session_cfg, cal, lambda d: None)
+        assert a.trades == b.trades and a.events == b.events
+
+    def test_default_is_unchanged(self, session_cfg, cal):
+        a, b = self._run(session_cfg, cal), self._run(session_cfg, cal, lambda d: 50.0)
+        assert a.trades == b.trades and a.fills == b.fills
+
+    @pytest.mark.parametrize("bad", [0.0, -3.0, float("nan"), float("inf")])
+    def test_a_limit_that_is_not_a_positive_number_is_refused(self, session_cfg, cal, bad):
+        with pytest.raises(ValueError, match="giới hạn lỗ ngày"):
+            self._run(session_cfg, cal, lambda d: bad)

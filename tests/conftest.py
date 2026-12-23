@@ -39,3 +39,12 @@ def session_cfg() -> dict:
 def _no_repo_logs(monkeypatch):
     """`live.runner.main()` cài log JSONL vào logs/ của repo — test không được ghi vào đó."""
     monkeypatch.setattr("live.runner.setup_logging", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
+def _fence_open_for_fake_data(request, monkeypatch):
+    """Nến/tick GIẢ trong test cũ mang ngày bất kỳ ⇒ mở hàng rào ngày cho mục đích mặc định. Test của chính hàng rào giữ nguyên."""
+    if not request.module.__name__.rpartition(".")[2].startswith(("test_fence", "test_exam")):
+        from backtest import fence
+        every = frozenset({fence.EXAM, fence.YARD, fence.OOS_A, fence.RESERVED, fence.NEW})
+        monkeypatch.setitem(fence.READERS, "research", every)

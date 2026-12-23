@@ -1,6 +1,6 @@
 # Bộ công cụ "AI tự học" cho bot VN30F — làm được gì, xây thế nào (23/12/2026)
 
-**ĐỀ XUẤT, chưa duyệt, chưa viết code.** Không phải lần thử: `n_trials` giữ 15. Dữ liệu thật chỉ được đếm cấu trúc (số
+**ĐÃ DUYỆT 23/12/2026** (bốn chỗ sửa luật ở §8 đã ghi vào `CLAUDE.md` §6b và `research/log.md`, mục 23/12/2026; khi hai nơi khác nhau thì `research/log.md` đúng). Đang xây bước 1 ở §7. Không phải lần thử: `n_trials` giữ 15. Dữ liệu thật chỉ được đếm cấu trúc (số
 phiên, số nến, biên độ ngày), không tính lợi suất nào. Mô phỏng dùng số giả: `python research/self_learning_sim.py` (~1 phút). Hai lượt phản biện độc lập đã soát
 bản trước: một lượt chạy lại mô phỏng và đối chiếu nguồn, một lượt tìm lỗ hổng quy trình. Các chỗ họ chỉ ra đã sửa; số thêm sau đó (phần 11, 12 của
 mô phỏng) do tôi tự tính.

@@ -247,7 +247,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     from core.settings import load_settings
     settings = load_settings()
     cal, schedule = _calendar_and_schedule(settings)
-    bars, _ = load_bars_parquet(a.bars)
+    try:
+        bars, _ = load_bars_parquet(a.bars)
+    except ValueError as exc:
+        print(f"❌ {exc}")
+        return 2
     ranges = daily_ranges(bars, schedule, cal, int(settings.get("contract.roll_days_before_expiry", 1)))
     try:
         cost = round_trip_cost_points(settings)

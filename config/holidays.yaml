@@ -7,6 +7,84 @@
 #
 # Định dạng: YYYY-MM-DD: mô tả
 
+# ---- 08/2018 → 2024 (cho phòng thi, thêm 23/12/2026). Nguồn: thông báo nghỉ của HOSE/HNX/VSD qua báo chí (riêng 03/09/2018, 15/04/2019 và
+# 29/04 → 01/05/2019 chỉ có lịch công chức + tường thuật phiên). Kiểm chéo hai chiều: không nguồn giá nào (Entrade, CafeF) có phiên vào các
+# ngày này, và mọi ngày thường còn lại đều có phiên ở ít nhất một nguồn. Danh sách KHÔNG có gì trước 08/2018.
+"2018-09-03": Quốc khánh (nghỉ bù, 02/09 là Chủ nhật)
+"2018-12-31": Tết Dương lịch 2019 — hoán đổi (làm bù thứ Bảy 05/01/2019, sở không giao dịch)
+
+"2019-01-01": Tết Dương lịch
+"2019-02-04": Tết Nguyên đán Kỷ Hợi
+"2019-02-05": Tết Nguyên đán Kỷ Hợi
+"2019-02-06": Tết Nguyên đán Kỷ Hợi
+"2019-02-07": Tết Nguyên đán Kỷ Hợi
+"2019-02-08": Tết Nguyên đán Kỷ Hợi
+"2019-04-15": Giỗ Tổ Hùng Vương (nghỉ bù, 10/3 âm lịch = CN 14/04)
+"2019-04-29": lễ 30/4 — hoán đổi (làm bù thứ Bảy 04/05, sở không giao dịch)
+"2019-04-30": Ngày Giải phóng miền Nam
+"2019-05-01": Quốc tế Lao động
+"2019-09-02": Quốc khánh
+
+"2020-01-01": Tết Dương lịch
+"2020-01-23": Tết Nguyên đán Canh Tý
+"2020-01-24": Tết Nguyên đán Canh Tý
+"2020-01-27": Tết Nguyên đán Canh Tý
+"2020-01-28": Tết Nguyên đán Canh Tý
+"2020-01-29": Tết Nguyên đán Canh Tý
+"2020-04-02": Giỗ Tổ Hùng Vương
+"2020-04-30": Ngày Giải phóng miền Nam
+"2020-05-01": Quốc tế Lao động
+"2020-09-02": Quốc khánh
+
+"2021-01-01": Tết Dương lịch
+"2021-02-10": Tết Nguyên đán Tân Sửu
+"2021-02-11": Tết Nguyên đán Tân Sửu
+"2021-02-12": Tết Nguyên đán Tân Sửu
+"2021-02-15": Tết Nguyên đán Tân Sửu (nghỉ bù)
+"2021-02-16": Tết Nguyên đán Tân Sửu (nghỉ bù)
+"2021-04-21": Giỗ Tổ Hùng Vương
+"2021-04-30": Ngày Giải phóng miền Nam
+"2021-05-03": Quốc tế Lao động (nghỉ bù, 01/05 là thứ Bảy)
+"2021-09-02": Quốc khánh
+"2021-09-03": Quốc khánh (ngày liền kề)
+
+"2022-01-03": Tết Dương lịch (nghỉ bù, 01/01 là thứ Bảy)
+"2022-01-31": Tết Nguyên đán Nhâm Dần
+"2022-02-01": Tết Nguyên đán Nhâm Dần
+"2022-02-02": Tết Nguyên đán Nhâm Dần
+"2022-02-03": Tết Nguyên đán Nhâm Dần
+"2022-02-04": Tết Nguyên đán Nhâm Dần
+"2022-04-11": Giỗ Tổ Hùng Vương (nghỉ bù, 10/3 âm lịch = CN 10/04)
+"2022-05-02": lễ 30/4 (nghỉ bù, 30/04 là thứ Bảy)
+"2022-05-03": lễ 1/5 (nghỉ bù, 01/05 là Chủ nhật)
+"2022-09-01": Quốc khánh (ngày liền kề)
+"2022-09-02": Quốc khánh
+
+"2023-01-02": Tết Dương lịch (nghỉ bù, 01/01 là Chủ nhật)
+"2023-01-20": Tết Nguyên đán Quý Mão
+"2023-01-23": Tết Nguyên đán Quý Mão
+"2023-01-24": Tết Nguyên đán Quý Mão
+"2023-01-25": Tết Nguyên đán Quý Mão
+"2023-01-26": Tết Nguyên đán Quý Mão
+"2023-05-01": Quốc tế Lao động
+"2023-05-02": nghỉ bù Giỗ Tổ (10/3 âm lịch = thứ Bảy 29/04)
+"2023-05-03": nghỉ bù 30/4 (Chủ nhật)
+"2023-09-01": Quốc khánh (ngày liền kề)
+"2023-09-04": Quốc khánh (nghỉ bù, 02/09 là thứ Bảy)
+
+"2024-01-01": Tết Dương lịch
+"2024-02-08": Tết Nguyên đán Giáp Thìn
+"2024-02-09": Tết Nguyên đán Giáp Thìn
+"2024-02-12": Tết Nguyên đán Giáp Thìn
+"2024-02-13": Tết Nguyên đán Giáp Thìn
+"2024-02-14": Tết Nguyên đán Giáp Thìn
+"2024-04-18": Giỗ Tổ Hùng Vương
+"2024-04-29": lễ 30/4 — hoán đổi (làm bù thứ Bảy 04/05, sở không giao dịch)
+"2024-04-30": Ngày Giải phóng miền Nam
+"2024-05-01": Quốc tế Lao động
+"2024-09-02": Quốc khánh
+"2024-09-03": Quốc khánh (ngày liền kề)
+
 # ---- 2025: theo thông báo HNX qua báo chí (nhandan.vn, thitruongtaichinhtiente.vn, thuvienphapluat.vn) —
 # CHƯA kiểm chéo bằng dữ liệu (dữ liệu ngày VN30 của connector chỉ có từ 10/11/2025). Dùng cho backtest dữ liệu 2025.
 "2025-01-01": Tết Dương lịch

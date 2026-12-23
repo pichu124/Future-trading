@@ -209,7 +209,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"{d}: bỏ — ngày đáo hạn (bot không giao dịch)")
             else:
                 sym = mclock.trading_contract(d)
-                df = load_day(day_dir, sym, source)
+                df = load_day(day_dir, sym, source, purpose="P1")
                 if not df.empty:
                     segs = [(datetime.combine(d, sched.continuous_am_start), datetime.combine(d, sched.lunch_start)),
                             (datetime.combine(d, sched.continuous_pm_start), datetime.combine(d, sched.atc_start))]

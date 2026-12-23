@@ -21,6 +21,7 @@ from typing import Optional, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from backtest import fence  # noqa: E402
 from backtest.validation import DEFAULT, Thresholds, daily_pvalue, still_valid  # noqa: E402
 
 CO_EDGE = "CÓ BẰNG CHỨNG EDGE"
@@ -133,6 +134,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = ap.parse_args(argv)
     try:
         windows = [parse_window(w) for w in args.window]
+        fence.check([d for lo, hi in windows for d in (lo, hi or date.today())], what="--window")
         mod, _, cls = args.strategy.partition(":")
         strat_cls = getattr(importlib.import_module(mod), cls)
     except (ValueError, ImportError, AttributeError) as exc:

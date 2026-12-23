@@ -43,7 +43,7 @@ def load_live_history(dirs: Sequence[Union[str, Path]], today: date, days: int, 
     if not existing:
         raise HistoryUnavailable(f"Không có thư mục lịch sử nào ({', '.join(str(p) for p in dirs)}) — {hint}")
     try:
-        bars, _ = load_bars_parquet(existing)
+        bars, _ = load_bars_parquet(existing, purpose="ops")
     except ValueError as exc:
         raise HistoryUnavailable(f"Đọc lịch sử lỗi: {exc} — {hint}") from exc
     wanted = set(need)

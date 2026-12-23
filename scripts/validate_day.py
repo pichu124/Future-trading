@@ -60,7 +60,7 @@ def run(day: date, settings: Settings, ref_price: Optional[float] = None,
     else:
         ref_price, ref_src = reference_price(data, primary_symbol, day, cal, session_close=sched.close)
     ref_path = reference or reference_bars_path(data, primary_symbol, day)
-    ref_bars = load_bars_parquet(ref_path)[0] if ref_path is not None and Path(ref_path).exists() else None
+    ref_bars = load_bars_parquet(ref_path, purpose="ops")[0] if ref_path is not None and Path(ref_path).exists() else None
     primary = settings.get("feeds.primary", "dnse")
     rep = validate_day(data / "raw" / day.isoformat(), segments=segments,
                        tick_size=float(settings.require("contract.tick_size_points")),
@@ -95,7 +95,7 @@ def _write_day_bars(rep: DayReport, data: Path, day: date, src: str, primary_sym
     label = src
     hist_path = history_bars_path(data, primary_symbol, day)
     if (src in rep.incomplete or not main) and hist_path.exists():
-        hist = [b for b in load_bars_parquet(hist_path)[0] if b.symbol == primary_symbol]
+        hist = [b for b in load_bars_parquet(hist_path, purpose="ops")[0] if b.symbol == primary_symbol]
         if len(hist) < len(main):            # nến sở tải giữa phiên (chưa đủ ngày) ⇒ không thay
             rep.notes.append(f"nến sở {hist_path.name} chỉ {len(hist)} nến < {len(main)} nến recorder ⇒ giữ recorder")
         elif hist:

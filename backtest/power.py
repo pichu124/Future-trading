@@ -27,6 +27,7 @@ from typing import Optional, Sequence
 
 import numpy as np
 
+from backtest import fence
 from backtest.validation import DEFAULT, monte_carlo_pvalue
 
 DU_LUC = "ĐỦ LỰC — được đăng ký"
@@ -209,6 +210,7 @@ def _run_reference(bars_paths, spec: str, until: Optional[date]) -> tuple[list[f
 
     mod, _, cls = spec.partition(":")
     strat_cls = getattr(importlib.import_module(mod), cls)
+    fence.check([until] if until else [], what="--until")
     bars, _skipped = load_bars_parquet(bars_paths)
     settings = load_settings()
     trades = BacktestEngine(settings, strat_cls.from_settings(settings)).run_bars(cut_until(bars, until)).trades

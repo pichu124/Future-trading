@@ -17,7 +17,7 @@ Quy tắc khớp (thận trọng, không tự lừa mình):
 - Tick thiếu bid (lệnh bán) hoặc ask (lệnh mua) bị bỏ qua cho lệnh đó.
 - Có `session` (MarketClock): chỉ khớp trong phiên liên tục (không mô phỏng ATO/ATC); từ chối
   đặt lệnh khi đóng cửa, MTL ngoài phiên liên tục; không huỷ/sửa trong ATO/ATC.
-- Phí mỗi lần khớp = số HĐ × `fee_vnd_per_contract` (tổng phí một chiều trong settings.fees).
+- Phí mỗi lần khớp = số HĐ × (`fee_vnd_per_contract` + `tax_vnd_per_point` × giá khớp); số sau mặc định 0.
 """
 from __future__ import annotations
 
@@ -45,6 +45,7 @@ class PaperConfig:
     latency_ms: float
     latency_jitter_ms: float = 0.0
     seed: int = 0
+    tax_vnd_per_point: float = 0.0       # thuế MỘT chiều theo giá khớp, thay cho phần thuế cố định (phòng thi)
 
     def __post_init__(self) -> None:
         if not self.tick_size > 0:
@@ -52,7 +53,7 @@ class PaperConfig:
         if isinstance(self.slippage_ticks, bool) or int(self.slippage_ticks) != self.slippage_ticks \
                 or self.slippage_ticks < 0:
             raise ValueError("slippage_ticks phải là số nguyên ≥ 0")
-        for name in ("fee_vnd_per_contract", "latency_ms", "latency_jitter_ms"):
+        for name in ("fee_vnd_per_contract", "latency_ms", "latency_jitter_ms", "tax_vnd_per_point"):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} phải ≥ 0")
 
@@ -67,6 +68,7 @@ class PaperConfig:
             latency_ms=float(s.require("paper.latency_ms")),
             latency_jitter_ms=float(s.get("paper.latency_jitter_ms", 0)),
             seed=int(s.get("paper.seed", 0)),
+            tax_vnd_per_point=float(s.get("fees.tax_vnd_per_point", 0)),
         )
 
 
@@ -243,7 +245,8 @@ class PaperBroker(BrokerAdapter):
                 w.resting, w.triggered = True, False
         self._orders[cid] = new
         fill = Fill(cid, o.symbol, o.side, qty, price, ts,
-                    fee_vnd=qty * self.config.fee_vnd_per_contract, broker=self.name)
+                    fee_vnd=qty * (self.config.fee_vnd_per_contract + self.config.tax_vnd_per_point * price),
+                    broker=self.name)
         pos = self._positions.get(o.symbol, Position(o.symbol, broker=self.name))
         self._positions[o.symbol] = pos.apply(fill)
         self._emit_fill(fill)

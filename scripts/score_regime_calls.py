@@ -31,6 +31,7 @@ from typing import Iterable, Mapping, Optional, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from backtest import fence                                   # noqa: E402
 from core import contracts                                   # noqa: E402
 from core.calendar import TradingCalendar                    # noqa: E402
 from core.clock import SessionSchedule                       # noqa: E402
@@ -456,7 +457,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"Chưa có nhận định nào trong {calls_dir}")
         return 1
     from backtest.engine import load_bars_parquet
-    bars, skipped = load_bars_parquet(args.bars)
+    try:
+        fence.check([date.fromisoformat(c["trade_date"]) for c in calls], what="Chấm nhận định sáng")
+        bars, skipped = load_bars_parquet(args.bars)
+    except ValueError as exc:
+        print(f"❌ {exc}\n   Luật 23/12/2026 chưa nhắc tới phép chấm này (đăng ký 16/11/2026): hỏi người dùng, được đồng ý thì "
+              "thêm một mục đích riêng vào backtest/fence.py")
+        return 2
     stats = day_stats(bars, schedule, calendar, int(settings.require("contract.roll_days_before_expiry")))
     print(render(score(calls, realized_labels(stats, rules), rules, calendar)))
     if skipped:

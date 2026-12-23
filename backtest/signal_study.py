@@ -36,6 +36,7 @@ from typing import Callable, Iterable, Optional, Sequence
 
 import numpy as np
 
+from backtest import fence
 from backtest.power import PowerRules, reachable
 from backtest.validation import DEFAULT, daily_pvalue, still_valid, walk_forward_consistency
 from core.models import Bar
@@ -365,11 +366,12 @@ def collect(settings, fn: SignalFn, bars: Sequence[Bar], horizon: int, calendar=
     info = {"days": len(days), "n_bars": int(res.data_quality.get("n_bars", len(probe.rows))),
             "skipped_expiry_days": len(skip), "warnings": list(res.warnings),
             "first_day": days[0] if days else None, "last_day": days[-1] if days else None,
-            "ref_days": None, "ref_missing_days": []}
+            "ref_days": None, "ref_window_days": 0, "ref_missing_days": []}
     if probe.needs_ref:
-        have = probe.ref_dates
-        info["ref_missing_days"] = [d for d in days if d not in have]
-        info["ref_days"] = len(days) - len(info["ref_missing_days"])
+        window = [d for d in days if date_from is None or d >= date_from]        # phiên làm lịch sử không tính là thiếu
+        info["ref_missing_days"] = [d for d in window if d not in probe.ref_dates]
+        info["ref_window_days"] = len(window)
+        info["ref_days"] = len(window) - len(info["ref_missing_days"])
     return obs, info
 
 
@@ -445,12 +447,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         mod, _, name = args.signal.partition(":")
         fn = getattr(importlib.import_module(mod), name)
         settings = load_settings()
-        bars, skipped = load_bars_parquet(args.bars)
+        purpose = fence.signal_purpose(args.signal, args.horizon, args.expected_sign, args.threshold, args.threshold_quantile,
+                                       date_from=args.date_from, until=args.until, today=date.today())
+        if purpose == "#12" and not (args.legacy_rules and args.n_trials == 12):
+            raise ValueError("#12 đăng ký trước 03/12/2026 ⇒ phải chạy với --legacy-rules --n-trials 12 (research/log.md)")
+        fence.check([d for d in (args.date_from, args.until) if d], purpose, "--from/--until")
+        bars, skipped = load_bars_parquet(args.bars, purpose=purpose)
         bars = cut_until(bars, args.until)
         if args.threshold is not None and args.threshold_quantile is not None:
             raise ValueError("chỉ dùng một trong --threshold và --threshold-quantile")
         n_trials = args.n_trials if args.n_trials is not None else count_logged_trials()
-        ref_bars = cut_until(load_bars_parquet(args.ref_bars)[0], args.until) if args.ref_bars else None
+        ref_bars = cut_until(load_bars_parquet(args.ref_bars, purpose=purpose)[0], args.until) if args.ref_bars else None
         obs, info = collect(settings, fn, bars, args.horizon, date_from=args.date_from, ref_bars=ref_bars)
         threshold, note = args.threshold or 0.0, ""
         if args.threshold_quantile is not None:
@@ -467,8 +474,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
           f"{info['skipped_expiry_days']} ngày đáo hạn; {skipped} dòng nến hỏng; {len(info['warnings'])} cảnh báo engine)")
     if info["ref_days"] is not None:
         miss = info["ref_missing_days"]
-        pct = 100.0 * len(miss) / info["days"] if info["days"] else 0.0
-        print(f"(chỉ số: {info['ref_days']}/{info['days']} ngày có nến; thiếu {len(miss)} ngày = {pct:.0f}%"
+        pct = 100.0 * len(miss) / info["ref_window_days"] if info["ref_window_days"] else 0.0
+        print(f"(chỉ số: {info['ref_days']}/{info['ref_window_days']} ngày có nến; thiếu {len(miss)} ngày = {pct:.0f}%"
               + (f": {', '.join(str(d) for d in miss[:10])}" if miss else "") + ")")
     if note:
         print(note)

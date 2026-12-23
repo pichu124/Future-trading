@@ -33,6 +33,8 @@ from typing import Optional, Sequence
 import numpy as np
 import pandas as pd
 
+from backtest import fence
+
 Segment = tuple[datetime, datetime]
 NS = 1_000_000_000
 DEFAULT_BUCKETS = ((time(9, 0), time(9, 15)), (time(9, 15), time(10, 0)), (time(10, 0), time(11, 0)),
@@ -54,9 +56,10 @@ def _ns(dt: datetime) -> int:
 
 
 # ------------------------------------------------------------------ dữ liệu ----
-def load_day(day_dir: Path, symbol: str, source: str) -> pd.DataFrame:
+def load_day(day_dir: Path, symbol: str, source: str, *, purpose: str = "research") -> pd.DataFrame:
     """Mọi tick đã ghi của một ngày (bản gộp + part), không trùng (`session`, `rx_seq`), một HĐ, một nguồn, theo giờ."""
     d = Path(day_dir)
+    fence.readable([d], purpose, str(d))
     files = ([d / "ticks.parquet"] if (d / "ticks.parquet").exists() else []) + sorted(d.glob("part-*.parquet"))
     if not files:
         return pd.DataFrame()
@@ -430,7 +433,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         day_dir = raw / d.isoformat()
         if cal.is_trading_day(d) and day_dir.is_dir():
             sym = mclock.trading_contract(d)
-            df = load_day(day_dir, sym, source)
+            df = load_day(day_dir, sym, source, purpose="cost")
             if not df.empty:
                 segs = [(datetime.combine(d, sched.continuous_am_start), datetime.combine(d, sched.lunch_start)),
                         (datetime.combine(d, sched.continuous_pm_start), datetime.combine(d, sched.atc_start))]

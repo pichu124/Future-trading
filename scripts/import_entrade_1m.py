@@ -15,10 +15,12 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
+import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from backtest import fence      # noqa: E402
 from scripts.import_basis_daily import ENTRADE, VN, http_json      # noqa: E402
 
 OUT = Path(__file__).resolve().parent.parent / "data" / "ext" / "entrade_1m"
@@ -69,10 +71,25 @@ def run(symbol: str, start: date, end: date, out: Path, get: Callable = http_jso
     return rep
 
 
+def count_days(symbol: str = "VN30F1M", out: Path = OUT) -> int:
+    """Số ngày có nến — chỉ đọc cột `ts`, không đọc giá."""
+    days: set[date] = set()
+    for f in sorted((Path(out) / symbol).glob("*.parquet")):
+        days |= set(pd.read_parquet(f, columns=["ts"])["ts"].dt.date)
+    return len(days)
+
+
 def load(symbol: str = "VN30F1M", out: Path = OUT) -> pd.DataFrame:
-    files = sorted((Path(out) / symbol).glob("*.parquet"))
-    parts = [pd.read_parquet(f) for f in files]
-    parts = [p for p in parts if len(p)]
+    """Nến 1 phút của sân tập (backtest/fence.py); in ra stderr đã bỏ những ngày nào. Phòng thi đọc bằng `backtest.exam.bars`."""
+    parts, days = [], set()
+    for f in sorted((Path(out) / symbol).glob("*.parquet")):
+        day = pd.read_parquet(f, columns=["ts"])["ts"].dt.date
+        days |= set(day)
+        ok = np.array([fence.allowed(d) for d in day], dtype=bool)
+        if ok.any():
+            parts.append(pd.read_parquet(f)[ok])
+    if note := fence.sealed_note(days):
+        print(f"(hàng rào ngày: không đọc {note})", file=sys.stderr)
     if not parts:
         return parse({"t": []})
     return pd.concat(parts, ignore_index=True).drop_duplicates("ts").sort_values("ts").reset_index(drop=True)
@@ -88,9 +105,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     rep = run(a.symbol, date.fromisoformat(a.start), datetime.now(VN).date(), Path(a.out), pause=a.pause)
     for (y, m), n in rep.items():
         print(f"{y}-{m:02d}: {n} ngày" + ("  ⚠️ rỗng" if n == 0 else ""))
-    df = load(a.symbol, Path(a.out))
-    print(f"{a.symbol}: {df['ts'].dt.date.nunique()} ngày có nến 1 phút" if len(df) else "❌ không có dữ liệu")
-    return 0 if len(df) else 1
+    n_days = count_days(a.symbol, Path(a.out))
+    print(f"{a.symbol}: {n_days} ngày có nến 1 phút" if n_days else "❌ không có dữ liệu")
+    return 0 if n_days else 1
 
 
 if __name__ == "__main__":

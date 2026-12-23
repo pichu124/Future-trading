@@ -4,6 +4,7 @@ Luật khớp (CLAUDE.md mục 6): mua khớp ask, bán khớp bid, cộng trư�
 lệnh chỉ khớp ở tick KẾ TIẾP (ts > lúc đặt + độ trễ), không bao giờ ở tick sinh tín hiệu.
 """
 import asyncio
+import copy
 from dataclasses import replace
 from datetime import datetime, timedelta
 from itertools import count
@@ -104,12 +105,30 @@ class TestConfig:
                       "paper": {"latency_ms": 0, "latency_jitter_ms": 0}})
         assert PaperConfig.from_settings(s).fee_vnd_per_contract == 0
 
+    def test_tax_by_price_is_off_unless_asked(self):
+        """Phòng thi chấm giá 2018–2025 nên tính thuế theo giá khớp; bot và backtest thường vẫn dùng số cố định."""
+        s = load_settings()
+        assert PaperConfig.from_settings(s).tax_vnd_per_point == 0
+        d = copy.deepcopy(s.raw)
+        d["fees"]["tax_vnd_per_point"] = 9.24
+        assert PaperConfig.from_settings(Settings(d)).tax_vnd_per_point == pytest.approx(9.24)
+
     @pytest.mark.parametrize("over", [{"tick_size": 0}, {"slippage_ticks": -1},
                                       {"fee_vnd_per_contract": -1}, {"latency_ms": -1},
-                                      {"latency_jitter_ms": -5}])
+                                      {"latency_jitter_ms": -5}, {"tax_vnd_per_point": -1}])
     def test_invalid_values(self, over):
         with pytest.raises(ValueError):
             config(**over)
+
+
+class TestFeePerFill:
+    def test_fixed_part_plus_tax_at_the_fill_price(self):
+        r = Rig(fee_vnd_per_contract=6250, tax_vnd_per_point=9.24)
+        r.place(qty=2)
+        r.tick(1, bid=1300.0, ask=1300.1)
+        (f,) = r.fills
+        assert f.price == pytest.approx(1300.2)
+        assert f.fee_vnd == pytest.approx(2 * (6250 + 9.24 * 1300.2))
 
 
 # ------------------------------------------------------------- interface ----

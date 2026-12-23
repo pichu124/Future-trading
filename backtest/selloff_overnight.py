@@ -21,7 +21,7 @@ from typing import Mapping, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-from backtest import basis_study
+from backtest import basis_study, fence
 from backtest.foreign_flow import N_TRIALS, summary
 from backtest.validation import DEFAULT, still_valid
 
@@ -150,6 +150,7 @@ def render(rep: Mapping) -> str:
 def run(basis_dir: Path = BASIS_DIR, min_dir: Path = MIN_DIR, n_trials: int = N_TRIALS,
         n_sim: int = DEFAULT.mc_sims, end: date = END) -> dict:
     from scripts.import_entrade_1m import load
+    fence.check((date(2018, 8, 13), end), what="#15 đã công bố và đóng; muốn chạy lại thì lấy commit 09/12/2026")
     f1 = pd.read_parquet(basis_dir / "VN30F1M.parquet")
     f2 = pd.read_parquet(basis_dir / "VN30F2M.parquet")
     mins = load("VN30F1M", min_dir)
@@ -178,7 +179,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not (Path(a.basis_dir) / "VN30F1M.parquet").exists() or not (Path(a.min_dir) / "VN30F1M").exists():
         print("❌ thiếu dữ liệu — chạy: python scripts/import_basis_daily.py và python scripts/import_entrade_1m.py")
         return 2
-    print(render(run(Path(a.basis_dir), Path(a.min_dir))))
+    try:
+        print(render(run(Path(a.basis_dir), Path(a.min_dir))))
+    except fence.SealedDates as exc:
+        print(f"❌ {exc}")
+        return 2
     return 0
 
 

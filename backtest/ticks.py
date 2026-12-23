@@ -18,6 +18,7 @@ from datetime import date
 from pathlib import Path
 from typing import Iterable, Iterator, Optional, Sequence, Union
 
+from backtest import fence
 from core.models import Tick
 
 PathLike = Union[str, Path]
@@ -66,9 +67,9 @@ def _collect(p: Path, out: list[Tick], keep, seen: list) -> None:
 
 
 def load_tick_files(paths: Sequence[PathLike], source: Optional[str] = None, date_from: Optional[date] = None,
-                    date_to: Optional[date] = None) -> list[Tick]:
+                    date_to: Optional[date] = None, *, purpose: str = "research") -> list[Tick]:
     def keep(d: date) -> bool:
-        return (date_from is None or d >= date_from) and (date_to is None or d <= date_to)
+        return fence.allowed(d, purpose) and (date_from is None or d >= date_from) and (date_to is None or d <= date_to)
     ticks: list[Tick] = []
     seen: list = []
     for p in paths:
@@ -77,6 +78,7 @@ def load_tick_files(paths: Sequence[PathLike], source: Optional[str] = None, dat
         raise ValueError(f"Không có file tick nào trong {', '.join(str(p) for p in paths)}")
     if date_from is not None or date_to is not None:
         ticks = [t for t in ticks if keep(t.ts.date())]
+    fence.check({t.ts.date() for t in ticks}, purpose, "tick")
     if not ticks:
         if date_from is not None or date_to is not None:
             return []
@@ -150,7 +152,7 @@ class TickStore:
     """
 
     def __init__(self, paths: Sequence[PathLike], source: Optional[str] = None, *, tick_size: float,
-                 spread_ticks: int):
+                 spread_ticks: int, purpose: str = "research"):
         _half_spread(tick_size, spread_ticks)                      # kiểm tham số sớm
         self.tick_size, self.spread_ticks, self.source = tick_size, spread_ticks, source
         entries: list[Path] = []
@@ -158,6 +160,7 @@ class TickStore:
             self._scan(Path(p), entries)
         if not entries:
             raise ValueError(f"Không có file tick nào trong {', '.join(str(p) for p in paths)}")
+        entries = fence.readable(entries, purpose, "kho tick")               # trước khi đọc cột source
         self._by_day: dict[date, list[Path]] = {}
         for e in entries:
             d = _name_date(e)
