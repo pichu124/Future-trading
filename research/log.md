@@ -1180,3 +1180,54 @@ TRƯỚC khi chạy lần thử tương ứng.
   đều có mua hoặc bán > 0 ⇒ SSI bỏ trường khi khối ngoại không giao dịch. 6 phiên "thiếu" (F2612: 21/04, 22/04, 09/06;
   F2706: 21/10, 23/10, 04/11) đều KL khớp cả phiên 3–18 HĐ ⇒ in "khối ngoại không giao dịch" kèm sai số tối đa (±40 và
   ±30 HĐ). Số vị thế KHÔNG đổi (vốn đã tính 0); chỉ không còn bị ghi là thiếu dữ liệu.
+
+## 2026-12-23 — Luật "AI đề xuất, máy chấm": sân tập + phòng thi — CÓ HIỆU LỰC (người dùng duyệt cả bốn chỗ sửa)
+
+Không phải lần thử; `n_trials` giữ **15**. Người dùng duyệt 23/12/2026 ("Duyệt và xây phòng thi") sau khi đọc tóm tắt bốn chỗ sửa ở
+`research/self_learning_design_2026-12.md` §8 (bản commit `d4e7ea8`; số và mô phỏng đứng sau các luật này nằm ở §3, §4, §9). Ghi TRƯỚC khi viết code phòng thi
+và TRƯỚC khi ý trong ngày nào đọc nến 1 phút Entrade. Chỉ áp cho chiến lược **trong ngày**; nhiều ngày vẫn theo CLAUDE.md §5b và luật cũ.
+
+**Ba ngăn dữ liệu, không trộn:**
+- **Sân tập** 22/07/2025 → 31/12/2025 và 25/03/2026 → 14/10/2026 (255 phiên, đã bị nhìn). AI thử thoải mái, máy ghi mọi lần thử. Không bao giờ là bằng chứng.
+- **Phòng thi** nến 1 phút Entrade VN30F1M 08/2018 → 21/07/2025 (1.603 phiên). Niêm phong, chỉ chương trình chấm đọc.
+- **Phiên mới** từ ngày đăng ký ý trở đi.
+- Để dành: OOS-A 01/01/2026 → 24/03/2026 niêm phong với tất cả. 15/10/2026 → 31/03/2027 chỉ cho #12, P1 (đúng lệnh và luật đã đăng ký của chúng) và kiểm
+  toán chi phí khớp lệnh (không đo lãi lỗ). Hàm đọc nến dùng cho nghiên cứu phải từ chối các ngày này.
+
+**Luật 1 — sân tập không tính là lần thử.**
+- Thử ở sân tập chỉ ghi vào sổ riêng, không ghi vào bảng của file này, không tăng `n_trials`.
+- Mỗi lần thi tính +1 `n_trials`.
+- Phòng thi thay cho bước đo tín hiệu (IS rồi OOS) của mục 27/11/2026. Ý trong ngày không phải đo tín hiệu riêng trước nữa.
+- Cổng lực của mục 27/11/2026 thay bằng một mức chung cho mọi ý, không cắt Harvey–Liu ở cổng này: **≥ 0,56 lệnh/phiên** ở sân tập. Mức này chỉ dùng khi kiểm
+  toán chi phí lần 2 cho cận trên ≤ 0,1 điểm/chiều; không đạt thì giữ giả định 0,87 điểm/lượt và đòi **≥ 0,87 lệnh/phiên**. Chốt trước ý thi đầu tiên.
+- Giá phải trả, người dùng đã biết: ý có lợi thế thật dưới +1,0 điểm/lệnh thường bị loại oan.
+
+**Luật 2 — AI được đề xuất chiến lược theo quy trình này** (CLAUDE.md §9 trước đây cấm). Quy trình: AI nghĩ và thử ở sân tập → đăng ký → **người dùng duyệt
+từng ý**, tối đa khoảng một ý mỗi tháng → máy chấm một lần → chạy thử trên phiên mới → paper → người dùng quyết tiền thật.
+- Vẫn cấm: tự chỉnh tham số theo kết quả gần đây, sửa rồi thi lại ý đã trượt, LLM ra quyết định live, tự bật chiến lược.
+- Điều kiện đăng ký: có lý do kinh tế, nguồn và ghi rõ kiểu ý; lãi ròng ở sân tập > 0; đủ số lệnh/phiên ở luật 1; kiểu lãi lỗ không làm báo động giả quá 1,5
+  lần mức định (`backtest.power.simulated_power`, lợi thế 0); code qua `detect_lookahead` trước khi khoá (trượt bước này không tốn lượt); đóng băng code + tham số.
+- Hai loại ý bỏ qua phòng thi, đi thẳng bước chạy thử: ý lấy từ nơi đã dùng dữ liệu Việt Nam 2018–2025, và ý có lý do rõ là lợi thế chỉ mới có từ 2023.
+  Chúng vẫn trừ vào quỹ.
+
+**Luật 3 — luật chấm.**
+- **Quỹ 24 ý.** Mọi lần thử mới, kể cả ngoài bộ này và kể cả nhiều ngày, đều trừ vào quỹ, để con số 15 + 24 = 39 luôn đúng. α mỗi ý = 0,1/39.
+- Khoá: đẩy tag `exam/<mã ý>` lên GitHub trước khi đọc nến. Mỗi ý chấm đúng một lần.
+- Lãi ròng từng lệnh tính bằng phí theo giá lúc đó: chi phí khớp + 0,125 điểm phí cố định + thuế 9,24 × 10⁻⁵ × giá mỗi chiều. Rồi chia cho ADR10 của ngày vào lệnh.
+- **ĐẠT** ⇔ (1) vượt α/2 (p một phía < 0,00128, lật dấu ≥ 200.000 lần, seed cố định) ở ít nhất một trong hai cửa sổ khai trước: 2020 → 21/07/2025 (1.255 phiên)
+  hoặc 2022 → 21/07/2025 (756 phiên); **và** (2) tổng lãi ròng từ 2022 dương. Ngược lại: **KHÔNG**.
+- 2018–2019 không chấm (phí ăn 4–6 % biên độ, quá khác hiện nay); chỉ làm nóng và để soi thêm một ý đã đạt.
+- Trong máy chấm, giới hạn lỗ ngày 15 điểm co theo ADR10. Giới hạn của bot live giữ nguyên 15 điểm.
+- Thay cho các điều kiện cũ "lãi sau phí ở mọi cửa sổ" và "vẫn lãi khi trượt 2 bước giá" (mục 11/11 và 12/11/2026).
+- Chạy thử trên phiên mới: nhìn lãi lỗ đúng sau 120 / 240 / 480 phiên, mỗi lần α = 0,1/3, không nhân `n_trials` như luật 1 (03/12/2026), vì ý đã chịu phép
+  chia 39 ở phòng thi. Ý bỏ qua phòng thi: 0,1/39/3 mỗi lần nhìn.
+
+**Luật 4 — ý trượt chỉ ghi KHÔNG.** Không lưu, không in con số nào cho ai, kể cả người dùng, tới khi đóng quỹ (miễn "báo cáo tối thiểu" của CLAUDE.md §6). Ý đạt: báo
+cáo chi tiết để ngoài repo, chỉ người dùng mở, không dán vào phiên AI trước khi chạy thử xong.
+
+**Giữ nguyên:** ba luật phương pháp của mục 03/12/2026 (luật 3 về `mc_sims`; luật 4 về gộp lãi lỗ theo NGÀY, |ρ₁| > 2/√n thì thêm lật khối 5 ngày và
+lấy p lớn hơn; luật 5 về kiểm định xác nhận trước live); đăng ký của #12 và P1; giới hạn rủi ro CLAUDE.md §5; mỗi lần thử mới vẫn thêm một dòng bảng ở
+đầu file này, trừ lần thử ở sân tập.
+
+**Luật dừng:** hết 24 ý, hoặc hết hai năm kể từ ý thi đầu tiên, mà không ý nào ĐẠT ⇒ dừng tìm lợi thế trong ngày trên giá VN30F1M và ghi kết luận. Chỉ mở lại khi có
+thứ mới thật: dữ liệu loại khác (≥ 500 phiên tick + sổ lệnh), sản phẩm mới, hoặc phí + thuế giảm mạnh.

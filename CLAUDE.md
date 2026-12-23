@@ -114,9 +114,24 @@ còn `null` ⇒ module nhiều ngày từ chối chạy):
   (bid/ask hoặc mở cửa ± trượt). Tính phí qua đêm mỗi ngày giữ, gap qua đêm và roll đúng ngày đáo hạn thật.
 - Bar chứa cả TP lẫn SL: dùng `backtest.validation.bar_high_first` (cực trị gần giá mở chạm trước); không quyết được ⇒ SL thắng.
 - Chia dữ liệu: in-sample / out-of-sample / walk-forward. Báo cáo cả ba.
-- Báo cáo tối thiểu: số lệnh, win rate, avg win/loss, profit factor, max drawdown, P&L **sau phí**, P&L theo giờ trong ngày và theo ngày trong tuần, cùng `validate_trades()` (p-value sign-flip, CI Sharpe bootstrap, walk-forward).
-- Mỗi khi thử thêm cấu hình tham số, tăng `n_trials` và gọi `apply_selection_penalty`; ghi lại vào `research/log.md` kèm lý do.
+- Báo cáo tối thiểu: số lệnh, win rate, avg win/loss, profit factor, max drawdown, P&L **sau phí**, P&L theo giờ trong ngày và theo ngày trong tuần, cùng `validate_trades()` (p-value sign-flip, CI Sharpe bootstrap, walk-forward). Ngoại lệ duy nhất: ý trượt phòng thi (mục 6b).
+- Mỗi khi thử thêm cấu hình tham số, tăng `n_trials` và gọi `apply_selection_penalty`; ghi lại vào `research/log.md` kèm lý do. Ngoại lệ duy nhất: lần thử ở sân tập (mục 6b).
 - Dữ liệu nhập từ vnstock-dashboard (`data/imported/`) là snapshot ~2 giây, volume không tin được: chỉ dùng để thử nhanh, **không** dùng để kết luận có edge.
+
+## 6b. Sân tập và phòng thi — AI đề xuất, máy chấm (người dùng duyệt 23/12/2026)
+
+Chỉ cho chiến lược **trong ngày**. Luật đầy đủ và con số: `research/log.md`, mục 23/12/2026. Lý do: `research/self_learning_design_2026-12.md`.
+- **Ba ngăn dữ liệu, không trộn.** Sân tập: 22/07/2025 → 31/12/2025 và 25/03 → 14/10/2026 (đã bị nhìn, **không bao giờ là bằng chứng**).
+  Phòng thi: nến 1 phút Entrade tới hết 21/07/2025, niêm phong, chỉ chương trình chấm được đọc. Phiên mới: từ ngày đăng ký ý trở đi.
+- **Ngày để dành:** 01/01 → 24/03/2026 (OOS-A) không ai đọc; 15/10/2026 → 31/03/2027 chỉ cho #12, P1 và kiểm toán chi phí. Hàm đọc nến
+  dùng cho nghiên cứu phải từ chối các ngày này.
+- Thử ở sân tập ghi vào sổ riêng, **không** tăng `n_trials`. Mỗi lần thi +1. Mọi lần thử mới, kể cả ngoài bộ này, trừ vào **quỹ 24 ý**.
+- Người dùng duyệt từng ý trước khi thi. Mỗi ý thi đúng **một** lần, α = 0,1/39, khoá bằng tag đẩy lên GitHub **trước khi** đọc nến.
+- Ý trượt chỉ được ghi một chữ **KHÔNG**: không lưu, không in con số nào cho ai, kể cả người dùng, tới khi đóng quỹ. Ý đạt: báo cáo để ngoài
+  repo, chỉ người dùng mở, không dán vào phiên AI trước khi chạy thử xong.
+- ĐẠT chưa phải là được live: còn chạy thử trên phiên mới, paper, rồi người dùng quyết (mục 7).
+- Vẫn cấm: tự chỉnh tham số theo kết quả gần đây, sửa rồi thi lại ý đã trượt, LLM ra quyết định live, tự bật chiến lược.
+- Hết 24 ý, hoặc hết hai năm kể từ ý thi đầu tiên, mà không ý nào đạt ⇒ dừng tìm lợi thế trong ngày trên giá VN30F1M.
 
 ## 7. Bảo mật
 
@@ -147,3 +162,4 @@ Các module sau được port (viết lại gọn, có test riêng) từ repo `p
 | `scripts/import_dashboard_bars.py` | đọc `data_warehouse/_live/archive/bars_*.parquet` | Cứu bar 1 phút VN30F trước khi dashboard tự xoá (30 ngày) |
 
 **Không** port: `vnstock_wss` (poll, không phải stream), engine backtest bar ngày và vòng LLM tự sinh/tự tune chiến lược của `vnstock_strategy`.
+AI được **đề xuất** chiến lược, nhưng chỉ theo quy trình mục 6b; vòng tự tune mỗi đêm vẫn cấm.
