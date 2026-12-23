@@ -142,6 +142,24 @@ class TestNoLookAhead:
         assert not rep.detected
         assert rep.n_signals_compared > 0
 
+    @pytest.mark.parametrize("cheat", [
+        lambda bar, up: {"take_profits": ((bar.close + (3 if up else 2), 1),)},
+        lambda bar, up: {"take_profits": ((bar.close + 3, 1),), "breakeven_after_first_tp": up}], ids=["take_profits", "breakeven"])
+    def test_cheating_only_through_the_exit_plan_is_detected(self, settings, cal, cheat):
+        """Hai lần chạy chỉ khác nhau ở kế hoạch chốt lời ⇒ vẫn là nhìn trước."""
+        class CheaterAtExit:
+            def __init__(self, data):
+                self.next_close = {b.start: n.close for b, n in zip(data, data[1:])}
+
+            def on_bar(self, bar, ctx):
+                if bar.start.time() != time(10, 29):
+                    return []
+                return [Signal(SignalAction.ENTER_LONG, bar.start + timedelta(minutes=1), bar.symbol, stop_loss=bar.close - 5,
+                               **cheat(bar, self.next_close[bar.start] > bar.close))]
+
+        rep = detect_lookahead(settings, CheaterAtExit, random_walk(DAY, "10:00", 60, seed=3), datetime(2026, 11, 9, 10, 30), calendar=cal)
+        assert rep.n_signals_compared == 1 and rep.detected
+
 
 def random_walk(day, start, n, seed=0, p0=1350.0) -> list[Bar]:
     rng = np.random.default_rng(seed)
@@ -297,6 +315,29 @@ class TestRiskInPipeline:
         b = run(s, cal, Momentum(), bars)
         assert [(t.entry_ts, t.pnl_vnd) for t in a.trades] == [(t.entry_ts, t.pnl_vnd) for t in b.trades]
         assert len(a.trades) > 3
+
+
+class TestOrdersDieWithTheDay:
+    """Sàn huỷ mọi lệnh chưa khớp khi hết ngày; dữ liệu đứt giữa phiên là lúc engine từng để lệnh sống sang hôm sau."""
+
+    def test_entry_left_unfilled_never_fills_the_next_day(self, settings, cal):
+        bars = [mk("10:00", 1350)] + flat("09:00", 5, day=DAY2) + flat("10:00", 5, day=DAY2)     # nến đứt ngay sau tín hiệu
+        plan = {(DAY, "10:00"): ("long", 1340.0)}
+        res = run(settings, cal, Script(plan), bars)
+        assert res.fills == [] and res.open_orders_at_end == [] and res.warnings == []
+        res = run(settings, cal, Script({**plan, (DAY2, "10:00"): ("long", 1340.0)}), bars)
+        assert res.rejections == []                                  # sổ sách của risk cũng không còn giữ lệnh cũ
+        assert [f.ts for f in res.fills] == [datetime(2026, 11, 10, 10, 1, 1)]
+
+    def test_position_cut_off_by_a_data_hole_is_still_reported_and_protected(self, settings, cal):
+        bars = flat("10:00", 4) + flat("09:00", 3, day=DAY2) + [mk("09:03", 1350, l=1339, c=1340, day=DAY2)] + \
+            flat("09:04", 3, 1340, day=DAY2)
+        res = run(settings, cal, Script({(DAY, "10:00"): ("long", 1344.0, 1360.0)}), bars)
+        assert [w for w in res.warnings if "còn vị thế" in w and str(DAY) in w]
+        (t,) = res.trades
+        assert (t.exit_reason, t.exit_ts.date()) == ("stop", DAY2)   # phiên sau đặt lại stop và chốt lời
+        assert t.exit_price == pytest.approx(1338.8)
+        assert res.open_orders_at_end == [] and [e.kind for e in res.events] == []
 
 
 # ------------------------------------------------------------------ nguồn dữ liệu ----

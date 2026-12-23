@@ -1,5 +1,26 @@
 # Tiến độ
 
+## 2026-12-23 — Máy khớp backtest nến: bỏ quyền chọn miễn phí ở giá mở, lệnh chưa khớp hết hạn theo ngày
+
+- Phản biện phòng thi: chốt lời LO đặt tại (hoặc kém) giá đang có, ngay sau khi lệnh vào khớp ở giá mở, bán được ở ĐỈNH nến khi đỉnh tới trước; khi đáy
+  tới trước thì nằm chờ và vẫn được đúng giá LO. Ý không lợi thế "lời" thêm 0,15–0,72 điểm/lệnh, dao động càng lớn càng nhiều.
+- `backtest/engine.py` `repeat_open`: lệnh vừa đặt, vừa kích hoạt hay còn trong độ trễ gặp lại GIÁ MỞ trước khi gặp cực trị, ở cả hai chế độ `stop_depth`
+  (stop hay trần lỗ ngày đã bị vượt ngay ở giá mở cũng khớp quanh đó). `brokers/paper.py`: với tick giả, LO chỉ khớp ngay khi giá SAU trượt không kém giá LO,
+  không thì nằm chờ và chỉ được đúng giá LO khi giá xuyên qua. Tick thật (paper live, backtest `--ticks`) giữ nguyên luật khớp.
+- Sang ngày mới: `PaperBroker.expire_orders()` huỷ mọi lệnh chưa khớp như sàn; vị thế còn mở vì thủng dữ liệu vẫn cảnh báo. `validation.bar_high_first`: đỉnh
+  và đáy cách giá mở bằng nhau ⇒ None dù có sai số số thực. `detect_lookahead` so mọi trường của tín hiệu (trước bỏ sót `take_profits`, dời stop về giá vốn).
+- Đo trên nến gộp từ đường giá bước ±0,1 không xu hướng (dao động phút 0,6 / 1,3 / 2,6 / 4; mức đúng −0,2 điểm/lệnh trước phí): chốt lời tại giá đóng
+  −0,055 / +0,056 / +0,276 / +0,524 → −0,200 ở cả bốn; chốt lời cách 0,1 / 0,3 / 1 / 3 điểm giữ −0,20. Bảy chiến lược cũ, 100 phiên giả ở dao động 1,3 và 100
+  phiên ở 2,6: mỗi bên chỉ đổi 2 lệnh ORB bị risk đóng ngay sau khi vào (giờ khớp ở giá mở thay vì cực trị). 5.136 lệnh với stop / chốt lời bốc ngẫu nhiên
+  (`stop_depth=0`): lệnh nào mà nến ra không chứa cả hai mức cũng khớp y như đi từng bước giá.
+- Test: `tests/test_fills_at_open.py` (64), thêm vào `test_backtest_engine.py`, `test_paper_broker.py`, `test_validation.py`; `test_stop_depth.py` đổi một con
+  số ở chế độ mặc định (stop đã bị vượt ở giá mở: 1341,8 → 1340,8, số cũ tốt hơn giá mở).
+- Rủi ro / giả định: CÒN LẠI quy tắc "cực trị gần giá mở chạm trước" (CLAUDE.md mục 6) — nến chứa cả stop lẫn chốt lời, nhất là stop gần hơn chốt lời, vẫn lời
+  thừa tới ~0,24 điểm/lệnh; người dùng quyết. Chốt nhiều phần kèm dời stop về giá vốn cũng lời thừa 0,09–0,24 điểm/HĐ (đường 4 điểm không quay lại chạm
+  stop vừa dời giữa nến); nay `max_contracts: 1` chặn kiểu này, phải xử lý trước khi nâng. Kết quả nghiên cứu cũ có thể lệch vài lệnh khi chạy lại. Độ trễ
+  paper ≥ 4 giây thì giá mở không đủ chỗ lặp (hiện 0,3–0,5 giây). Râu nến của `exam/fake.py` không đến từ một đường giá nên tự tặng ~0,06 điểm cho LO đặt ở
+  giá mở (đo ra −0,14 thay vì −0,20).
+
 ## 2026-12-23 — Đề xuất "bộ công cụ AI tự học" (chỉ tài liệu + mô phỏng số giả, CHƯA duyệt, chưa viết module nào)
 
 - `research/self_learning_design_2026-12.md`: trả lời câu "có xây được bot/AI tự học liên tục và tự đổi theo giai đoạn thị trường không". AI đề xuất và thử ở

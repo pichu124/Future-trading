@@ -231,7 +231,7 @@ def bar_high_first(open_: float, high: float, low: float) -> Optional[bool]:
         return None
     if any(math.isnan(x) for x in (o, hi, lo)) or o <= 0:
         return None
-    d_hi, d_lo = abs(hi - o), abs(lo - o)
+    d_hi, d_lo = round(abs(hi - o), 6), round(abs(lo - o), 6)      # 1000,3 / 1000,5 / 1000,1: sai số số thực không được quyết thay
     if d_hi == d_lo:
         return None
     return d_hi < d_lo

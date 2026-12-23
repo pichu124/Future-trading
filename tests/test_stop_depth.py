@@ -33,9 +33,8 @@ def test_short_stop(session_cfg, cal, depth, px):
 
 def test_bar_opens_beyond_stop_fills_at_open_not_at_better_extreme(session_cfg, cal):
     bars = [mk("10:00", 1350), mk("10:01", 1350), mk("10:02", 1341, h=1342, l=1335, c=1336)] + flat("10:03", 3, 1336)
-    px = {d: go(session_cfg, cal, bars, {"10:00": ("long", 1344.0)}, d).trades[0].exit_price for d in (None, 0, 0.2, 1)}
-    assert px[None] == pytest.approx(1341.8)                        # cách cũ: khớp ở đỉnh 1342, TỐT hơn giá mở
-    assert [px[d] for d in (0, 0.2, 1)] == pytest.approx([1340.8] * 3)
+    px = [go(session_cfg, cal, bars, {"10:00": ("long", 1344.0)}, d).trades[0].exit_price for d in (None, 0, 0.2, 1)]
+    assert px == pytest.approx([1340.8] * 4)                        # None trước 23/12/2026: 1341,8 (ở đỉnh 1342, TỐT hơn giá mở)
 
 
 def test_stop_placed_after_entry_at_same_bar_open(session_cfg, cal):
@@ -121,9 +120,9 @@ def test_uses_the_loss_limit_of_the_day(session_cfg, cal):
     assert (t.exit_reason, t.exit_price) == ("flatten", pytest.approx(1345.1))
 
 
-@pytest.mark.parametrize("depth", [0, 0.25, 1])
+@pytest.mark.parametrize("depth", [None, 0, 0.25, 1])
 def test_bar_opens_beyond_the_daily_loss_limit_fills_at_open(session_cfg, cal, depth):
-    """Risk khoá ngày ngay ở tick mở ⇒ mức lỗ ngày phải đọc TRƯỚC tick đó, nếu không lệnh đóng khớp ở cực trị gần giá mở."""
+    """Risk khoá ngày ngay ở tick mở ⇒ lệnh đóng của nó phải gặp lại giá mở, nếu không thì khớp ở cực trị gần giá mở."""
     bars = [mk("10:00", 1350), mk("10:01", 1350), mk("10:02", 1341, h=1342, l=1335, c=1336)] + flat("10:03", 3, 1336)
     t = go(session_cfg, cal, bars, {"10:00": ("long", 1330.0)}, depth, max_daily_loss_points=5).trades[0]
     assert (t.exit_reason, t.exit_price) == ("flatten", pytest.approx(1340.8))

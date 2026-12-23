@@ -11,12 +11,15 @@ Quy tắc khớp (thận trọng, không tự lừa mình):
   max(giá LO, bid − trượt) (bán). Không khớp ngay ⇒ nằm chờ; lệnh chờ chỉ khớp khi giá
   XUYÊN qua giá LO (ask < LO khi mua, bid > LO khi bán) và khớp đúng giá LO — chạm giá chưa
   chắc tới lượt trong hàng chờ.
+- Tick giả dựng từ nến (`source="synthetic"`): LO chỉ "khớp được ngay" khi giá SAU trượt không kém giá LO, kém thì nằm chờ
+  như trên. Không vậy thì LO đặt tại giá đang có vừa khỏi trả trượt vừa khỏi chờ xuyên giá. Tick thật giữ nguyên luật trên.
 - STOP (mô phỏng, xem core.models.OrderType.STOP): bán kích hoạt khi bid ≤ giá stop, mua khi
   ask ≥ giá stop (thiếu bid/ask thì dùng last). Kích hoạt ở tick T ⇒ thành MTL, khớp từ tick
   kế tiếp sau độ trễ — giá nhảy cóc thì khớp ở giá nhảy cóc.
 - Tick thiếu bid (lệnh bán) hoặc ask (lệnh mua) bị bỏ qua cho lệnh đó.
 - Có `session` (MarketClock): chỉ khớp trong phiên liên tục (không mô phỏng ATO/ATC); từ chối
   đặt lệnh khi đóng cửa, MTL ngoài phiên liên tục; không huỷ/sửa trong ATO/ATC.
+- Hết ngày sàn huỷ mọi lệnh chưa khớp: `expire_orders()`, engine backtest gọi khi sang ngày.
 - Phí mỗi lần khớp = số HĐ × (`fee_vnd_per_contract` + `tax_vnd_per_point` × giá khớp); số sau mặc định 0.
 """
 from __future__ import annotations
@@ -79,6 +82,10 @@ class _Working:
     resting: bool = False        # LO đã nằm chờ trên sổ (chỉ khớp khi giá xuyên qua)
     triggered: bool = False      # STOP đã kích hoạt ⇒ xử lý như MTL
 
+    def fresh_at(self, ts: datetime) -> bool:
+        """Chưa được xét ở tick lúc `ts`: tick không SAU lúc đặt / kích hoạt, hoặc còn trong độ trễ."""
+        return ts <= self.placed_at or ts < self.active_at
+
 
 class PaperBroker(BrokerAdapter):
     def __init__(self, config: PaperConfig, clock: Clock, name: str = "paper",
@@ -121,10 +128,17 @@ class PaperBroker(BrokerAdapter):
         return o
 
     async def cancel(self, client_order_id: str) -> Order:
-        o = self._live_order(client_order_id, "huỷ")
-        o = o.with_status(OrderStatus.CANCELLED)
-        self._orders[client_order_id] = o
-        del self._book[client_order_id]
+        self._live_order(client_order_id, "huỷ")
+        return self._remove(client_order_id)
+
+    def expire_orders(self) -> None:
+        """Hết ngày giao dịch: sàn huỷ mọi lệnh chưa khớp, kể cả lúc ATO/ATC khi người đặt không huỷ được."""
+        for cid in list(self._book):
+            self._remove(cid)
+
+    def _remove(self, cid: str) -> Order:
+        o = self._orders[cid] = self._orders[cid].with_status(OrderStatus.CANCELLED)
+        del self._book[cid]
         self._emit_order(o)
         return o
 
@@ -159,6 +173,10 @@ class PaperBroker(BrokerAdapter):
     def activation_time(self, client_order_id: str) -> datetime:
         return self._book[client_order_id].active_at
 
+    def has_fresh_orders(self, symbol: str, ts: datetime) -> bool:
+        """Còn lệnh của `symbol` chưa được xét ở tick lúc `ts` (backtest nến: engine lặp lại giá mở cho chúng)."""
+        return any(w.fresh_at(ts) and self._orders[cid].symbol == symbol for cid, w in self._book.items())
+
     # ---------------------------------------------------------------- khớp lệnh ----
 
     def on_tick(self, tick: Tick) -> None:
@@ -176,7 +194,7 @@ class PaperBroker(BrokerAdapter):
             if w is None:
                 continue
             o = self._orders[cid]
-            if o.symbol != tick.symbol or tick.ts <= w.placed_at or tick.ts < w.active_at:
+            if o.symbol != tick.symbol or w.fresh_at(tick.ts):
                 continue
             if o.order_type is OrderType.STOP and not w.triggered:
                 self._maybe_trigger(o, w, tick)
@@ -184,7 +202,7 @@ class PaperBroker(BrokerAdapter):
             quote = tick.ask if o.side is Side.BUY else tick.bid
             if quote is None or avail[o.side] <= 0:
                 continue
-            price = self._match_price(o, w, quote)
+            price = self._match_price(o, w, quote, synthetic=tick.source == "synthetic")
             if price is None:
                 continue
             qty = int(min(o.qty - o.filled_qty, avail[o.side]))
@@ -212,11 +230,13 @@ class PaperBroker(BrokerAdapter):
             w.placed_at = tick.ts                      # thành MTL: khớp từ tick kế tiếp
             w.active_at = tick.ts + self._delay()
 
-    def _match_price(self, o: Order, w: _Working, quote: float) -> Optional[float]:
+    def _match_price(self, o: Order, w: _Working, quote: float, synthetic: bool) -> Optional[float]:
         slip = self.config.slippage_ticks * self.config.tick_size * o.side.sign
         if o.order_type is OrderType.MARKET or o.order_type is OrderType.STOP:
             return self._round(quote + slip)
         limit = o.price
+        if synthetic and not w.resting:                    # sau trượt mà kém giá LO ⇒ chưa khớp được ngay, phải nằm chờ
+            w.resting = (quote + slip - limit) * o.side.sign > _EPS
         if not w.resting:
             if o.side is Side.BUY and quote <= limit + _EPS:
                 return min(limit, self._round(quote + slip))

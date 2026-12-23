@@ -52,11 +52,11 @@ class Rig:
         return run(self.broker.place(o))
 
     def tick(self, seconds: float, bid=None, ask=None, bid_qty=None, ask_qty=None, last=None,
-             symbol=SYM) -> None:
+             symbol=SYM, source="test") -> None:
         ts = T0 + timedelta(seconds=seconds)
         self.clock.set(ts)
         self.broker.on_tick(Tick(symbol, ts, last=last, bid=bid, ask=ask, bid_qty=bid_qty,
-                                 ask_qty=ask_qty, source="test"))
+                                 ask_qty=ask_qty, source=source))
 
     def status(self, cid) -> OrderStatus:
         return self.broker.get_order(cid).status
@@ -323,6 +323,24 @@ class TestLimitOrders:
         rig.tick(1, bid=1350.0, ask=1350.2)
         assert rig.fills[-1].price == pytest.approx(1349.9)
 
+    @pytest.mark.parametrize("side", [Side.BUY, Side.SELL])
+    def test_only_synthetic_ticks_make_a_limit_wait_when_slippage_passes_it(self, side):
+        """Tick dựng từ nến: giá sau trượt kém giá LO ⇒ nằm chờ tới khi giá xuyên qua. Tick thật: khớp ngay ở giá LO như trước."""
+        fills = {}
+        for source in ("dnse", "synthetic"):
+            r = Rig()
+            r.place(side, otype=OrderType.LIMIT, price=1350.0)
+            for sec, px in ((1, 1350.0), (2, 1350.0), (3, 1350.0 - side.sign)):      # chạm, chạm, xuyên qua
+                r.tick(sec, bid=px, ask=px, source=source)
+            fills[source] = [(f.ts.second, f.price) for f in r.fills]
+        assert fills == {"dnse": [(1, 1350.0)], "synthetic": [(3, 1350.0)]}
+
+    @pytest.mark.parametrize("source", ["dnse", "synthetic"])
+    def test_limit_still_reached_after_slippage_fills_at_once(self, rig, source):
+        rig.place(Side.SELL, otype=OrderType.LIMIT, price=1349.9)
+        rig.tick(1, bid=1350.0, ask=1350.0, source=source)
+        assert [f.price for f in rig.fills] == [pytest.approx(1349.9)]
+
 
 # ----------------------------------------------------------------- lệnh STOP ----
 
@@ -460,6 +478,17 @@ class TestSession:
         session_rig.clock.set(datetime(2026, 11, 9, 14, 35))
         with pytest.raises(BrokerError):
             run(session_rig.broker.cancel("ATC1"))
+
+    def test_day_end_expires_every_order_even_when_the_trader_may_not_cancel(self, session_rig):
+        session_rig.place(Side.BUY, otype=OrderType.LIMIT, price=1340.0, cid="D1")
+        session_rig.place(Side.SELL, otype=OrderType.STOP, price=1345.0, cid="D2")
+        session_rig.clock.set(datetime(2026, 11, 9, 14, 35))                       # ATC: `cancel` bị cấm
+        session_rig.broker.expire_orders()
+        assert [(o.client_order_id, o.status) for o in session_rig.updates[2:]] == \
+            [("D1", OrderStatus.CANCELLED), ("D2", OrderStatus.CANCELLED)]        # báo cho người nghe ⇒ sổ sách không giữ lệnh ma
+        assert run(session_rig.broker.open_orders()) == []
+        session_rig.broker.on_tick(Tick(SYM, datetime(2026, 11, 10, 9, 0, 1), bid=1330.0, ask=1330.2))
+        assert session_rig.fills == []
 
     def test_no_matching_outside_continuous(self, session_rig):
         """Paper không mô phỏng khớp định kỳ ATO/ATC hay nghỉ trưa."""

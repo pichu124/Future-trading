@@ -106,3 +106,12 @@ class TestBarHighFirst:
         assert v.bar_high_first(100.0, 101.0, 99.0) is None      # cách đều
         assert v.bar_high_first(float("nan"), 101.0, 99.0) is None
         assert v.bar_high_first(None, 101.0, 99.0) is None
+
+    @pytest.mark.parametrize("o, hi, lo", [(1000.3, 1000.5, 1000.1), (1000.1, 1000.3, 999.9), (1999.8, 1999.9, 1999.7)])
+    def test_equal_distances_are_undecidable_despite_float_error(self, o, hi, lo):
+        assert abs(hi - o) != abs(lo - o)                        # sai số số thực, nghiêng về cả hai phía
+        assert v.bar_high_first(o, hi, lo) is None
+
+    def test_one_tick_nearer_is_still_decidable(self):
+        assert v.bar_high_first(1000.3, 1000.4, 1000.1) is True
+        assert v.bar_high_first(1000.3, 1000.5, 1000.2) is False

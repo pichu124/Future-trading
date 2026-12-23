@@ -15,12 +15,16 @@ Dữ liệu bar (không có bid/ask) ⇒ tick GIẢ, theo hướng bi quan:
   cả mua lẫn bán đều chịu nửa spread (spread lẻ không còn cho một phía khớp đúng giá);
 - đường đi O → cực trị gần O hơn → cực trị kia → C (`validation.bar_high_first`); không quyết
   được ⇒ đi về phía BẤT LỢI cho vị thế đang giữ + lệnh vào đang chờ (SL thắng, CLAUDE.md mục 6);
+- lệnh vừa đặt hay vừa kích hoạt ở giá mở (chốt lời, stop đặt sau lệnh vào; nến MỞ đã vượt stop hoặc trần lỗ ngày) gặp lại
+  GIÁ MỞ trước khi gặp cực trị (`repeat_open`): khớp được ngay thì khớp quanh giá mở, đã trừ trượt; LO kém hơn thế thì nằm chờ;
 - mỗi cực trị phát hai tick cách nhau `độ trễ paper + 1s` (≥ 1s) ⇒ stop bị kích hoạt ở cực trị khớp
-  tại chính cực trị (giả định xấu nhất) dù độ trễ dài; LO chờ chỉ khớp khi cực trị xuyên qua giá LO;
-- thời điểm trong bar: O +1s, cực trị +15s và +30s (lặp sau thời gian giữ), C +59s; khối lượng sổ
-  lệnh coi như vô hạn. Báo cáo luôn ghi rõ là "tick giả".
+  tại chính cực trị (giả định xấu nhất) dù độ trễ dài; LO chờ chỉ khớp khi giá xuyên qua, ở đúng giá LO;
+- thời điểm trong bar: O +1s, cực trị +15s và +30s (cả ba lặp sau thời gian giữ, O chỉ khi có lệnh mới), C +59s; khối lượng
+  sổ lệnh coi như vô hạn. Báo cáo luôn ghi rõ là "tick giả".
 - `BacktestEngine(..., stop_depth=d)`: stop khớp ở giá stop + d × (quãng từ stop tới cực trị nến), 0 = đúng giá stop, 1 =
-  cực trị; nến MỞ đã vượt stop ⇒ khớp ở giá mở. Trần lỗ ngày cũng vậy. Mặc định None = khớp ở cực trị như trên.
+  cực trị. Trần lỗ ngày cũng vậy. Mặc định None = khớp ở cực trị như trên.
+
+Sang ngày mới: lệnh chưa khớp hết hiệu lực như ở sàn; vị thế còn mở vì thủng dữ liệu thì ghi vào `warnings`.
 """
 from __future__ import annotations
 
@@ -126,20 +130,34 @@ def synthetic_ticks(bar: Bar, net_qty: int, tick_size: float, spread_ticks: int,
     return out
 
 
-def pause_at_stops(path: list[Tick], marks_now: Callable[[], list[tuple[float, int]]], depth: float,
+def repeat_open(path: list[Tick], fresh: Callable[[datetime], bool], hold_s: float) -> Iterator[Tick]:
+    """Lặp lại GIÁ MỞ, mỗi `hold_s` giây, chừng nào `fresh(ts)`: còn lệnh chưa được xét ở tick lúc `ts` (chốt lời, stop vừa đặt sau lệnh vào;
+    stop, trần lỗ ngày vừa kích hoạt; lệnh còn trong độ trễ). Engine xử lý xong từng tick rồi mới kéo tick kế ⇒ thấy cả lệnh vừa đặt.
+
+    Không lặp thì tick kế của chúng đã là cực trị: LO đặt tại giá đang có bán được ở đỉnh khi đỉnh tới trước, còn khi đáy tới trước thì nằm chờ
+    và vẫn được đúng giá của nó ⇒ quyền chọn miễn phí. Độ trễ ≥ 4 giây thì không đủ chỗ trước cực trị, lệnh cuối chuỗi vẫn khớp ở cực trị.
+    """
+    t, hold = path[0], timedelta(seconds=hold_s)
+    yield t
+    while fresh(t.ts) and t.ts + hold < path[1].ts:
+        t = replace(t, ts=t.ts + hold)
+        yield t
+    yield from path[1:]
+
+
+def pause_at_stops(path: Iterable[Tick], marks_now: Callable[[], list[tuple[float, int]]], depth: float,
                    hold_s: float) -> Iterator[Tick]:
     """Đường giả DỪNG ở mức làm stop kích hoạt: một tick ở đúng mức, `hold_s` giây sau một tick sâu thêm `depth` × quãng
     còn lại tới nút kế (cực trị) ⇒ lệnh khớp ở đó, không ở cực trị.
 
-    `marks_now()` → [(giá `last` làm kích hoạt, chiều đi −1/+1)]. Engine xử lý xong từng tick rồi mới kéo tick kế ⇒ thấy cả
-    stop vừa đặt sau lệnh vào ở giá mở. Nến MỞ đã vượt mức ⇒ lặp giá mở: khớp ở đó, không chờ cực trị gần giá mở (có thể
-    là cực trị CÓ LỢI). Mức đọc cả TRƯỚC tick mở: chạm trần lỗ ngày thì risk khoá ngày ngay ở tick đó, mức biến mất.
+    `marks_now()` → [(giá `last` làm kích hoạt, chiều đi −1/+1)], đọc lại trước mỗi quãng ⇒ thấy cả stop vừa đặt ở giá mở.
+    Nến MỞ đã vượt mức thì `repeat_open` lo: khớp quanh giá mở.
     """
     def at(t: Tick, px: float, ts: datetime) -> Tick:
         d = px - t.last
         return replace(t, ts=ts, last=round(px, 6), bid=round(t.bid + d, 6), ask=round(t.ask + d, 6))
-    hold, prev, before = timedelta(seconds=hold_s), None, marks_now()
-    for i, t in enumerate(path):
+    hold, prev = timedelta(seconds=hold_s), None
+    for t in path:
         if prev is not None:
             way = 1 if t.last > prev.last else -1
             hit = [m for m, d in marks_now() if d == way and (m - prev.last) * way > 0 and (t.last - m) * way > 0]
@@ -149,9 +167,6 @@ def pause_at_stops(path: list[Tick], marks_now: Callable[[], list[tuple[float, i
                 yield at(t, m, ts)
                 yield at(t, m + depth * (t.last - m), ts + min(hold, (t.ts - ts) / 2))
         yield t
-        if i == 0 and any((t.last - m) * d >= 0 for m, d in before + marks_now()):
-            t = at(t, t.last, t.ts + min(hold, (path[1].ts - t.ts) / 2))
-            yield t
         prev = t
 
 
@@ -260,7 +275,7 @@ class BacktestEngine:
                             if self.history_days else None)
         # kiểm cấu hình NGAY (null ⇒ MissingSetting), không đợi tới lúc chạy
         self.paper_config = PaperConfig.from_settings(settings)
-        # giữ cực trị lâu hơn độ trễ tối đa của paper (golive #14)
+        # giữ giá mở và cực trị lâu hơn độ trễ tối đa của paper (golive #14)
         self._hold_s = float(int((self.paper_config.latency_ms + self.paper_config.latency_jitter_ms) // 1000) + 1)
         self.spread_ticks = int(settings.require("backtest.synthetic_spread_ticks"))
         if self.spread_ticks < 0:
@@ -346,8 +361,9 @@ class BacktestEngine:
                     path = synthetic_ticks(ev, _exposure(state, ev.symbol),
                                            self.paper_config.tick_size, self.spread_ticks,
                                            hold_s=self._hold_s)
+                    half = path[0].ask - path[0].last
+                    path = repeat_open(path, lambda ts, sym=ev.symbol: broker.has_fresh_orders(sym, ts), self._hold_s)
                     if self.stop_depth is not None:
-                        half = path[0].ask - path[0].last
                         path = pause_at_stops(path, lambda sym=ev.symbol, h=half: self._trigger_marks(state, risk, sym, h),
                                               self.stop_depth, self._hold_s)
                     yield from path
@@ -378,6 +394,7 @@ class BacktestEngine:
             if state.trading_day != ts.date():
                 if state.trading_day is not None:
                     self._end_day(state, warnings)
+                    broker.expire_orders()         # như sàn: lệnh chưa khớp không sống sang phiên sau
                     if history is not None:
                         close_day(state.trading_day)
                 risk.new_day(state, ts.date())
@@ -538,7 +555,7 @@ def _mirror_after(bars: Sequence[Bar], cut: datetime) -> list[Bar]:
 
 
 def _signal_key(ts: datetime, s: Signal) -> tuple:
-    return (ts, s.symbol, s.action.value, s.qty, s.stop_loss, s.take_profit)
+    return ts, replace(s, reason="")               # mọi trường trừ lời giải thích, kể cả trường thêm vào Signal sau này
 
 
 def detect_lookahead(settings: Settings, make_strategy: Callable[[list[Bar]], Strategy],
