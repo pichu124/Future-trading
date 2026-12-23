@@ -1,31 +1,38 @@
-"""Thi một ý: kiểm → diễn tập trên nến giả → khoá trên GitHub → chấm trong tiến trình riêng → công bố một chữ.
+"""Thi một ý: kiểm → diễn tập trên nến giả và đo lại sân tập → khoá trên GitHub → chấm trong tiến trình riêng → công bố một chữ.
 
-Nến thật chỉ được mở sau khi thấy khoá của chính máy này trên GitHub. Người gọi chỉ nhận ĐẠT hoặc KHÔNG; dừng ở bước nào
-cũng gõ lại được đúng lệnh cũ, máy chấm lại đúng bản đã khoá và ra đúng kết quả cũ.
+Nến thật chỉ được mở sau khi thấy khoá của chính máy này trên GitHub. Người gọi chỉ nhận ĐẠT hoặc KHÔNG, và nhận vào một mốc giờ
+định trước: chấm xong sớm hay muộn cũng nói lên ý trượt vì lý do gì. Dừng ở bước nào cũng gõ lại được đúng lệnh cũ, máy chấm lại
+đúng bản đã khoá và ra đúng kết quả cũ.
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
+import shutil
 import sys
 import tempfile
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Mapping, Optional
 
 from backtest.exam import bars, lock, registry, room
 from backtest.exam.child import BAD_BARS, BROKEN, FAILED, PASSED
+from backtest.exam.idea_process import KEPT_ENV
 from backtest.exam.registry import NotAllowed
 from backtest.exam.rules import DAT, KHONG, RULES
-from core.settings import MissingSetting, load_settings
+from core.settings import load_settings
 
 OFFICIAL = "github.com/pichu124/future-trading"            # khoá ở kho khác thì máy kia không thấy
 MIN_TRADES = 20
 REHEARSAL_SECONDS = 1800
-# mọi biến môi trường khác bị bỏ: không khoá API, không PYTHONPATH, không thư mục nhà
-_KEEP = {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "NUMBER_OF_PROCESSORS", "LD_LIBRARY_PATH"}
+SCORING_SECONDS = 6 * 3600                                 # ý lặp vô tận thì máy chấm tự ngắt sớm hơn nhiều; quá mốc này là máy treo hoặc ngủ
+PYTHON = f"{sys.version_info[0]}.{sys.version_info[1]}"
+REPORT = "bao_cao.html"
 
 
 class NotGraded(RuntimeError):
@@ -42,30 +49,43 @@ def _text(place: lock.Place, *args: str) -> str:
     return lock.must(place, *args).decode("utf-8").strip()
 
 
+def _newer(place: lock.Place, name: str) -> list[str]:
+    """Các nhánh trên GitHub có bản khác của file `name`, sửa trong một commit mà bản ở đây chưa có."""
+    mine, out = _text(place, "rev-parse", f"HEAD:{name}"), []
+    for ref in _text(place, "for-each-ref", "--format=%(refname)", f"refs/remotes/{place.remote}/").split():
+        there = lock.git(place.root, "rev-parse", "-q", "--verify", f"{ref}:{name}")[1].decode().strip()
+        if there != mine and _text(place, "rev-list", "-1", ref, "^HEAD", "--", name):
+            out.append(ref.removeprefix("refs/remotes/"))
+    return out
+
+
 def preflight(place: lock.Place, idea: str, store: Path, today: date) -> tuple[str, dict]:
     """(commit sẽ chấm, hồ sơ ghi vào khoá), hoặc `NotAllowed` nêu mọi điều còn thiếu. Không mở file nến nào."""
     root = place.root
-    bad = registry.obstacles(root, idea)
-    x = registry.load(root, idea)
-    if x is None:
+    if bad := registry.obstacles(root, idea):
         raise NotAllowed("; ".join(bad))
+    x = registry.load(root, idea)
     urls = _text(place, "remote", "get-url", "--all", place.remote) + "\n" + _text(place, "remote", "get-url", "--all", "--push", place.remote)
     if {plain_url(u) for u in urls.splitlines()} != {OFFICIAL}:
         bad.append(f"{place.remote} phải trỏ tới {OFFICIAL}")
     head = _text(place, "rev-parse", "HEAD")
+    lock.must(place, "fetch", "-q", "--no-tags", place.remote, timeout=600)
+    if newer := _newer(place, f"{registry.IDEAS}/{idea}.json"):
+        bad.append(f"nhánh {', '.join(newer)} có hồ sơ ý {idea} mới hơn bản ở đây (git pull)")
     if not _text(place, "for-each-ref", "--contains", head, f"refs/remotes/{place.remote}/"):
         bad.append("commit hiện tại chưa có trên GitHub (git push nhánh này trước)")
-    try:
-        room.exam_settings(load_settings(root / "config" / "settings.yaml"))
-    except (MissingSetting, ValueError) as e:
-        bad.append(str(e.args[0]))
-    if gone := bars.absent(store, json.loads((root / registry.MANIFEST).read_text(encoding="utf-8"))):
+    if x["min_per_day"] != room.min_per_day(load_settings(root / "config" / "settings.yaml")):
+        bad.append("số lệnh/phiên tối thiểu trong hồ sơ khác luật")
+    want, locks, words = json.loads((root / registry.MANIFEST).read_text(encoding="utf-8")), lock.locked(place), lock.results(place)
+    bad += bars.too_short(want, RULES)
+    if gone := bars.absent(store, want):
         bad.append(f"kho nến {store} thiếu {len(gone)} file: {', '.join(gone[:5])}")
-    if registry.time_is_up(lock.locked(place), lock.results(place), today):
+    bad += registry.conflicts(root, x["strategy"], locks, words)
+    if registry.time_is_up(locks, words, today):
         bad.append("đã quá hai năm kể từ ý thi đầu tiên mà chưa ý nào ĐẠT: dừng (CLAUDE.md mục 6b)")
     if bad:
         raise NotAllowed("; ".join(bad))
-    return head, {"content": registry.content_hash(x), "skeleton": x["frozen"]["skeleton"]}
+    return head, {"content": registry.content_hash(x)}
 
 
 def export(place: lock.Place, commit: str, dest: Path) -> None:
@@ -83,39 +103,84 @@ def export(place: lock.Place, commit: str, dest: Path) -> None:
         at += 1
 
 
-def child(tree: Path, mode: str, *args, hash_seed: int = 0, timeout: Optional[float] = None) -> tuple[Optional[int], str]:
-    """(mã thoát | None khi hết giờ, chữ nó in) của `child.py` trong `tree`, với môi trường trắng."""
+def child(tree: Path, mode: str, *args, hash_seed: int = 0, timeout: Optional[float] = None,
+          stop: Callable[[], bool] = lambda: False) -> tuple[Optional[int], str]:
+    """(mã thoát | None khi hết giờ hay `stop()`, chữ nó in) của `child.py` trong `tree`, với môi trường trắng."""
     with tempfile.TemporaryDirectory(prefix="phong-thi-", ignore_cleanup_errors=True) as tmp:
-        env = {k: v for k, v in os.environ.items() if k.upper() in _KEEP}
+        env = {k: v for k, v in os.environ.items() if k.upper() in KEPT_ENV}
         env |= dict.fromkeys(("TMP", "TEMP", "TMPDIR", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA"), tmp)
         env |= {"PYTHONHASHSEED": str(hash_seed), "OPENBLAS_NUM_THREADS": "1"}
         cmd = [sys.executable, "-s", "-P", "-B", "-X", "utf8", str(tree / "backtest" / "exam" / "child.py"), str(mode), *map(str, args)]
-        code, out, err = lock.call(cmd, env, cwd=Path(tmp), timeout=timeout)
+        code, out, err = lock.call(cmd, env, cwd=Path(tmp), timeout=timeout, stop=stop)
     return code, (err + out).decode("utf-8", "replace")     # đầu ra thường đứng cuối: dòng cuối là câu trả lời, không phải cảnh báo
 
 
-def rehearse(tree: Path, idea: str) -> None:
-    """Chơi trọn đường chấm trên nến giả, hai lượt với hai cách băm: hỏng ở đây thì chưa mất lượt thi."""
-    with ThreadPoolExecutor(2) as pool:
-        got = list(pool.map(lambda seed: child(tree, "rehearse", idea, hash_seed=seed, timeout=REHEARSAL_SECONDS), (0, 1)))
-    for code, said in got:
-        if code is None:
-            raise NotAllowed(f"diễn tập quá lâu (hơn {REHEARSAL_SECONDS // 60} phút)")
-        if code != 0:
+def _yard(code: Optional[int], said: str) -> dict:
+    if code != 0:
+        raise NotAllowed(f"sân tập: {said[-3000:].strip() or 'đo quá lâu'}")
+    return json.loads(said.splitlines()[-1])
+
+
+def measure(tree: Path, spec: str, store: Path) -> dict:
+    """Số đo sân tập của ý `spec`, chạy trong bản chép sạch `tree` của commit sẽ được đóng băng."""
+    return _yard(*child(tree, "yard", spec, Path(store).resolve(), timeout=REHEARSAL_SECONDS))
+
+
+def compare_yard(now: Mapping, then: Mapping) -> None:
+    if now["bars"] != then["bars"]:
+        raise NotAllowed("nến sân tập trên máy này khác lúc đăng ký: đăng ký và duyệt lại trên máy này")
+    if diff := [k for k, v in now.items() if (abs(v - then[k]) > 0.01 if isinstance(v, float) else v != then[k])]:
+        raise NotAllowed(f"đo lại ở sân tập ra khác hồ sơ ({', '.join(diff)}): đăng ký và duyệt lại")
+
+
+def _frame(slowest: float) -> int:
+    """Khung giờ chấm, giây: gấp đôi lượt diễn tập chậm nhất, tròn 5 phút, không dưới 10 phút."""
+    return max(600, 300 * math.ceil(2 * slowest / 300))
+
+
+def rehearse(tree: Path, x: Mapping, store: Path) -> int:
+    """Trước khi khoá, ba việc cùng lúc: chơi trọn đường chấm trên nến giả hai lượt với hai cách băm, và đo lại sân tập trên máy này.
+    Hỏng ở đây thì chưa mất lượt thi. Trả về khung giờ chấm."""
+    halt = threading.Event()
+
+    def go(seed: int, mode: str, *args) -> tuple[Optional[int], str, float]:
+        begun = time.monotonic()
+        code, said = child(tree, mode, *args, hash_seed=seed, timeout=REHEARSAL_SECONDS, stop=halt.is_set)
+        return code, said, time.monotonic() - begun
+    with ThreadPoolExecutor(3) as pool:
+        jobs = [pool.submit(go, 0, "rehearse", x["id"]), pool.submit(go, 1, "rehearse", x["id"]),
+                pool.submit(go, 0, "yard", x["strategy"], Path(store).resolve())]
+        try:                                               # chờ từng nhịp: Windows không ngắt được một lần chờ khoá dài
+            while not all(j.done() for j in jobs) and all(j.result()[0] in (0, PASSED, FAILED) for j in jobs if j.done()):
+                time.sleep(0.2)
+        finally:
+            halt.set()                                     # một việc hỏng hay Ctrl+C ⇒ dừng luôn các việc kia
+    *plays, yard = [j.result() for j in jobs]
+    for code, said, _ in sorted(plays, key=lambda p: p[0] is None):
+        if code not in (None, PASSED, FAILED):
             raise NotAllowed(f"diễn tập trên nến giả bị lỗi:\n{said[-3000:]}")
-    one, two = (json.loads(said.splitlines()[-1]) for _, said in got)
+    if yard[0] is not None:
+        compare_yard(_yard(*yard[:2]), x["yard"])
+    if None in (yard[0], *(p[0] for p in plays)):
+        raise NotAllowed(f"diễn tập hoặc đo lại sân tập quá lâu (hơn {REHEARSAL_SECONDS // 60} phút)")
+    one, two = (json.loads(said.splitlines()[-1]) for _, said, _ in plays)
     if one != two:
         raise NotAllowed("diễn tập: hai lượt trên cùng kho nến ra hai kết quả khác nhau (thứ tự của set, hash, giờ máy?)")
     if one["trades"] < MIN_TRADES:
         raise NotAllowed(f"diễn tập chỉ ra {one['trades']} lệnh trên hơn năm năm nến giả, cần ít nhất {MIN_TRADES}")
+    return _frame(max(p[2] for p in plays))
 
 
-def score(tree: Path, idea: str, store: Path, report: Path) -> str:
-    code, said = child(tree, "score", idea, Path(store).resolve(), Path(report).resolve())
+def score(place: lock.Place, tree: Path, idea: str, store: Path, frame: int) -> str:
+    """Chấm, rồi đợi tới mốc giờ định trước. Kho nến hỏng hay máy chấm hỏng thì báo ngay: điều đó không nói gì về ý."""
+    begun = time.monotonic()
+    code, said = child(tree, "score", idea, Path(store).resolve(), tree / REPORT, timeout=SCORING_SECONDS)
     if code in (PASSED, FAILED):
+        place.wait(frame - (time.monotonic() - begun) % frame)
         return DAT if code == PASSED else KHONG
-    why = {BAD_BARS: f"{said}. Kiểm kho: python -m backtest.exam bars check; sửa xong gõ lại đúng lệnh này",
-           BROKEN: f"máy chấm hỏng ({said.strip()}), không phải ý trượt. Báo lại trong phiên AI"}
+    why = {None: f"quá {SCORING_SECONDS / 3600:g} giờ (máy ngủ giữa chừng?); gõ lại đúng lệnh này, vẫn vậy thì báo trong phiên AI",
+           BAD_BARS: f"{said}. Kiểm kho: python -m backtest.exam bars check; sửa xong gõ lại đúng lệnh này",
+           BROKEN: f"máy chấm hỏng ({said.strip()}), không phải ý trượt. Gõ lại đúng lệnh này một lần; vẫn vậy thì dán dòng này vào phiên AI"}
     raise NotGraded(f"ý {idea} chưa chấm xong: " + why.get(code, f"tiến trình chấm bị ngắt (mã {code}); gõ lại đúng lệnh này"))
 
 
@@ -123,18 +188,29 @@ def run(place: lock.Place, idea: str, store: Path, today: date, reports: Path, t
         say: Callable[[str], None] = print) -> str:
     if bad := lock.audit(place):
         raise lock.Tampered("; ".join(bad))
+    x, was = registry.load(place.root, idea), lock.opened(place, idea)
+    if was and x and registry.content_hash(x) != was["note"]["content"]:
+        raise NotAllowed(f"số {idea} đã khoá cho một hồ sơ KHÁC hồ sơ trên máy này (thử git pull). Bản ở đây chưa bao giờ được chấm; "
+                         "muốn thi nó thì đăng ký bằng số chưa dùng")
     if word := lock.results(place).get(idea):
         return word                                        # đã chấm: chỉ đọc lại chữ
-    was = lock.opened(place, idea)
+    if was and was["note"]["python"] != PYTHON:
+        raise NotGraded(f"ý {idea} đã khoá trên Python {was['note']['python']}, máy này là {PYTHON}: cài đúng bản đó rồi gõ lại")
     commit, note = (was["commit"], was["note"]) if was else preflight(place, idea, store, today)
+    Path(reports).mkdir(parents=True, exist_ok=True)       # không ghi được vào đây thì biết trước khi khoá
     with tempfile.TemporaryDirectory(prefix="phong-thi-", ignore_cleanup_errors=True) as tmp:
         tree = Path(tmp)
         export(place, commit, tree)
         if not was:
-            say("Diễn tập trên nến giả, mất vài phút…")
-            rehearse(tree, idea)
+            say("Diễn tập trên nến giả và đo lại ở sân tập, mất vài phút…")
+            note |= {"python": PYTHON, "frame": rehearse(tree, x, store)}
         sha = lock.acquire(place, idea, commit, note, take_over)
-        say(f"Đã khoá ý {idea} trên GitHub. Đang chấm, mất vài phút…")
-        word = score(tree, idea, store, Path(reports) / f"{idea}.html")
+        say(f"Đã khoá ý {idea} trên GitHub. Đang chấm. Ý nào cũng đợi đúng {note['frame'] // 60} phút mới có kết quả.")
+        word = score(place, tree, idea, store, note["frame"])
+        if word == DAT:
+            try:
+                shutil.copyfile(tree / REPORT, page := Path(reports) / f"{idea}.html")
+            except OSError as e:
+                raise NotGraded(f"chưa ghi được báo cáo {page} ({e.strerror}): đóng file đó hoặc dọn chỗ rồi gõ lại đúng lệnh này") from None
     lock.publish(place, idea, sha, word)
     return word

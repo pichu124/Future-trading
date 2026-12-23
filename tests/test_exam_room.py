@@ -1,21 +1,26 @@
 """Máy chấm của phòng thi: cấu hình riêng, một lượt chơi trên nến, soi nhìn trước. Chỉ nến giả."""
 import copy
+import shutil
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 
+import pandas as pd
 import pytest
 
 from backtest import fence
 from backtest.exam import bars as B
 from backtest.exam import fake, purity, room
 from backtest.exam.rules import DAT, KHONG, RULES, net_points, verdict
+from backtest.robustness import with_overrides
 from core.calendar import TradingCalendar
 from core.models import Bar, Signal, SignalAction
 from core.settings import MissingSetting, Settings, load_settings
 from tests.exam_idea import FirstHour
+from tests.exam_tools import local
 
 CAL = TradingCalendar.default()
-FIRST, LAST = date(2021, 12, 6), date(2022, 2, 25)
+FIRST, LAST = date(2021, 12, 13), date(2022, 1, 28)
 
 
 def sessions(first: date, last: date) -> list[date]:
@@ -31,13 +36,13 @@ def repo_settings(**exam) -> Settings:
 @pytest.fixture(scope="module")
 def trending(tmp_path_factory):
     root = tmp_path_factory.mktemp("kho")
-    fake.write_store(root, sessions(FIRST, LAST), seed=3, trend=1.0)
+    fake.write_store(root, sessions(FIRST, LAST), seed=3, trend=2.0)
     return B.load(root, FIRST, LAST, CAL, "exam")
 
 
 @pytest.fixture(scope="module")
 def played(trending):
-    return room.play(FirstHour, trending, room.exam_settings(repo_settings()), CAL)
+    return room.play(local(FirstHour), trending, room.exam_settings(repo_settings()), CAL)
 
 
 class TestSettings:
@@ -67,14 +72,21 @@ class TestSettings:
         before = copy.deepcopy(s.raw)
         x = room.exam_settings(s)
         assert s.raw == before
-        for k in ("max_contracts", "max_trades_per_day", "max_consecutive_losses", "no_entry_open_minutes", "last_entry_time",
+        for k in ("max_trades_per_day", "max_consecutive_losses", "no_entry_open_minutes", "last_entry_time",
                   "flatten_time", "trade_on_expiry_day"):
             assert x.get(f"risk.{k}") == s.get(f"risk.{k}")
+
+    def test_the_ruler_does_not_follow_the_bot(self):
+        """Đo lại độ trễ hay nâng số hợp đồng thì bot đổi theo, máy chấm thì không."""
+        x = room.exam_settings(with_overrides(repo_settings(), {"paper.latency_ms": 1500, "paper.latency_jitter_ms": 0, "paper.seed": 9,
+                                                                "risk.max_contracts": 3}))
+        assert [x.get(f"paper.{k}") for k in ("latency_ms", "latency_jitter_ms", "seed")] == [300, 200, 0]
+        assert x.get("risk.max_contracts") == 1
 
 
 class TestPlay:
     def test_engine_and_scoring_formula_agree_on_every_trade(self, played):
-        assert len(played.trades) >= 20
+        assert len(played.trades) >= 15
         for t in played.trades:
             assert t.pnl_points == pytest.approx(net_points(t), abs=1e-9)
 
@@ -86,18 +98,18 @@ class TestPlay:
     def test_a_real_edge_passes_and_no_edge_does_not(self, played, tmp_path):
         assert verdict(played.scores) == DAT
         fake.write_store(tmp_path, sessions(FIRST, LAST), seed=3)
-        flat = room.play(FirstHour, B.load(tmp_path, FIRST, LAST, CAL, "exam"), room.exam_settings(repo_settings()), CAL)
-        assert len(flat.scores) >= 20 and verdict(flat.scores) == KHONG
+        flat = room.play(local(FirstHour), B.load(tmp_path, FIRST, LAST, CAL, "exam"), room.exam_settings(repo_settings()), CAL)
+        assert len(flat.scores) >= 15 and verdict(flat.scores) == KHONG
 
     def test_playing_twice_gives_the_same_trades(self, trending, played):
-        again = room.play(FirstHour, trending, room.exam_settings(repo_settings()), CAL)
+        again = room.play(local(FirstHour), trending, room.exam_settings(repo_settings()), CAL)
         assert again.trades == played.trades and again.fingerprint() == played.fingerprint()
 
     def test_a_missing_minute_does_not_close_the_position(self, trending, played):
         """Entrade thiếu một nến không phải là feed im lặng; bot live vẫn giữ luật 30 giây."""
         gone = {t.entry_ts.date() for t in played.trades}
         thin = [b for b in trending if not (b.start.date() in gone and b.start.time() == time(10, 30))]
-        got = room.play(FirstHour, thin, room.exam_settings(repo_settings()), CAL)
+        got = room.play(local(FirstHour), thin, room.exam_settings(repo_settings()), CAL)
         assert {t.exit_reason for t in got.trades} == {t.exit_reason for t in played.trades}
         assert len(got.trades) == len(played.trades)
 
@@ -109,7 +121,7 @@ class TestPlay:
             seen["limit"] = k["daily_loss_points"]
             return real(*a, **k)
         monkeypatch.setattr(room, "BacktestEngine", spy)
-        room.play(FirstHour, trending, room.exam_settings(repo_settings()), CAL)
+        room.play(local(FirstHour), trending, room.exam_settings(repo_settings()), CAL)
         adr = B.adr_table(B.day_ranges(trending, CAL), CAL)
         d = sessions(FIRST, LAST)[15]
         assert seen["limit"](d) == pytest.approx(0.6 * adr[d])
@@ -119,17 +131,7 @@ class TestPlay:
         """Nến đứt trước 14:25 ⇒ engine không đóng được và ăn cả gap qua đêm. Không được chấm con số đó."""
         cut = [b for b in trending if not (b.start.date() == date(2022, 1, 12) and b.start.time() > time(13, 30))]
         with pytest.raises(B.BarsError, match="2022-01-12"):
-            room.play(FirstHour, cut, room.exam_settings(repo_settings()), CAL)
-
-    def test_the_strategy_cannot_change_the_settings_of_the_grader(self, trending):
-        class Greedy(FirstHour):
-            @classmethod
-            def from_settings(cls, s):
-                s.raw["backtest"]["slippage_ticks"] = 0
-                return cls()
-        s = room.exam_settings(repo_settings())
-        room.play(Greedy, trending, s, CAL)
-        assert s.get("backtest.slippage_ticks") == 1
+            room.play(local(FirstHour), cut, room.exam_settings(repo_settings()), CAL)
 
 
 class Peeker(FirstHour):
@@ -146,15 +148,16 @@ class Peeker(FirstHour):
 
 
 class TestLookAhead:
-    def test_honest_idea_is_clean(self, trending):
-        assert room.looks_ahead(lambda bars: FirstHour(), trending, room.exam_settings(repo_settings()), CAL, cuts=6) is False
+    def test_honest_idea_is_clean(self, trending, played):
+        cfg = room.exam_settings(repo_settings())
+        assert room.looks_ahead(lambda bars: nullcontext(FirstHour()), trending, played, cfg, CAL, cuts=3) is False
 
-    def test_an_idea_that_knows_the_afternoon_is_caught(self, trending):
+    def test_an_idea_that_knows_the_afternoon_is_caught(self, trending, played):
         def make(bars):
             p = Peeker()
             p.future = {b.start.date(): b.close for b in bars if b.start.time() == time(14, 0)}
-            return p
-        assert room.looks_ahead(make, trending, room.exam_settings(repo_settings()), CAL, cuts=6) is True
+            return nullcontext(p)
+        assert room.looks_ahead(make, trending, played, room.exam_settings(repo_settings()), CAL, cuts=3) is True
 
 
 def test_sample_idea_would_pass_the_static_check():
@@ -167,62 +170,103 @@ YARD_RULES = replace(RULES, last_day=date(2026, 10, 14))
 
 @pytest.fixture(scope="module")
 def autumn(tmp_path_factory):
-    root = tmp_path_factory.mktemp("muc_gia")
-    fake.write_store(root, sessions(date(2025, 9, 1), date(2025, 10, 10)), seed=11)
-    return B.load(root, date(2025, 9, 1), date(2025, 10, 10), CAL, "research")
+    root = tmp_path_factory.mktemp("mua_thu")
+    fake.write_store(root, sessions(date(2025, 9, 15), date(2025, 10, 14)), seed=11)
+    return B.load(root, date(2025, 9, 15), date(2025, 10, 14), CAL, "research")
 
 
-class TestPriceLevel:
-    """Ý thuộc lòng mức giá lịch sử ("chỉ mua khi dưới 1.000") thì tín hiệu đổi cả khi cộng thêm lẫn khi nhân đôi mọi giá."""
+class Filtered(FirstHour):
+    """Ý mẫu, chỉ vào lệnh khi `ok(nến, nến mở cửa hôm nay)`."""
+    ok = staticmethod(lambda bar, first: True)
 
-    def test_rules_in_adr_points_or_percent_do_not_depend_on_the_level(self, autumn):
-        class Percent(FirstHour):
-            def on_bar(self, bar, ctx):
-                out = super().on_bar(bar, ctx)
-                return [] if out and out[0].stop_loss and abs(bar.close / ctx.bars_today[0].open - 1) < 0.001 else out
+    def on_bar(self, bar, ctx):
+        out = super().on_bar(bar, ctx)
+        return out if not out or out[0].action is SignalAction.EXIT or self.ok(bar, ctx.bars_today[0]) else []
 
-        class Points(FirstHour):
-            def on_bar(self, bar, ctx):
-                out = super().on_bar(bar, ctx)
-                return [] if out and out[0].stop_loss and abs(bar.close - ctx.bars_today[0].open) < 1.5 else out
-        for idea in (FirstHour, Percent, Points):
-            assert not room.reads_price_level(idea, autumn, room.exam_settings(repo_settings()), CAL, YARD_RULES), idea.__name__
 
-    def test_a_remembered_price_level_is_caught_even_when_hidden_in_arithmetic(self, autumn):
+def only_if(ok):
+    return type("Only", (Filtered,), {"ok": staticmethod(ok)})
+
+
+class TestSameIdeaInTheExamYears:
+    """Cùng đường giá mà mang ngày và mức giá của kỳ thi thì ý phải vào đúng các lệnh cũ, không thì nó đã "thuộc bài"."""
+
+    def strange(self, idea, autumn, windows=3):
+        cfg = room.exam_settings(repo_settings())
+        return room.knows_the_exam(local(idea), autumn, room.play(local(idea), autumn, cfg, CAL, YARD_RULES), cfg, CAL, YARD_RULES, windows)
+
+    @pytest.mark.parametrize("ok", [lambda bar, first: True, lambda bar, first: abs(bar.close / first.open - 1) > 0.001,
+                                    lambda bar, first: abs(bar.close - first.open) > 1.5, lambda bar, first: bar.start.weekday() != 2],
+                             ids=["theo ADR", "theo phần trăm", "theo điểm", "bỏ một thứ trong tuần"])
+    def test_honest_rules_do_not_change(self, autumn, ok):
+        assert not self.strange(only_if(ok), autumn)
+
+    def test_a_remembered_price_level_is_caught_above_and_below_the_yard(self, autumn):
+        low, high = min(b.low for b in autumn) / 1000, max(b.high for b in autumn) / 1000
         middle = sorted(b.close for b in autumn)[len(autumn) // 2] / 1000
+        assert self.strange(only_if(lambda bar, first: bar.close * 0.001 < middle), autumn)
+        assert self.strange(only_if(lambda bar, first: bar.close * 0.001 > low - 0.1), autumn)          # ở sân tập thì như không có
+        assert not self.strange(only_if(lambda bar, first: bar.close * 0.001 < high + 5), autumn)       # không đổi gì trong kỳ thi
 
-        class Level(FirstHour):
-            def on_bar(self, bar, ctx):
-                out = super().on_bar(bar, ctx)
-                return [] if out and out[0].stop_loss and bar.close * 0.001 > middle else out
-        assert room.reads_price_level(Level, autumn, room.exam_settings(repo_settings()), CAL, YARD_RULES)
+    def test_remembered_dates_are_caught(self, autumn):
+        assert self.strange(only_if(lambda bar, first: bar.start.date() > date(2025, 7, 21)), autumn)
+        assert self.strange(only_if(lambda bar, first: not bar.symbol.startswith("VN30F20")), autumn)
+
+    def test_the_windows_cover_every_day_that_is_graded(self, autumn, monkeypatch):
+        """Ý nhớ riêng tháng 3/2020 cũng phải lộ: với sân tập thật, các lần dời ngày nối nhau kín từ 01/01/2020 tới 21/07/2025."""
+        first, last = fence.spans(fence.YARD)[-1]
+        backs = room._backs(first, last, 10)
+        assert all(d.days % 7 == 0 for d in backs)                                                  # giữ thứ trong tuần
+        seen = {first - d + timedelta(days=i) for d in backs for i in range((last - first).days + 1)}
+        graded = {RULES.windows[0] + timedelta(days=i) for i in range((RULES.last_day - RULES.windows[0]).days + 1)}
+        assert len(graded - seen) <= 10 and max(seen) <= RULES.last_day
+
+    def test_days_after_a_holiday_or_on_an_expiry_are_not_compared(self, autumn):
+        """Dời ngày làm mất phiên rơi vào ngày nghỉ; ADR10 của mười phiên sau đổi theo, không phải vì ý nhớ gì."""
+        days = sorted({b.start.date() for b in autumn})
+        back = days[10] - date(2024, 9, 2)                                                          # Quốc khánh
+        same = room._comparable(days, back, CAL, 10)
+        assert days[10] not in same and days[11] not in same and set(days[:9]) - same <= {d for d in days if CAL.is_trading_day(d - back)}
+        assert not any(room.contracts.is_expiry_day(x, CAL) for d in same for x in (d, d - back))
 
 
-YARD_PARTS = (date(2025, 11, 3), date(2025, 12, 31)), (date(2026, 3, 25), date(2026, 5, 29))
+YARD_PARTS = (date(2025, 12, 1), date(2025, 12, 31)), (date(2026, 3, 25), date(2026, 4, 15))
 
 
 @pytest.fixture(scope="module")
 def yard_store(tmp_path_factory):
     root = tmp_path_factory.mktemp("san_tap")
-    fake.write_store(root, sessions(date(2025, 11, 3), date(2026, 5, 29)), seed=5, trend=1.0)          # có cả OOS-A
+    fake.write_store(root, sessions(date(2025, 12, 1), date(2026, 4, 15)), seed=5, trend=2.0)          # có cả OOS-A
     return root
 
 
 @pytest.fixture(scope="module")
 def yard(yard_store):
-    return room.yard(FirstHour, yard_store, repo_settings(), CAL, YARD_PARTS, cuts=2)
+    return room.yard(local(FirstHour), yard_store, repo_settings(), CAL, YARD_PARTS, cuts=2, windows=2)
 
 
 class TestYard:
     """Số liệu để đăng ký: đo ở sân tập bằng đúng máy chấm của phòng thi, hai đoạn chơi riêng."""
 
+    @pytest.fixture
+    def quick(self, monkeypatch):
+        monkeypatch.setattr(room, "looks_ahead", lambda *a, **k: False)
+        monkeypatch.setattr(room, "knows_the_exam", lambda *a, **k: False)
+        return lambda store, idea=FirstHour, **kw: room.yard(local(idea), store, repo_settings(), CAL, YARD_PARTS, **kw)
+
     def test_both_parts_are_counted_and_the_sealed_days_between_them_are_not(self, yard):
         assert yard["days"] == sum(len(sessions(*p)) - RULES.adr_days for p in YARD_PARTS)     # 10 phiên đầu mỗi đoạn chưa có ADR10
         assert 0 < yard["trades"] <= yard["days"] and yard["per_day"] == pytest.approx(yard["trades"] / yard["days"], abs=1e-4)
 
+    def test_every_counted_trade_is_listed_by_day_and_side(self, yard):
+        """Nhờ danh sách này mà hai ý ra cùng một loạt lệnh được nhận ra lúc đăng ký."""
+        counted = {f"{d}" for p in YARD_PARTS for d in sessions(*p)[RULES.adr_days:]}
+        assert len(yard["entries"]) == yard["trades"] and {e.split()[0] for e in yard["entries"]} <= counted
+        assert {e.split()[1] for e in yard["entries"]} == {"L", "S"}
+
     def test_scores_come_from_the_same_grader(self, yard, yard_store):
-        total = sum(sum(room.play(FirstHour, B.load(yard_store, a, b, CAL, "research"), room.exam_settings(repo_settings()), CAL, YARD_RULES)
-                        .scores.values()) for a, b in YARD_PARTS)
+        total = sum(sum(room.play(local(FirstHour), B.load(yard_store, a, b, CAL, "research"), room.exam_settings(repo_settings()), CAL,
+                                  YARD_RULES).scores.values()) for a, b in YARD_PARTS)
         assert yard["net_adr"] == pytest.approx(total, abs=1e-3) and yard["net_adr"] > 0
         assert 0 < yard["false_alarm"] < 5
 
@@ -230,9 +274,41 @@ class TestYard:
         assert fence.spans(fence.YARD) == ((date(2025, 7, 22), date(2025, 12, 31)), (date(2026, 3, 25), date(2026, 10, 14)))
         assert room.yard.__defaults__[0] == fence.spans(fence.YARD)
 
-    @pytest.mark.parametrize("check,why", [("looks_ahead", "nhìn trước"), ("reads_price_level", "mức giá")])
-    def test_an_idea_that_fails_a_live_check_is_stopped_here(self, yard_store, monkeypatch, check, why):
-        monkeypatch.setattr(room, "looks_ahead", lambda *a, **k: False)
+    @pytest.mark.parametrize("check,why", [("looks_ahead", "nhìn trước"), ("knows_the_exam", "kỳ thi")])
+    def test_an_idea_that_fails_a_live_check_is_stopped_here(self, quick, yard_store, monkeypatch, check, why):
         monkeypatch.setattr(room, check, lambda *a, **k: True)
         with pytest.raises(room.BadIdea, match=why):
-            room.yard(FirstHour, yard_store, repo_settings(), CAL, YARD_PARTS)
+            quick(yard_store)
+
+    def test_an_idea_without_signals_is_stopped_here(self, quick, yard_store):
+        with pytest.raises(room.BadIdea, match="không ra tín hiệu"):
+            quick(yard_store, only_if(lambda bar, first: False))
+
+    def test_a_store_with_missing_months_is_not_measured(self, quick, yard_store, tmp_path):
+        """Script tải ghi file rỗng cho tháng API trả rỗng; đo trên vài chục phiên thì tốn một lượt thi vì con số không đáng tin."""
+        shutil.copytree(yard_store, tmp_path / "kho")
+        f = tmp_path / "kho/VN30F1M/2026-04.parquet"
+        pd.read_parquet(f).iloc[:0].to_parquet(f)
+        with pytest.raises(B.BarsError, match="2026-04"):
+            quick(tmp_path / "kho")
+
+    def test_the_result_says_which_bars_it_was_measured_on(self, quick, yard, yard_store, tmp_path):
+        shutil.copytree(yard_store, tmp_path / "kho")
+        f = tmp_path / "kho/VN30F1M/2025-12.parquet"
+        df = pd.read_parquet(f)
+        df.loc[7, "high"] += 0.1
+        df.to_parquet(f)
+        assert quick(tmp_path / "kho")["bars"] != yard["bars"]
+
+    def test_sessions_spent_on_reading_a_long_history_are_not_counted_as_idle(self, quick, yard, yard_store):
+        class Long(FirstHour):
+            @classmethod
+            def from_settings(cls, settings):
+                return cls(history_days=13)
+        assert quick(yard_store, Long)["days"] == yard["days"] - 2 * 3
+
+    def test_the_roll_setting_reaches_the_bar_loader(self, quick, yard_store, monkeypatch):
+        seen, real = [], room.load
+        monkeypatch.setattr(room, "load", lambda *a: seen.append(a[5]) or real(*a))
+        quick(yard_store)
+        assert seen == [repo_settings().require("contract.roll_days_before_expiry")] * 2

@@ -210,7 +210,7 @@ trong hay ngoài thị trường theo chế độ biến động, khung ngày. N
 | Bước | Làm gì | Khi nào |
 |---|---|---|
 | 0 | Kiểm toán chi phí lần 2 trên laptop. Luật đã chốt 28/11, cần ≥ 10 phiên sau 27/11 (tới 22/12 đã qua 16 phiên, không kể đáo hạn); sửa nhỏ để bỏ ngày đáo hạn như đã đề xuất 30/11. Chỉ dùng phí 0,66 và mức 0,56 lệnh/phiên nếu cận trên ≤ 0,1 điểm/chiều; không thì giữ phí 0,87 điểm và đòi ≥ 0,87 lệnh/phiên (hai số trùng nhau là ngẫu nhiên) | Ngay, không cần đổi luật |
-| 1 | **Phòng thi.** Ghi luật đã duyệt vào CLAUDE.md và `research/log.md` trước. Rồi sổ đăng ký máy đọc được, hàng rào ngày, khoá mở một lần, chấm theo luật ĐẠT ở §4, thuế theo giá, lịch nghỉ 2018–2024, chênh roll. Test trên dữ liệu giả, chưa chạy ý nào | Sau khi bạn duyệt §8 |
+| 1 | **Phòng thi.** Ghi luật đã duyệt vào CLAUDE.md và `research/log.md` trước. Rồi sổ đăng ký máy đọc được, hàng rào ngày, khoá mở một lần, chấm theo luật ĐẠT ở §4, thuế theo giá, lịch nghỉ 2018–2024, chênh roll. Test trên dữ liệu giả, chưa chạy ý nào | **Đã xây 23/12/2026** (hướng dẫn: `docs/phong_thi.md`) |
 | 2 | **Sân tập:** khuôn vào/ra chung, chạy hàng loạt, tự loại các cửa sổ để dành, ghi mọi lần thử vào file riêng (không ghi vào `research/log.md`, vì bộ đếm `n_trials` đếm dòng ở đó). Chạy thử máy bằng tín hiệu ngẫu nhiên | Sau bước 1 |
 | 3 | Vòng tháng: AI đề xuất, bạn duyệt, máy chấm, một tin Telegram | Sau bước 2 |
 | 4 | Chạy thử trên phiên mới, mỗi tuần một lần sau khi lưu nến SSI thứ Bảy | Khi có ý đầu tiên ĐẠT |

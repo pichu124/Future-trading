@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from backtest import fence
+from backtest.exam.rules import Rules
 from core import contracts
 from core.calendar import TradingCalendar
 from core.models import Bar
@@ -143,6 +144,16 @@ def manifest(store: Path, last_day: date) -> dict:
                                           "sha256": hashlib.sha256(np.column_stack([minute, price]).tobytes()).hexdigest()}
     total = hashlib.sha256(json.dumps(months, sort_keys=True).encode()).hexdigest()
     return {"last_day": last_day.isoformat(), "months": months, "sha256": total}
+
+
+def too_short(want: Mapping, rules: Rules) -> list[str]:
+    """Bản kê thiếu hẳn số phiên của luật: bỏ vài tháng xấu khỏi kho rồi lập lại bản kê thì hai bên vẫn khớp nhau."""
+    out = []
+    for first, n in zip(rules.windows, rules.sessions):
+        have = sum(m["days"] for name, m in want["months"].items() if name >= f"{SERIES[0]}/{first:%Y-%m}" and name.startswith(SERIES[0]))
+        if have < 0.98 * n:
+            out.append(f"bản kê nến chỉ có {have} phiên từ {first:%m/%Y}, luật chấm trên {n} phiên")
+    return out
 
 
 def absent(store: Path, want: Mapping) -> list[str]:

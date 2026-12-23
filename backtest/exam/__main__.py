@@ -9,9 +9,9 @@
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import sys
+import tempfile
 from datetime import date
 from pathlib import Path
 from typing import Optional, Sequence
@@ -25,33 +25,56 @@ from core.clock import SystemClock
 from core.settings import REPO_ROOT, MissingSetting, Settings, load_settings
 from utils.atomic_io import write_json_atomic
 
-_EXPECTED = (registry.NotAllowed, lock.Refused, lock.Unsure, lock.Tampered, runner.NotGraded, bars.BarsError, room.BadIdea,
-             SealedDates, MissingSetting)
+_EXPECTED = (registry.NotAllowed, lock.Refused, lock.Unsure, lock.Tampered, runner.NotGraded, bars.BarsError, SealedDates,
+             MissingSetting)
 
 
-def idea_class(spec: str) -> type:
-    module, _, cls = spec.partition(":")
-    return getattr(importlib.import_module(module), cls)
+def _unused(place: lock.Place, idea: str) -> dict[str, dict]:
+    """Mọi khoá trên GitHub, sau khi chắc chúng còn nguyên và số này chưa ai dùng."""
+    if bad := lock.audit(place):
+        raise lock.Tampered("; ".join(bad))
+    locks = lock.locked(place)
+    if idea in locks:
+        raise registry.NotAllowed(f"số {idea} đã khoá trên GitHub, không đăng ký hay duyệt lại được; dùng số chưa dùng")
+    return locks
 
 
 def _register(a, place: lock.Place, settings: Settings, store: Path, today: date) -> int:
-    if bad := registry.code_problems(place.root, a.strategy):       # soát code TRƯỚC khi chạy nó
+    root, locks = place.root, _unused(place, a.idea)
+    commit = registry.ready(root, a.idea, a.strategy)               # soát code TRƯỚC khi chạy nó; sân tập mất vài phút
+    if bad := registry.conflicts(root, a.strategy, locks, lock.results(place)):
         raise registry.NotAllowed("; ".join(bad))
-    yard = room.yard(idea_class(a.strategy), store, settings, TradingCalendar.default())
-    print(f"Sân tập (không phải bằng chứng): {json.dumps(yard, ensure_ascii=False)}")
-    registry.register(place.root, a.idea, a.strategy, {k: getattr(a, k) for k in ("title", "kind", "reason", "source")},
-                      yard, room.min_per_day(settings), today)
-    print(f"Đã ghi {registry.IDEAS}/{a.idea}.json. Commit file này, rồi hỏi người dùng duyệt.")
+    room.exam_settings(settings)                                    # hai ô chi phí còn trống thì dừng ở đây
+    print("Đang đo ở sân tập, mất vài phút…", flush=True)
+    try:
+        with tempfile.TemporaryDirectory(prefix="phong-thi-", ignore_cleanup_errors=True) as tmp:
+            runner.export(place, commit, Path(tmp))
+            yard = runner.measure(Path(tmp), a.strategy, store)
+    except registry.NotAllowed as e:
+        registry.log_yard(root, a.idea, a.strategy, commit, {"refused": str(e)}, today)
+        raise
+    shown = {k: v for k, v in yard.items() if k != "entries"}
+    registry.log_yard(root, a.idea, a.strategy, commit, shown, today)
+    print(f"Sân tập (không phải bằng chứng): {json.dumps(shown, ensure_ascii=False)}")
+    alike = registry.lookalikes(root, yard["entries"], locks)
+    for idea, share in alike.items():
+        print(f"Phải nói với người duyệt: {share:.0%} lệnh sân tập trùng ngày và chiều với ý {idea} đã khoá.")
+    registry.register(root, a.idea, a.strategy, {k: getattr(a, k) for k in ("title", "kind", "reason", "source")},
+                      yard, room.min_per_day(settings), today, commit, alike)
+    print(f"Đã ghi {registry.IDEAS}/{a.idea}.json và một dòng vào {registry.YARD_LOG}. Commit cả hai, rồi hỏi người dùng duyệt.")
     return 0
 
 
 def _list(place: lock.Place, today: date) -> int:
-    bad, locks, words = lock.audit(place), lock.locked(place), lock.results(place)
-    for f in sorted((place.root / registry.IDEAS).glob("0??.json")):
-        x = registry.load(place.root, f.stem)
-        state = words.get(f.stem) or ("đã khoá, chưa có kết quả" if f.stem in locks else
-                                      "đã duyệt, chưa thi" if x["approval"] else "chờ duyệt")
-        print(f"{f.stem}  {state}  {x['title']}")
+    bad, words = lock.audit(place), lock.results(place)
+    locks = {i: x for i, x in lock.locked(place).items() if x}      # tag làm tay không có nội dung: đã nằm trong `bad`
+    for idea in sorted({f.stem for f in (place.root / registry.IDEAS).glob("0??.json")} | set(locks)):
+        x = registry.load(place.root, idea)
+        if x and idea in locks and registry.content_hash(x) != locks[idea]["note"]["content"]:
+            state = "hồ sơ ở đây KHÁC bản đã khoá, chưa bao giờ được chấm"
+        else:
+            state = words.get(idea) or ("đã khoá, chưa có kết quả" if idea in locks else "đã duyệt, chưa thi" if x["approval"] else "chờ duyệt")
+        print(f"{idea}  {state}  {x['title'] if x else '(hồ sơ nằm ở nhánh khác)'}")
     print(f"Quỹ: đã dùng {registry.trials_used(place.root)}/{RULES.quota} lượt.")
     if registry.time_is_up(locks, words, today):
         print("Đã quá hai năm kể từ ý thi đầu tiên mà chưa ý nào ĐẠT: dừng.")
@@ -62,7 +85,10 @@ def _list(place: lock.Place, today: date) -> int:
 def _bars(a, place: lock.Place, settings: Settings, store: Path) -> int:
     f = place.root / registry.MANIFEST
     if a.what == "manifest":
-        write_json_atomic(bars.manifest(store, RULES.last_day), f)
+        want = bars.manifest(store, RULES.last_day)
+        if short := bars.too_short(want, RULES):
+            raise bars.BarsError("; ".join(short) + ": tải nốt bằng scripts/import_entrade_1m.py")
+        write_json_atomic(want, f)
         print(f"Đã ghi {registry.MANIFEST} (chỉ hash và số đếm). Commit file này.")
         return 0
     if not f.is_file():
@@ -103,6 +129,7 @@ def main(argv: Optional[Sequence[str]] = None, place: Optional[lock.Place] = Non
         if a.cmd == "register":
             return _register(a, place, settings, store, today)
         if a.cmd == "approve":
+            _unused(place, a.idea)
             registry.approve(place.root, a.idea, a.words, today)
             print(f"Đã ghi lời duyệt ý {a.idea} và một dòng lần thử vào {registry.LOG}. Commit rồi push.")
             return 0
@@ -124,4 +151,7 @@ def main(argv: Optional[Sequence[str]] = None, place: Optional[lock.Place] = Non
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if not stream.isatty():                                     # ống hay file trên Windows dùng bảng mã cũ, không có chữ "Đ", "Ạ"
+            stream.reconfigure(encoding="utf-8", line_buffering=True)
     raise SystemExit(main())

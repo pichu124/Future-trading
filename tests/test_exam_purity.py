@@ -76,6 +76,7 @@ class TestCheatsAreRefused:
         # thư viện chuẩn mang theo sys, builtins, random ⇒ chỉ được lấy từng tên có trong danh sách
         "from typing import sys", "from enum import bltns", "from statistics import random", "from collections import _sys",
         "import typing", "import statistics", "import collections", "import enum", "from math import *",
+        "from strategy.base import __builtins__", "from math import __loader__ as x",
     ])
     def test_import_outside_the_short_list(self, line):
         assert P.problems(_with("MODULE", line))
@@ -111,7 +112,9 @@ class TestCheatsAreRefused:
         "setattr(bar, 'close', 1.0)", "globals()", "vars(bar)", "hash('x')", "id(bar)", "input()",
         "object.__setattr__(bar, 'high', 1.0)", "bar.__class__", "type(bar).__dict__", "().__class__.__bases__",
         "bar.high = 1.0", "ctx.history = ()", "del bar.high",
-        "datetime.now()", "datetime.today()", "datetime.fromtimestamp(0)",
+        "datetime.now()", "datetime.today()", "datetime.fromtimestamp(0)", "__loader__", "__spec__",
+        "'{0.__class__}'.format(bar)", "'{x}'.format_map({})", "format(bar.start, '%Y')", "ctx.path('x')",         # leo vào ruột đối tượng bằng chữ
+        "match bar:\n            case Bar(close=x):\n                m = x",
     ])
     def test_escape_hatches_inside_a_method(self, line):
         assert P.problems(_with("BODY", line))
@@ -144,6 +147,13 @@ class TestMemorisedHistoryIsRefused:
     def test_dates_may_appear_in_the_reason_text_of_a_signal(self):
         assert P.problems(HONEST.replace('f"đà {m:+.1f}"', 'f"đà ngày {day:%d/%m}: {m:+.1f}"')) == []
 
+    @pytest.mark.parametrize("line", ["_BANG = 'LSLLSLSSLLSLSLSLSLLSLSLSLSLSLLSLSLSLSLSLS'", "_BANG = b'LSLL'"])
+    def test_a_table_written_as_text(self, line):
+        assert P.problems(_with("MODULE", line))
+
+    def test_a_long_error_message_is_not_a_table(self):
+        assert P.problems(_with("BODY", "if self.nguong <= 0:\n            raise ValueError(f'nguong phải là số dương, đơn vị ADR, nhận {self.nguong}')")) == []
+
     def test_a_long_table_of_numbers(self):
         table = ", ".join(str(i % 7) for i in range(P.MAX_NUMBERS + 1))
         assert P.problems(_with("MODULE", f"_BANG = ({table})"))
@@ -159,8 +169,14 @@ class TestProblemText:
         text = P.problems(_with("MODULE", "import os"))[0]
         assert "dòng 17" in text and "os" in text
 
-    def test_broken_python_is_a_problem_not_a_crash(self):
-        assert P.problems("def x(:\n")
+    @pytest.mark.parametrize("source", ["def x(:\n", "x = 1\0", b"# coding: khong-co\nx = 1\n", b"x = '\xff'\n"])
+    def test_broken_python_is_a_problem_not_a_crash(self, source):
+        assert P.problems(source)
+
+    def test_the_file_is_read_the_way_python_will_run_it(self):
+        """Dòng khai bảng mã đổi nghĩa cả file: đọc kiểu UTF-8 thì `import os` chỉ là một dòng chú thích."""
+        hidden = b"# coding: utf-7\n# x +AAo-import os\n"
+        assert P.problems(hidden.decode("ascii")) == [] and any("import os" in p for p in P.problems(hidden))
 
 
 class TestSkeleton:

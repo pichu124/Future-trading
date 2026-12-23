@@ -1,9 +1,11 @@
 """Khoá mở một lần của phòng thi, thử trên kho git CỤC BỘ (không đụng GitHub)."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,7 +14,7 @@ import pytest
 from backtest.exam import lock as L
 
 REPO = Path(__file__).resolve().parent.parent
-NOTE = {"content": "c1", "skeleton": "s1"}
+NOTE = {"content": "c1", "frame": 600}
 
 
 def _git(repo, *args):
@@ -24,24 +26,34 @@ def _git(repo, *args):
     return r.stdout.strip()
 
 
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    """Dựng một lần, mỗi test chép một bản: Windows mở mỗi lệnh git mất gần 0,1 giây."""
+    tmp = tmp_path_factory.mktemp("mau")
+    bare, seed = tmp / "origin.git", tmp / "seed"
+    _git(tmp, "init", "-q", "--template=", "--bare", "-b", "main", bare)
+    _git(tmp, "init", "-q", "--template=", "-b", "main", seed)
+    (seed / "a.txt").write_text("a\n")
+    _git(seed, "add", ".")
+    _git(seed, "commit", "-qm", "đăng ký")
+    _git(seed, "push", "-q", bare, "main")
+    _git(tmp, "clone", "-q", "--template=", bare, tmp / "clone")
+    return tmp
+
+
 class Origin:
     """Kho bare đóng vai GitHub; `machine(tên)` = một máy có bản clone và thư mục state riêng."""
 
-    def __init__(self, tmp):
+    def __init__(self, template, tmp):
         self.tmp, self.bare = tmp, tmp / "origin.git"
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.bare)], check=True)
-        seed = tmp / "seed"
-        subprocess.run(["git", "init", "-q", "-b", "main", str(seed)], check=True)
-        (seed / "a.txt").write_text("a\n")
-        _git(seed, "add", ".")
-        _git(seed, "commit", "-qm", "đăng ký")
-        _git(seed, "push", "-q", self.bare, "main")
-        self.commit = _git(seed, "rev-parse", "HEAD")
+        shutil.copytree(template, tmp, dirs_exist_ok=True)
+        self.commit = (self.bare / "refs" / "heads" / "main").read_text().strip()
 
     def machine(self, name, **kw):
         d = self.tmp / name
         if not d.exists():
-            subprocess.run(["git", "clone", "-q", str(self.bare), str(d)], check=True, capture_output=True)
+            shutil.copytree(self.tmp / "clone", d)
+            _git(d, "remote", "set-url", "origin", self.bare)
         return L.Place(root=d, state=self.tmp / f"state_{name}", host=name, wait=lambda s: None, **kw)
 
     def ref(self, name):
@@ -53,14 +65,15 @@ class Origin:
     def hook(self, body):
         """Kho phía GitHub chạy `body` trước khi nhận một lần đẩy."""
         h = self.bare / "hooks" / "pre-receive"
+        h.parent.mkdir(exist_ok=True)
         h.write_text("#!/bin/sh\n" + body, newline="\n")
         h.chmod(0o755)
         return h
 
 
 @pytest.fixture
-def origin(tmp_path):
-    return Origin(tmp_path)
+def origin(template, tmp_path):
+    return Origin(template, tmp_path)
 
 
 class TestCall:
@@ -73,6 +86,12 @@ class TestCall:
 
     def test_time_limit(self):
         assert L.call([sys.executable, "-c", "import time; time.sleep(60)"], dict(os.environ), timeout=0.5)[0] is None
+
+    def test_told_to_stop(self):
+        """Ctrl+C hay một lượt diễn tập hỏng thì lượt kia dừng ngay, không chạy nốt mấy phút."""
+        t0 = time.monotonic()
+        assert L.call([sys.executable, "-c", "import time; time.sleep(60)"], dict(os.environ), stop=lambda: True)[0] is None
+        assert time.monotonic() - t0 < 10
 
 
 class TestOnlyOneMachine:
@@ -119,14 +138,6 @@ class TestOnlyOneMachine:
             L.acquire(b, "001", origin.commit, {**NOTE, "content": "khác"}, take_over=True)
         assert L.acquire(b, "001", origin.commit, NOTE, take_over=True) == sha
         assert L.acquire(b, "001", origin.commit, NOTE) == sha          # từ đây máy 2 chạy tiếp như bình thường
-
-
-    def test_the_same_rule_under_another_number_is_refused(self, origin):
-        """Đổi tên hay đổi con số không làm thành ý mới (bộ xương luật trùng), kể cả từ máy khác."""
-        L.acquire(origin.machine("may1"), "001", origin.commit, NOTE)
-        for name in ("may1", "may2"):
-            with pytest.raises(L.Refused, match="cùng một luật với exam/001"):
-                L.acquire(origin.machine(name), "002", origin.commit, {**NOTE, "content": "c2"})
 
 
 class TestNothingIsOpenWithoutTheLock:
@@ -237,13 +248,26 @@ class TestResume:
     def test_a_claim_that_never_reached_github_does_not_freeze_the_idea(self, origin):
         """Lần đầu hỏng đăng nhập ⇒ chưa có khoá nào: ý vẫn được sửa, duyệt lại rồi thi bản mới."""
         hook = origin.hook("exit 1\n")
-        a, new = origin.machine("may1"), {"content": "c2", "skeleton": "s2"}
+        a, new = origin.machine("may1"), {"content": "c2"}
         with pytest.raises(L.Unsure):
             L.acquire(a, "001", origin.commit, NOTE)
         hook.unlink()
         assert L.opened(a, "001") is None
         assert L.acquire(a, "001", origin.commit, new) == origin.ref("exam/001")
         assert L.opened(a, "001")["note"] == new
+
+    def test_a_claim_that_never_reached_github_does_not_block_a_take_over(self, origin):
+        """Máy 1 đẩy hỏng rồi máy 2 khoá bản mới: máy 1 phải thấy khoá trên GitHub, không thấy mẩu giấy cũ của mình."""
+        hook = origin.hook("exit 1\n")
+        a, b, new = origin.machine("may1"), origin.machine("may2"), {"content": "c2"}
+        with pytest.raises(L.Unsure):
+            L.acquire(a, "001", origin.commit, NOTE)
+        hook.unlink()
+        sha = L.acquire(b, "001", origin.commit, new)
+        assert L.opened(a, "001") == {"commit": origin.commit, "note": new}
+        with pytest.raises(L.Refused, match="nơi khác"):
+            L.acquire(a, "001", origin.commit, new)
+        assert L.acquire(a, "001", origin.commit, new, take_over=True) == sha
 
     def test_a_wrong_commit_does_not_burn_the_idea(self, origin):
         a = origin.machine("may1")
@@ -308,7 +332,7 @@ class TestResult:
 class TestTampering:
     def _three(self, origin):
         a = origin.machine("may1")
-        shas = [L.acquire(a, f"00{i}", origin.commit, {"content": f"c{i}", "skeleton": f"s{i}"}) for i in (1, 2, 3)]
+        shas = [L.acquire(a, f"00{i}", origin.commit, {"content": f"c{i}"}) for i in (1, 2, 3)]
         return a, shas
 
     def test_untouched_history_is_clean(self, origin):
@@ -323,7 +347,7 @@ class TestTampering:
         with pytest.raises(L.Tampered, match="001"):                     # xoá rồi mở lại: bị chặn
             L.acquire(b, "001", origin.commit, NOTE)
         with pytest.raises(L.Tampered, match="001"):                     # chính máy đã mở cũng không tự đẩy lại
-            L.acquire(a, "001", origin.commit, {"content": "c1", "skeleton": "s1"})
+            L.acquire(a, "001", origin.commit, NOTE)
 
     def test_an_overwritten_lock_is_noticed(self, origin):
         _, shas = self._three(origin)
@@ -357,7 +381,7 @@ class TestTampering:
         spoil()
         assert any("exam-result/001" in x and how in x for x in L.audit(a))
         _git(origin.bare, "update-ref", "refs/tags/exam-result/001", real)
-        L.acquire(a, "002", origin.commit, {"content": "c2", "skeleton": "s2"})
+        L.acquire(a, "002", origin.commit, {"content": "c2"})
         spoil()
         assert any("exam-result/001" in x and how in x for x in L.audit(origin.machine("may2")))
 
@@ -379,6 +403,7 @@ class TestOddMachines:
                        "[core]\n\tautocrlf = true\n[user]\n\tname =\n")
         a = origin.machine("may1")
         hook = a.root / ".git" / "hooks" / "pre-push"
+        hook.parent.mkdir()
         hook.write_text("#!/bin/sh\nexit 1\n", newline="\n")
         hook.chmod(0o755)
         monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))

@@ -2,7 +2,7 @@
 
 Nguồn: `services.entrade.com.vn/chart-api/v2/ohlcs/derivative`, `resolution=1` (API công khai, không có tài liệu, có thể đổi).
 Nến có nhãn giờ VN 09:00 → 14:45 (nến 14:45 = ATC). Có tháng thủng (vd 06/2023 rỗng) ⇒ ghi file rỗng làm dấu, báo cáo.
-Tháng đã có file thì bỏ qua, trừ tháng chưa trọn (tháng hiện tại).
+Tháng đã có file thì bỏ qua, trừ tháng hiện tại và tháng mà file được ghi khi tháng đó chưa hết.
 
     python scripts/import_entrade_1m.py                     # 08/2018 → nay ⇒ data/ext/entrade_1m/VN30F1M/YYYY-MM.parquet
 """
@@ -60,9 +60,10 @@ def run(symbol: str, start: date, end: date, out: Path, get: Callable = http_jso
     rep: dict[tuple[int, int], int] = {}
     for y, m in months(start, end):
         path = d / f"{y:04d}-{m:02d}.parquet"
-        complete = (y, m) < (today.year, today.month)
-        if path.exists() and complete:
-            continue
+        if path.exists() and (y, m) < (today.year, today.month):
+            saved = datetime.fromtimestamp(path.stat().st_mtime, VN)
+            if (saved.year, saved.month) > (y, m):
+                continue
         df = fetch_month(symbol, y, m, get)
         write_dataframe_atomic(df, path)
         rep[(y, m)] = int(df["ts"].dt.date.nunique()) if len(df) else 0

@@ -1231,3 +1231,42 @@ lấy p lớn hơn; luật 5 về kiểm định xác nhận trước live); đ�
 
 **Luật dừng:** hết 24 ý, hoặc hết hai năm kể từ ý thi đầu tiên, mà không ý nào ĐẠT ⇒ dừng tìm lợi thế trong ngày trên giá VN30F1M và ghi kết luận. Chỉ mở lại khi có
 thứ mới thật: dữ liệu loại khác (≥ 500 phiên tick + sổ lệnh), sản phẩm mới, hoặc phí + thuế giảm mạnh.
+
+**Làm rõ khi viết code phòng thi** (23/12/2026, trước ý đầu tiên; không đổi con số nào đã duyệt, không phải lần thử). Code: `backtest/exam/`, `backtest/fence.py`;
+hướng dẫn: `docs/phong_thi.md`. Chỗ luật viết chưa đủ chi tiết thì máy làm như sau.
+
+Cách chấm:
+- **Điều kiện (2)** "tổng lãi ròng từ 2022 dương" tính trên cùng chuỗi đã chia ADR10, không phải VNĐ. Ý ĐẠT vì vậy có thể lỗ tính bằng VNĐ từ 2022; báo cáo cho thấy cả hai.
+- **ADR10 của ngày D** = trung bình (cao − thấp) của 10 phiên có nến liền trước D, hợp đồng tháng gần nhất. Phiên cũ nhất cách D quá 13 phiên theo lịch (kho thiếu
+  nến) ⇒ D không có ADR10 ⇒ lệnh vào ngày D không được chấm. Nến nạp từ 01/10/2019 để đủ lịch sử; trước 2020 không chấm. Sân tập 255 phiên thì 235 phiên có ADR10.
+- **Giới hạn lỗ ngày** trong máy chấm = 0,6 × ADR10, tức 15 điểm chia cho biên độ ngày hiện nay (~25 điểm).
+- **Lật dấu** 2.000.000 lần, để seed không quyết định kết quả sát ngưỡng.
+- **Số lệnh/phiên** chia cho số phiên có ADR10, kể cả ngày đáo hạn.
+- **Kiểu lãi lỗ** đo bằng `backtest.exam.rules.false_alarm` (200.000 bộ) thay cho `backtest.power.simulated_power`: hàm cũ chỉ lặp 400 lần nên không đo được mức
+  0,26 %. Ngưỡng 1,5 lần giữ nguyên.
+- **Khác bot live ở bốn chỗ**, để thước không trôi theo cấu hình của bot: luôn 1 hợp đồng; độ trễ khớp cố định 0,3–0,5 giây; chỉ coi là mất dữ liệu khi im quá 3.600
+  giây (Entrade bỏ phút không có khớp lệnh); giới hạn lỗ ngày như trên. Các giới hạn rủi ro khác như bot live.
+- **Không mô phỏng** ngày giá chạm trần hoặc sàn: máy chấm vẫn cho khớp.
+
+Đăng ký (trượt thì sửa rồi đăng ký lại, không tốn lượt; mỗi lần đo ghi một dòng vào `research/exam/yard_log.jsonl`):
+- **Hai ô để trống** tới kiểm toán chi phí lần 2: `exam.fill_cost` (chi phí khớp đã đo hay còn giả định) và `exam.stop_fill` (stop khớp ở đâu trong nến 1 phút). Còn
+  trống thì không đăng ký được. Đã khoá một ý thì hai ô này và mọi con số của luật chấm phải giữ nguyên cho các ý sau.
+- **Số sân tập** đo trên bản chép sạch của đúng commit sẽ đóng băng, đo lại lần nữa ngay trước khi khoá; khác nhau thì từ chối.
+- **Không nhìn trước, không nhớ quá khứ:** tín hiệu không được đổi khi nến tương lai đổi. Cùng đường giá sân tập mà mang ngày của kỳ thi và mức giá từ 650 tới 1.550 thì
+  lệnh vào không được khác quá 10 % (thử cả cách cộng và cách nhân, đạt một là được: ngưỡng theo điểm, theo phần trăm hay theo ADR đều qua).
+- **Code** không được gọi tên một ngày, đọc file, đọc đồng hồ, nhớ dữ liệu qua biến chung, hay chứa quá 60 con số. Ý chạy trong tiến trình riêng, được dựng lại mỗi sáng
+  như bot khởi động lại, và không nhớ được gì cũ hơn 60 phiên.
+- **Một luật thi một lần:** bỏ tên, con số và chú thích đi mà code trùng một ý đã có chữ ĐẠT/KHÔNG (hoặc chỉ bọc thêm vỏ) ⇒ từ chối. Trùng từ 80 % lệnh sân tập (cùng ngày,
+  cùng chiều) với một ý đã khoá ⇒ máy nói rõ trong hồ sơ để người duyệt quyết.
+
+Lúc thi:
+- **Trước khi khoá** máy diễn tập trọn đường chấm trên nến giả hai lượt; khác nhau, lỗi, hoặc dưới 20 lệnh trên hơn năm năm nến giả ⇒ từ chối.
+- **Kết quả luôn ra ở một mốc giờ định trước** (bội của khung ≥ 10 phút, tính từ lượt diễn tập): chấm xong nhanh hay chậm cũng làm lộ ý trượt vì sao.
+- **Lỗi lúc chấm:** code của ý hỏng trên nến thật ⇒ KHÔNG, không nói là do lỗi. Kho nến hỏng hoặc máy chấm hỏng ⇒ chưa chấm xong, không phải KHÔNG; lượt đã khoá vẫn
+  tính. Phải sửa máy chấm sau khi khoá thì hỏi người dùng trước; ý đó đăng ký lại bằng số mới và mất thêm một lượt.
+- **Chỉ máy của người dùng thi được:** phiên AI trên cloud không đẩy được tag.
+
+Khác:
+- #15 đã đóng, hàng rào ngày không có mục đích cho nó ⇒ không chạy lại được trên nhánh này.
+- **Chưa quyết, hỏi người dùng khi tới lúc:** (a) chấm nhận định sáng (đăng ký 16/11/2026, phiên thứ 60 khoảng 22/02/2027) cần nhãn của các phiên trong khoảng
+  15/10/2026 → 31/03/2027, mà luật trên chỉ cho #12, P1 và kiểm toán chi phí đọc; (b) ý ĐẠT trước 31/03/2027 có được chạy thử trên các phiên đó không.

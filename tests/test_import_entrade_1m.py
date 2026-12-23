@@ -1,6 +1,7 @@
 """Nhập nến 1 phút VN30F1M từ Entrade (`scripts/import_entrade_1m.py`) — #15, research/log.md 09/12/2026."""
 from __future__ import annotations
 
+import os
 from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
@@ -57,6 +58,25 @@ def test_run_skips_existing_complete_months(tmp_path):
     assert len(calls) == 1                                  # chỉ tải lại tháng hiện tại (chưa trọn)
     assert sorted(p.name for p in (tmp_path / "VN30F1M").iterdir()) == ["2020-01.parquet", "2020-02.parquet",
                                                                         "2020-03.parquet"]
+
+
+def test_a_month_saved_before_it_was_over_is_downloaded_again(tmp_path):
+    """Chạy ngày 15, lần sau chạy khi đã sang tháng mới: file cũ mới có nửa tháng."""
+    calls = []
+
+    def get(url, params):
+        calls.append(params["from"])
+        return {"t": [params["from"] + 9 * 3600], "o": [1], "h": [1], "l": [1], "c": [1], "v": [1]}
+
+    def again(saved_at):
+        os.utime(tmp_path / "VN30F1M" / "2020-03.parquet", (saved_at, saved_at))
+        calls.clear()
+        E.run("VN30F1M", date(2020, 3, 1), date(2020, 3, 31), tmp_path, get, pause=0, today=date(2020, 4, 2))
+        return len(calls)
+
+    E.run("VN30F1M", date(2020, 3, 1), date(2020, 3, 15), tmp_path, get, pause=0, today=date(2020, 3, 15))
+    assert again(_ts(2020, 3, 31, 15, 0)) == 1
+    assert again(_ts(2020, 4, 1, 0, 0)) == 0
 
 
 def test_run_empty_month_written_as_empty_marker(tmp_path):

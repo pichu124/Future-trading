@@ -1,0 +1,266 @@
+"""Chạy code của ý trong một TIẾN TRÌNH RIÊNG. Máy chấm và ý chỉ trao đổi từng dòng JSON:
+
+    máy chấm → ý: [nến vừa đóng, vị thế, giá vốn, số nến hôm nay, lịch sử nếu vừa đổi]
+    ý → máy chấm: [tín hiệu, …]; mỗi tín hiệu được dựng lại bằng kiểu gốc của Python sau khi soát từng trường
+
+Vì thế ý không sửa được giá, sổ lệnh, điểm số hay mã thoát của máy chấm, và không thấy nến chưa tới. Mỗi sáng ý được dựng lại từ
+đầu như bot live khởi động lại, và cả tiến trình bị thay sau `MAX_SESSIONS` phiên: thứ cũ hơn hôm nay chỉ có trong `ctx.history`,
+không đếm được đã qua bao nhiêu phiên. Trong tiến trình của ý, mọi lệnh mở file, chạy chương trình, lên mạng đều bị chặn. Đây là
+hàng rào chặn đường tắt, không phải nhà tù: người quyết tâm phá Python thì vẫn có cách, nên người dùng vẫn phải đọc và duyệt từng ý.
+"""
+from __future__ import annotations
+
+import importlib
+import json
+import os
+import subprocess
+import sys
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Callable, ContextManager, Iterator, Optional
+
+ROOT = Path(__file__).resolve().parents[2]
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+
+from core.models import Bar, Signal, SignalAction  # noqa: E402
+from core.settings import Settings  # noqa: E402
+from strategy.base import Strategy, StrategyContext, history_days  # noqa: E402
+
+Start = Callable[[Settings], ContextManager[Strategy]]      # mỗi lần gọi = một lượt chơi với bộ nhớ trắng
+
+# mọi biến môi trường khác bị bỏ: không khoá API, không PYTHONPATH, không thư mục nhà
+KEPT_ENV = frozenset({"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "NUMBER_OF_PROCESSORS", "LD_LIBRARY_PATH", "PYTHONHASHSEED"})
+TICK = 1.0                       # nhịp đồng hồ canh, giây. Đếm nhịp chứ không đo giờ: máy ngủ tám tiếng chỉ tính một nhịp
+BAR_TICKS = 600                  # một nến mà ý tính quá mười phút = lặp vô tận
+RUN_TICKS = 7200                 # tổng thời gian chờ ý trong một lượt; diễn tập chỉ được 30 phút
+MAX_LINE = 10_000                # byte trả lời cho một nến
+MAX_QTY, MAX_PRICE = 1000, 1e6   # rộng hơn mọi lệnh thật, đủ hẹp để máy chấm không tràn số
+MAX_HISTORY = 60                 # phòng thi chỉ có 66 phiên trước ngày chấm đầu tiên
+MAX_SESSIONS = 60                # biến của lớp hay của module cũng không nhớ được lâu hơn lịch sử mà ý được phép xin
+
+
+class NotStarted(RuntimeError):
+    """Ý không khởi động được. Chưa nến nào được gửi sang ⇒ chưa nói gì về ý."""
+
+
+class IdeaFault(RuntimeError):
+    """Code của ý hỏng, chạy mãi không xong, hoặc trả thứ không phải tín hiệu. Lời báo có thể chứa giá: chỉ in khi nến là giả."""
+
+
+class IdeaDied(IdeaFault):
+    """Tiến trình của ý chết hoặc hết bộ nhớ ở nến thứ `at`. Do ý hay do máy thì phải chạy lại mới biết."""
+
+    def __init__(self, at: int):
+        super().__init__(f"tiến trình của ý chết hoặc hết bộ nhớ ở nến thứ {at}")
+        self.at = at
+
+
+# -------------------------------------------------------------- phía máy chấm ----
+
+_ACTIONS = {a.value: a for a in SignalAction}
+
+
+def _is_price(v) -> bool:
+    return type(v) in (int, float) and 0 < v < MAX_PRICE               # NaN và vô cực rớt ở phép so
+
+
+def signal(row, bar: Bar) -> Signal:
+    """Một tín hiệu đọc từ JSON → `Signal`; sai một chỗ ⇒ `IdeaFault`. Tín hiệu qua được đây thì engine không ném lỗi vì nó."""
+    try:
+        symbol, action, qty, stop, take, legs, breakeven = row
+        legs = tuple((px, q) for px, q in legs)
+        fine = (symbol == bar.symbol and isinstance(action, str) and action in _ACTIONS and type(qty) is int and 1 <= qty <= MAX_QTY
+                and type(breakeven) is bool and all(v is None or _is_price(v) for v in (stop, take))
+                and all(_is_price(px) and type(q) is int for px, q in legs))
+        if fine:
+            return Signal(_ACTIONS[action], bar.start + timedelta(seconds=bar.interval_s), symbol, stop, take, "", qty, legs, breakeven)
+    except (TypeError, ValueError):
+        pass
+    raise IdeaFault(f"tín hiệu không hợp lệ: {row!r}")
+
+
+def _row(b: Bar) -> list:
+    return [b.symbol, b.start.isoformat(), b.open, b.high, b.low, b.close, b.volume, b.interval_s, b.volume_reliable]
+
+
+class _Remote:
+    """`Strategy` mà engine gọi; việc thật do tiến trình của ý làm."""
+
+    def __init__(self, root: Path, spec: str, settings: Settings):
+        self._cmd = [sys.executable, "-s", "-P", "-B", "-X", "utf8", str(Path(root) / "backtest" / "exam" / "idea_process.py")]
+        self._env = {"PYTHONHASHSEED": "0"} | {k: v for k, v in os.environ.items() if k.upper() in KEPT_ENV}
+        self._hello = {"spec": spec, "settings": settings.raw}
+        self._p: Optional[subprocess.Popen] = None
+        self._bars, self._waiting, self._stuck, self._closed = 0, False, False, threading.Event()
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def open(self) -> None:
+        """Thay tiến trình của ý bằng một tiến trình mới, bộ nhớ trắng."""
+        self._quit()
+        self._p = subprocess.Popen(self._cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=self._env,
+                                   creationflags=0x08000000 if os.name == "nt" else 0)       # Windows: không bật cửa sổ đen
+        self._sessions, self._history = 0, None
+        try:
+            hello = self._ask(self._hello)
+        except IdeaDied:
+            raise NotStarted("tiến trình của ý không chạy được") from None
+        except IdeaFault as e:
+            raise NotStarted(f"ý không khởi động được: {e}") from None
+        n = hello[0] if hello else None
+        if type(n) is not int or not 0 <= n <= MAX_HISTORY:
+            raise NotStarted(f"history_days phải là số nguyên từ 0 tới {MAX_HISTORY}")
+        self.history_days = n
+
+    def on_bar(self, bar: Bar, ctx: StrategyContext) -> list[Signal]:
+        self._bars += 1
+        if len(ctx.bars_today) == 1:
+            if self._sessions >= MAX_SESSIONS:
+                self.open()
+            self._sessions += 1
+        new = None if ctx.history is self._history else [_row(b) for b in ctx.history]
+        self._history = ctx.history
+        reply = self._ask([_row(bar), ctx.position_qty, ctx.avg_price, len(ctx.bars_today), new])
+        return [signal(x, bar) for x in reply]
+
+    def _ask(self, message) -> list:
+        self._waiting = True
+        try:
+            self._p.stdin.write(json.dumps(message).encode() + b"\n")
+            self._p.stdin.flush()
+            line = self._p.stdout.readline(MAX_LINE)
+        except OSError:                                             # ống đứt: tiến trình kia đã chết
+            line = b""
+        self._waiting = False
+        if self._stuck:
+            raise IdeaFault(f"ý tính quá lâu ở nến thứ {self._bars}")
+        if not line.endswith(b"\n"):
+            raise IdeaFault("ý trả lời quá dài") if len(line) == MAX_LINE else IdeaDied(self._bars)
+        try:
+            reply = json.loads(line)
+        except (ValueError, RecursionError):
+            reply = None
+        if isinstance(reply, dict):
+            raise IdeaDied(self._bars) if reply.get("memory") else IdeaFault(str(reply.get("error")))
+        if not isinstance(reply, list):
+            raise IdeaFault("ý trả lời không đúng dạng")
+        return reply
+
+    def _watch(self) -> None:
+        total = same = last = 0
+        while not self._closed.wait(TICK):
+            if not self._waiting:
+                same = 0
+                continue
+            total, same, last = total + 1, same + 1 if self._bars == last else 1, self._bars
+            if same >= BAR_TICKS or total >= RUN_TICKS:
+                self._stuck = True
+                self._p.kill()
+                return
+
+    def close(self) -> None:
+        self._closed.set()
+        self._quit()
+
+    def _quit(self) -> None:
+        if self._p is None:
+            return
+        self._p.kill()
+        self._p.wait()
+        for pipe in (self._p.stdin, self._p.stdout):
+            try:
+                pipe.close()
+            except OSError:                                         # còn chữ chưa đẩy hết vào một ống đã đứt
+                pass
+
+
+@contextmanager
+def start(root: Path, spec: str, settings: Settings) -> Iterator[_Remote]:
+    """Mở tiến trình của ý `spec` (`strategy.<file>:<Lớp>`) từ cây code `root`; ra khỏi `with` là nó bị giết."""
+    remote = _Remote(root, spec, settings)
+    try:
+        remote.open()
+        yield remote
+    finally:
+        remote.close()
+
+
+# ------------------------------------------------------------------ phía của ý ----
+
+_BANNED = ("open", "os.", "shutil.", "subprocess.", "socket.", "ctypes.", "winreg.", "_winapi.", "tempfile.", "glob.", "pathlib.")
+
+
+def _seal() -> Callable[[], None]:
+    """Từ đây tiến trình này không ghi file, không chạy chương trình, không lên mạng; chỉ còn đọc được cây code của nó và thư viện
+    Python, để import. Gọi hàm trả về thì cấm nốt việc đọc."""
+    homes = [os.path.join(os.path.realpath(p), "") for p in {str(ROOT), sys.prefix, sys.base_prefix, sys.exec_prefix, *sys.path} if p]
+
+    def importing(event: str, args) -> bool:
+        if event == "open":
+            path, mode, flags = args
+            if set(mode or "") & set("wax+") or (mode is None and flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)):
+                return False
+        elif event not in ("os.listdir", "os.scandir"):
+            return False
+        return isinstance(args[0], (str, bytes)) and os.path.realpath(os.fsdecode(args[0])).startswith(tuple(homes))
+
+    def guard(event: str, args) -> None:
+        if event.startswith(_BANNED) and not (homes and importing(event, args)):
+            raise PermissionError(f"ý không được phép: {event}")
+    sys.addaudithook(guard)
+    return homes.clear
+
+
+def _bar(row: list) -> Bar:
+    return Bar(row[0], datetime.fromisoformat(row[1]), *row[2:])
+
+
+def _serve() -> None:
+    import _strptime  # noqa: F401  # datetime.strptime nạp nó lần đầu dùng, lúc đó đã khoá file
+    import linecache
+    import signal as signals
+    import traceback
+    signals.signal(signals.SIGINT, signals.SIG_IGN)                 # Ctrl+C là việc của máy chấm: nó giết tiến trình này
+    inp, out, nowhere = os.fdopen(os.dup(0), "rb"), os.fdopen(os.dup(1), "wb"), os.open(os.devnull, os.O_RDWR)
+    os.dup2(nowhere, 0), os.dup2(nowhere, 1)                        # chữ ý in ra không lẫn vào câu trả lời
+
+    def say(x) -> None:
+        out.write(json.dumps(x).encode() + b"\n")
+        out.flush()
+    try:
+        hello = inp.readline()
+        stop_reading = _seal()
+        module, _, cls = json.loads(hello)["spec"].partition(":")
+        idea = getattr(importlib.import_module(module), cls)
+
+        def build() -> Strategy:                                    # cấu hình cũng dựng lại: không gửi gì qua nó tới ngày mai được
+            return idea.from_settings(Settings(json.loads(hello)["settings"])) if hasattr(idea, "from_settings") else idea()
+        strategy = build()
+        for name in [n for n in sys.modules if n.startswith("strategy.")]:
+            linecache.getlines(sys.modules[name].__file__)          # để lời báo lỗi có dòng code: đọc trước khi khoá file
+        days = history_days(strategy)
+        stop_reading()
+        say([days])
+        today: list[Bar] = []
+        history: tuple[Bar, ...] = ()
+        for line in inp:
+            row, net, avg, count, new = json.loads(line)
+            if new is not None:
+                history = tuple(map(_bar, new))
+            if count == 1:
+                strategy = build()
+                today.clear()
+            today.append(_bar(row))
+            say([[s.symbol, s.action.value, s.qty, s.stop_loss, s.take_profit, s.take_profits, s.breakeven_after_first_tp]
+                 for s in strategy.on_bar(today[-1], StrategyContext(net, avg, tuple(today), history)) or ()])
+    except MemoryError:
+        say({"memory": True})
+    except BaseException:                                           # kể cả SystemExit
+        say({"error": traceback.format_exc()[-3000:]})
+
+
+if __name__ == "__main__":
+    _serve()
+    os._exit(0)                                                     # bỏ atexit và luồng nền mà ý có thể để lại

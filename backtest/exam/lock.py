@@ -73,8 +73,9 @@ def _kill_tree(p: subprocess.Popen) -> None:
 
 
 def call(cmd: Sequence[str], env: Mapping[str, str], cwd: Optional[Path] = None, data: bytes = b"",
-         timeout: Optional[float] = None) -> tuple[Optional[int], bytes, bytes]:
-    """(mã thoát | None khi hết giờ, stdout, stderr). Ra file tạm thay vì ống: trên Windows ống bị tiến trình cháu giữ làm treo."""
+         timeout: Optional[float] = None, stop: Callable[[], bool] = lambda: False) -> tuple[Optional[int], bytes, bytes]:
+    """(mã thoát | None khi hết giờ hay `stop()`, stdout, stderr). Ra file tạm thay vì ống: trên Windows ống bị tiến trình cháu
+    giữ làm treo."""
     own_group = {"creationflags": 0x08000000} if os.name == "nt" else {"start_new_session": True}   # Windows: không bật cửa sổ đen
     end = None if timeout is None else time.monotonic() + timeout
     with tempfile.TemporaryFile() as inp, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
@@ -82,7 +83,7 @@ def call(cmd: Sequence[str], env: Mapping[str, str], cwd: Optional[Path] = None,
         p = subprocess.Popen(cmd, stdin=inp, stdout=out, stderr=err, env=dict(env), cwd=cwd, **own_group)
         rc: Optional[int] = None
         try:
-            while rc is None and (end is None or time.monotonic() < end):
+            while rc is None and not stop() and (end is None or time.monotonic() < end):
                 try:
                     rc = p.wait(0.5 if end is None else min(0.5, max(0.0, end - time.monotonic())))
                 except subprocess.TimeoutExpired:                   # chờ từng nhịp: trên Windows Ctrl+C không ngắt được một lần chờ dài
@@ -101,8 +102,8 @@ def git(root: Path, *args: str, data: bytes = b"", timeout: float = 60.0) -> tup
     return rc, out, err.decode("utf-8", "replace").strip()[:300]
 
 
-def must(place: Place, *args: str, data: bytes = b"") -> bytes:
-    rc, out, err = git(place.root, *args, data=data)
+def must(place: Place, *args: str, data: bytes = b"", timeout: float = 60.0) -> bytes:
+    rc, out, err = git(place.root, *args, data=data, timeout=timeout)
     if rc != 0:
         raise Unsure(f"git {args[0]} lỗi: {err}")
     return out
@@ -228,12 +229,12 @@ def locked(place: Place) -> dict[str, dict]:
 def opened(place: Place, idea: str) -> Optional[dict]:
     """{'commit', 'note'} mà ý này đã khoá (máy này nhớ, hoặc đọc từ GitHub); None = chưa ai mở."""
     claim, there = _claim(place, idea), locked(place).get(idea)
-    found = claim if claim and (claim["held"] or there) else there      # đẩy chưa tới GitHub ⇒ coi như chưa mở
+    found = there or (claim if claim and claim["held"] else None)       # đẩy chưa tới GitHub ⇒ coi như chưa mở
     return found and {k: found[k] for k in ("commit", "note")}
 
 
-def acquire(place: Place, idea: str, commit: str, note: Mapping[str, str], take_over: bool = False) -> str:
-    """Khoá ý cho máy này rồi trả sha của khoá. `note` = {'content': hash hồ sơ đóng băng, 'skeleton': hash bộ xương luật}.
+def acquire(place: Place, idea: str, commit: str, note: Mapping, take_over: bool = False) -> str:
+    """Khoá ý cho máy này rồi trả sha của khoá. `note` = {'content': hash hồ sơ đóng băng, 'python': bản Python, 'frame': khung giờ}.
 
     `take_over`: máy này nhận tiếp một khoá đã có, chỉ khi nội dung y hệt (máy cũ hỏng hoặc mất thư mục state)."""
     if not valid_id(idea):
@@ -243,8 +244,8 @@ def acquire(place: Place, idea: str, commit: str, note: Mapping[str, str], take_
     if bad := _problems(place, refs, notes):
         raise Tampered("; ".join(bad))
     claim = _claim(place, idea)
-    if claim and not claim["held"] and name not in refs and (claim["commit"], claim["note"]) != (commit, note):
-        (place.state / f"{idea}.json").unlink()                     # lần đẩy trước chưa tới GitHub, ý đã được sửa và duyệt lại
+    if claim and not claim["held"] and (refs[name] != claim["sha"] if name in refs else (claim["commit"], claim["note"]) != (commit, note)):
+        (place.state / f"{idea}.json").unlink()                     # lần đẩy trước chưa tới GitHub; ý đã sửa, hoặc máy khác đã khoá
         claim = None
     if claim is None:
         if name in refs:
@@ -252,9 +253,6 @@ def acquire(place: Place, idea: str, commit: str, note: Mapping[str, str], take_
                 raise Refused(f"ý {idea} đã được mở ở nơi khác ({notes[name].get('host')}, {notes[name].get('time')})")
             claim = {"host": place.host, "sha": refs[name], "commit": notes[name]["commit"], "note": notes[name]["note"], "held": True}
         else:
-            twin = [n for n, x in notes.items() if x.get("note", {}).get("skeleton") == note["skeleton"]]
-            if twin:
-                raise Refused(f"ý {idea} là cùng một luật với {twin[0]} (chỉ khác tên hoặc con số); mỗi luật thi một lần")
             sha = _object(place, name, commit, "commit", {
                 "id": idea, "nonce": secrets.token_hex(16), "host": place.host, "commit": commit, "note": note,
                 "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),

@@ -1,4 +1,5 @@
 """Kho nến của phòng thi: đổi mã F1M/F2M, ADR10 từng ngày, bản kê hash. Chỉ nến giả."""
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 
 import pandas as pd
@@ -6,6 +7,7 @@ import pytest
 
 from backtest.exam import bars as B
 from backtest.exam import fake
+from backtest.exam.rules import RULES
 from backtest.fence import SealedDates
 from core import contracts
 from core.calendar import TradingCalendar
@@ -186,6 +188,14 @@ class TestManifest:
         for s in B.SERIES:
             (store / s / "2022-01.parquet").unlink(missing_ok=True)
         B.check_manifest(store, want)
+
+    def test_a_month_left_out_on_purpose_is_counted(self, store):
+        """Bỏ một tháng xấu khỏi kho rồi lập lại bản kê thì hai bên vẫn khớp nhau; chỉ số phiên nói ra."""
+        firsts, last = (date(2021, 12, 1), date(2022, 1, 1)), date(2022, 1, 14)
+        rules = replace(RULES, windows=firsts, sessions=tuple(len(_sessions(d, last)) for d in firsts))
+        assert B.too_short(B.manifest(store, last), rules) == []
+        (store / "VN30F1M/2021-12.parquet").unlink()                        # F2M còn đủ thì không bù được
+        assert [p for p in B.too_short(B.manifest(store, last), rules)] == ["bản kê nến chỉ có 9 phiên từ 12/2021, luật chấm trên 32 phiên"]
 
     def test_manifest_holds_counts_and_hashes_only(self, store):
         m = B.manifest(store, date(2022, 1, 14))

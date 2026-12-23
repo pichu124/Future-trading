@@ -2,15 +2,17 @@
 
 Danh sách TRẮNG: chỉ vài thư viện tính toán, `core.models`, `strategy.*`. Mục đích là chặn nhầm lẫn và đường tắt của AI
 viết code (đọc file, nhớ giá qua biến chung, thuộc lòng ngày hoặc mức giá lịch sử), không phải chống kẻ phá hoại.
+Nhận BYTE của file thì dòng khai bảng mã được hiểu y như lúc Python chạy file đó.
 """
 from __future__ import annotations
 
 import ast
 import hashlib
 import re
-from typing import Optional
+from typing import Optional, Union
 
 MAX_NUMBERS = 60                 # nhiều hằng số hơn = bảng thuộc lòng, không phải một luật
+MAX_TEXT = 40                    # chữ dài hơn (ngoài chú thích, `reason=` và lời báo lỗi) cũng vậy
 _PRICE_LIKE = 300                # hằng số từ mức này trở lên giống mức giá VN30F, năm hoặc ngày viết liền
 
 _ANY = None                       # chỉ cho thư viện không mang theo sys, builtins hay random
@@ -26,8 +28,8 @@ _IMPORTS: dict[str, Optional[frozenset[str]]] = {
     "core.calendar": frozenset({"TradingCalendar"}),
 }
 _NAMES = frozenset({"open", "exec", "eval", "compile", "__import__", "globals", "locals", "vars", "dir", "getattr", "setattr",
-                    "delattr", "input", "breakpoint", "print", "exit", "quit", "help", "hash", "id", "memoryview", "object",
-                    "__builtins__"})
+                    "delattr", "format", "input", "breakpoint", "print", "exit", "quit", "help", "hash", "id", "memoryview", "object"})
+_BY_TEXT = frozenset({"format", "format_map", "path"})           # đọc thuộc tính bằng chữ; Settings.path đưa ra pathlib.Path
 _CLOCK = frozenset({"now", "today", "utcnow", "fromtimestamp"})
 _NAMING_A_DATE = frozenset({"year", "toordinal", "timestamp", "isoformat", "isocalendar", "strftime", "ctime", "timetuple",
                             "utctimetuple", "min", "max"})
@@ -71,7 +73,7 @@ def _check_imports(n: ast.AST, bad) -> None:
     elif isinstance(n, ast.ImportFrom):
         module = n.module or ""
         for a in n.names:
-            allowed = a.name != "*" and not n.level and (
+            allowed = a.name != "*" and not a.name.startswith("__") and not n.level and (
                 module.startswith("strategy.") or
                 (module in _IMPORTS and (_IMPORTS[module] is _ANY or a.name in _IMPORTS[module])))
             if not allowed:
@@ -110,6 +112,8 @@ def _check_attribute(n: ast.Attribute, declared: set[int], bad) -> None:
     owner = n.value.id if isinstance(n.value, ast.Name) else None
     if n.attr.startswith(_FRAMES) or n.attr == "raw" or (n.attr.startswith("_") and owner not in ("self", "cls")):
         bad(n, f"thuộc tính .{n.attr} chọc vào ruột Python hoặc cấu hình chung")
+    elif n.attr in _BY_TEXT:
+        bad(n, f".{n.attr} với tới được thứ không nằm trong nến")
     elif n.attr in _CLOCK:
         bad(n, f".{n.attr} đọc đồng hồ máy")
     elif n.attr in _NAMING_A_DATE:
@@ -128,22 +132,25 @@ def _check_constant(n: ast.Constant, bad) -> None:
         bad(n, f"số {v} giống mức giá, năm hoặc ngày viết liền; viết theo ADR, giờ hoặc phút")
 
 
-def problems(source: str) -> list[str]:
+def problems(source: Union[str, bytes]) -> list[str]:
     """Các lý do KHÔNG cho file này vào phòng thi; [] = sạch."""
     try:
         tree = ast.parse(source)
-    except SyntaxError as exc:
-        return [f"dòng {exc.lineno or 0}: không phải Python hợp lệ"]
+    except (SyntaxError, ValueError) as exc:                            # ValueError: có byte 0
+        return [f"dòng {getattr(exc, 'lineno', 0) or 0}: không phải Python hợp lệ"]
     found: set[tuple[int, str]] = set()
     bad = lambda n, why: found.add((getattr(n, "lineno", 0), why))   # noqa: E731
     declared, docs = _declared(tree), _docstrings(tree)
     in_reason = {id(x) for n in ast.walk(tree) if isinstance(n, ast.keyword) and n.arg == "reason" for x in ast.walk(n)}
+    in_raise = {id(x) for n in ast.walk(tree) if isinstance(n, ast.Raise) for x in ast.walk(n)}
     _check_module_level(tree, bad)
     numbers = 0
     for n in ast.walk(tree):
         _check_imports(n, bad)
-        if isinstance(n, ast.Name) and n.id in _NAMES:
+        if isinstance(n, ast.Name) and (n.id in _NAMES or n.id.startswith("__")):
             bad(n, f"dùng {n.id}")
+        elif isinstance(n, ast.Match):
+            bad(n, "match/case đọc được thuộc tính theo tên")
         elif isinstance(n, ast.Attribute):
             _check_attribute(n, declared, bad)
         elif isinstance(n, ast.Subscript) and isinstance(n.value, ast.Attribute) and n.value.attr == "symbol":
@@ -163,6 +170,8 @@ def problems(source: str) -> list[str]:
         elif isinstance(n, ast.Constant) and id(n) not in docs:
             _check_constant(n, bad)
             numbers += isinstance(n.value, (int, float)) and not isinstance(n.value, bool)
+            if isinstance(n.value, bytes) or (isinstance(n.value, str) and len(n.value) > MAX_TEXT and id(n) not in in_reason | in_raise):
+                bad(n, f"dữ liệu viết thành chữ (byte, hoặc dài hơn {MAX_TEXT} ký tự)")
         elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("date", "datetime") and n.args:
             bad(n, "dựng một ngày cụ thể")
         if isinstance(n, (ast.FunctionDef, ast.Lambda)):
@@ -188,11 +197,13 @@ class _Bare(ast.NodeTransformer):
     """Bỏ mọi thứ không phải luật: tên tự đặt, hằng số, chữ, chú thích kiểu, `reason=`."""
 
     def __init__(self, tree: ast.Module):
-        self.alias = {a.asname or a.name: f"{n.module}.{a.name}" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
-                      for a in n.names}
-        names, fields = [], []
+        self.alias, names, fields = {}, [], []
         for n in ast.walk(tree):
-            if isinstance(n, (ast.FunctionDef, ast.ClassDef)):
+            if isinstance(n, ast.ImportFrom):
+                own = (n.module or "").startswith("strategy.") and n.module != "strategy.base"       # tên tự đặt, chỉ nằm ở file khác
+                names += [a.asname or a.name for a in n.names if own]
+                self.alias |= {a.asname or a.name: f"{n.module}.{a.name}" for a in n.names if not own}
+            elif isinstance(n, (ast.FunctionDef, ast.ClassDef)):
                 names.append(n.name)
                 fields.append(n.name)
             elif isinstance(n, ast.arg):
@@ -271,7 +282,7 @@ def _dump(n) -> str:
     return "[" + ",".join(map(_dump, n)) + "]" if isinstance(n, list) else repr(n)
 
 
-def skeleton(source: str) -> str:
+def skeleton(source: Union[str, bytes]) -> str:
     """SHA-256 của luật sau khi bỏ tên, số, chữ và chú thích."""
     tree = ast.parse(source)
     docs = _docstrings(tree)
