@@ -12,6 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        part: ["test_exam", "not test_exam"]      # phòng thi chiếm hơn nửa thời gian, nhất là trên Windows
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,4 +22,4 @@ jobs:
       - name: Install deps
         run: pip install -r requirements.txt
       - name: Run tests
-        run: python -m pytest
+        run: python -m pytest -k "${{ matrix.part }}"

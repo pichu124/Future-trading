@@ -102,7 +102,7 @@ class World:
         monkeypatch.setattr(R, "RULES", SMALL)
         monkeypatch.setattr(cli, "RULES", SMALL)
         monkeypatch.setattr(R, "MIN_TRADES", 10)
-        self.waited = []
+        self.waited, self.before = [], None
 
     def machine(self, name):
         root = self.tmp / name
@@ -116,6 +116,8 @@ class World:
         git((place or self.place).root, "push", "-q", "origin", f"HEAD:{branch}")
 
     def run(self, idea, place=None, **kw):
+        if self.before is None:                                    # Windows: hai file tạm của capfd nằm sẵn ở đây
+            self.before = set(self.temp.iterdir())
         return R.run(place or self.place, idea, kw.pop("store", self.store), TODAY, self.reports, say=self.said.append, **kw)
 
     def tags(self):
@@ -143,15 +145,14 @@ class World:
 
 
 @pytest.fixture
-def w(capfd, built, tmp_path, monkeypatch):
-    """`capfd` đứng trước: hai file tạm của nó (Windows thấy được) nằm ngoài thư mục tạm mà `silent` soi."""
+def w(built, tmp_path, monkeypatch):
     return World(built, tmp_path, monkeypatch)
 
 
 def silent(w, capfd):
     """Không còn file nào, không chữ nào lọt ra màn hình, không con số nào giống giá trong lời kể."""
     out, err = capfd.readouterr()
-    assert (out, err) == ("", "") and list(w.temp.iterdir()) == []
+    assert (out, err) == ("", "") and set(w.temp.iterdir()) == w.before
     assert not re.search(r"\d[.,]\d|\d{4}", " ".join(w.said))
 
 
