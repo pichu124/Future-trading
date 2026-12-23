@@ -1,5 +1,16 @@
 # Tiến độ
 
+## 2026-12-23 — Đề xuất "bộ công cụ AI tự học" (chỉ tài liệu + mô phỏng số giả, CHƯA duyệt, chưa viết module nào)
+
+- `research/self_learning_design_2026-12.md`: trả lời câu "có xây được bot/AI tự học liên tục và tự đổi theo giai đoạn thị trường không". AI đề xuất và thử ở
+  sân tập (255 phiên đã xem), máy chấm mỗi ý một lần trong "phòng thi" (nến Entrade 08/2018 → 21/07/2025, chấm từ 2020), phiên mới xác nhận, người dùng quyết
+  tiền thật. Kèm bốn chỗ sửa luật cần người dùng duyệt (§8) và luật dừng (§9).
+- `research/self_learning_sim.py`: mô phỏng 12 phần, chỉ số giả, ~1 phút; mọi con số mô phỏng trong tài liệu lấy từ đây.
+- Dữ liệu thật chỉ đếm cấu trúc (số phiên, số nến, biên độ ngày). Không mở phòng thi, không mở OOS-A, `n_trials` giữ 15.
+- Test: không thêm code vào bot nên không có test mới; chạy lại toàn bộ test cũ.
+- Rủi ro / giả định: tỉ lệ ý có lợi thế thật (0,2–1 %) là giả định; nhiễu phân phối chuẩn; biểu phí hôm nay áp cho mọi năm, spread các năm cũ không đo được;
+  thiếu lịch nghỉ 2018–2024 và chênh roll; mức phí 0,66 điểm chờ kiểm toán chi phí lần 2.
+
 ## 2026-12-12 — Đối chứng vào lệnh ngẫu nhiên khớp cặp (backtest/random_entry.py) — chỗ hở 3/3
 
 - arXiv 2612.14486 §8.1 / 2612.13072: tách kỹ năng chọn thời điểm khỏi "thiên một phía + drift". Mỗi lệnh thật ⇒ lệnh
