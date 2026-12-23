@@ -99,7 +99,7 @@ class TestOnlyOneMachine:
         a, b = origin.machine("may1"), origin.machine("may2")
         sha = L.acquire(a, "001", origin.commit, NOTE)
         assert origin.ref("exam/001") == sha
-        with pytest.raises(L.Refused, match="nơi khác"):
+        with pytest.raises(L.Refused, match="nơi khác.*--take-over"):
             L.acquire(b, "001", origin.commit, NOTE)
         assert origin.ref("exam/001") == sha
 
@@ -128,8 +128,27 @@ class TestOnlyOneMachine:
         L.acquire(a, "001", origin.commit, NOTE)
         b.state.mkdir()
         (b.state / "001.json").write_bytes((a.state / "001.json").read_bytes())
-        with pytest.raises(L.Refused, match="may1"):
+        with pytest.raises(L.Refused, match="may1.*--take-over"):
             L.acquire(b, "001", origin.commit, NOTE)
+
+    def test_a_folder_copied_from_a_dead_machine_can_be_taken_over(self, origin):
+        """Máy cũ hỏng, người dùng chép cả thư mục bot (có state/) sang máy mới, hoặc Windows đổi tên máy: không được kẹt mãi."""
+        a, b = origin.machine("may1"), origin.machine("may2")
+        sha = L.acquire(a, "001", origin.commit, NOTE)
+        shutil.copytree(a.state, b.state)
+        assert L.acquire(b, "001", origin.commit, NOTE, take_over=True) == sha
+        assert L.acquire(b, "001", origin.commit, NOTE) == sha          # từ đây máy 2 chạy tiếp như bình thường
+
+    def test_a_copied_claim_that_never_reached_github_is_no_claim(self, origin):
+        """Máy cũ chưa đẩy được khoá thì chưa có gì để nhận tiếp: máy mới tự khoá bằng tên mình."""
+        hook = origin.hook("exit 1\n")
+        a, b = origin.machine("may1"), origin.machine("may2")
+        with pytest.raises(L.Unsure):
+            L.acquire(a, "001", origin.commit, NOTE)
+        hook.unlink()
+        shutil.copytree(a.state, b.state)
+        assert L.acquire(b, "001", origin.commit, NOTE) == origin.ref("exam/001")
+        assert L.locked(b)["001"]["host"] == "may2"
 
     def test_a_machine_that_lost_its_claim_can_take_over_only_when_asked(self, origin):
         a, b = origin.machine("may1"), origin.machine("may2")
@@ -217,6 +236,17 @@ class TestResume:
         assert (origin.ref("exam/001") is None) == (point == "_save")
         assert L.acquire(a, "001", origin.commit, NOTE) == claimed == origin.ref("exam/001")
 
+    def test_a_claim_file_is_whole_or_absent(self, origin, monkeypatch):
+        """Mất điện giữa lúc ghi file nhận chỗ thì không được để lại file rỗng: file hỏng nghĩa là "không biết", và ý kẹt ở đó."""
+        a = origin.machine("may1")
+        monkeypatch.setattr(L.os, "fsync", lambda fd: (_ for _ in ()).throw(KeyboardInterrupt))
+        with pytest.raises(KeyboardInterrupt):
+            L.acquire(a, "001", origin.commit, NOTE)
+        assert not list(a.state.glob("0??.json")) and origin.ref("exam/001") is None
+        monkeypatch.undo()
+        assert L.acquire(a, "001", origin.commit, NOTE) == origin.ref("exam/001")
+        assert [f.name for f in a.state.iterdir()] == ["001.json"]      # không để lại file tạm
+
     def test_a_rerun_learns_which_commit_was_locked(self, origin):
         """Sau khi khoá, nhánh có thể đã đi tiếp ⇒ chạy lại phải lấy commit và nội dung ĐÃ KHOÁ, không lấy HEAD."""
         a, b = origin.machine("may1"), origin.machine("may2")
@@ -280,6 +310,9 @@ class TestResume:
         L.acquire(a, "001", origin.commit, NOTE)
         with pytest.raises(L.Refused, match="nội dung"):
             L.acquire(a, "001", origin.commit, {**NOTE, "content": "c2"})
+        _git(a.root, "commit", "-qm", "code khác", "--allow-empty")
+        with pytest.raises(L.Refused, match="nội dung"):
+            L.acquire(a, "001", _git(a.root, "rev-parse", "HEAD"), NOTE)
 
     def test_a_broken_claim_file_is_not_taken_as_absent(self, origin):
         a = origin.machine("may1")

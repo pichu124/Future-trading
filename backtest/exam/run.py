@@ -26,6 +26,7 @@ from backtest.exam.idea_process import KEPT_ENV
 from backtest.exam.registry import NotAllowed
 from backtest.exam.rules import DAT, KHONG, RULES
 from core.settings import load_settings
+from utils.atomic_io import read_json
 
 OFFICIAL = "github.com/pichu124/future-trading"            # khoá ở kho khác thì máy kia không thấy
 MIN_TRADES = 20
@@ -49,13 +50,24 @@ def _text(place: lock.Place, *args: str) -> str:
     return lock.must(place, *args).decode("utf-8").strip()
 
 
-def _newer(place: lock.Place, name: str) -> list[str]:
-    """Các nhánh trên GitHub có bản khác của file `name`, sửa trong một commit mà bản ở đây chưa có."""
-    mine, out = _text(place, "rev-parse", f"HEAD:{name}"), []
-    for ref in _text(place, "for-each-ref", "--format=%(refname)", f"refs/remotes/{place.remote}/").split():
+def _branches(place: lock.Place) -> dict[str, str]:
+    """{nhánh ĐANG có trên GitHub: ref vừa tải về}. Nhánh đã xoá ở đó thì máy này vẫn còn giữ ref cũ, nên không nhìn vào ref để đếm."""
+    lock.must(place, "fetch", "-q", "--no-tags", place.remote, f"+refs/heads/*:refs/remotes/{place.remote}/*", timeout=600)
+    names = [ln.split("\trefs/heads/", 1)[1] for ln in _text(place, "ls-remote", "--heads", place.remote).splitlines()]
+    return {n: f"refs/remotes/{place.remote}/{n}" for n in names}
+
+
+def _newer(place: lock.Place, branches: Mapping[str, str], name: str) -> list[str]:
+    """Các nhánh có bản MỚI HƠN của file `name`: nhánh đi tiếp từ đây, hoặc nhánh rẽ mà lần sửa file ở đó không cũ hơn ở đây. Bản sửa dở
+    ở một nhánh đã bỏ thì không tính, vì `git pull` cũng không làm nó mất đi."""
+    def when(ref: str) -> int:
+        return int(_text(place, "log", "-1", "--format=%ct", ref, "--", name) or 0)
+    mine, at, out = _text(place, "rev-parse", f"HEAD:{name}"), when("HEAD"), []
+    for branch, ref in branches.items():
         there = lock.git(place.root, "rev-parse", "-q", "--verify", f"{ref}:{name}")[1].decode().strip()
-        if there != mine and _text(place, "rev-list", "-1", ref, "^HEAD", "--", name):
-            out.append(ref.removeprefix("refs/remotes/"))
+        if there != mine and _text(place, "rev-list", "-1", ref, "^HEAD", "--", name) and (
+                when(ref) >= at or lock.git(place.root, "merge-base", "--is-ancestor", "HEAD", ref)[0] == 0):
+            out.append(branch)
     return out
 
 
@@ -69,10 +81,10 @@ def preflight(place: lock.Place, idea: str, store: Path, today: date) -> tuple[s
     if {plain_url(u) for u in urls.splitlines()} != {OFFICIAL}:
         bad.append(f"{place.remote} phải trỏ tới {OFFICIAL}")
     head = _text(place, "rev-parse", "HEAD")
-    lock.must(place, "fetch", "-q", "--no-tags", place.remote, timeout=600)
-    if newer := _newer(place, f"{registry.IDEAS}/{idea}.json"):
-        bad.append(f"nhánh {', '.join(newer)} có hồ sơ ý {idea} mới hơn bản ở đây (git pull)")
-    if not _text(place, "for-each-ref", "--contains", head, f"refs/remotes/{place.remote}/"):
+    branches = _branches(place)
+    if newer := _newer(place, branches, f"{registry.IDEAS}/{idea}.json"):
+        bad.append(f"nhánh {', '.join(newer)} trên GitHub có hồ sơ ý {idea} mới hơn bản ở đây: git switch {newer[0]} rồi git pull")
+    if not {*_text(place, "for-each-ref", "--format=%(refname)", "--contains", head).split()} & {*branches.values()}:
         bad.append("commit hiện tại chưa có trên GitHub (git push nhánh này trước)")
     if x["min_per_day"] != room.min_per_day(load_settings(root / "config" / "settings.yaml")):
         bad.append("số lệnh/phiên tối thiểu trong hồ sơ khác luật")
@@ -80,6 +92,9 @@ def preflight(place: lock.Place, idea: str, store: Path, today: date) -> tuple[s
     bad += bars.too_short(want, RULES)
     if gone := bars.absent(store, want):
         bad.append(f"kho nến {store} thiếu {len(gone)} file: {', '.join(gone[:5])}")
+    elif read_json(place.state / bars.CHECKED, {}).get("stamp") != bars.stamp(store, want):
+        bad.append(f"kho nến {store} chưa đối chiếu với bản kê trên máy này, hoặc đã đổi từ lần đối chiếu trước: chạy "
+                   "python -m backtest.exam bars check rồi gõ lại")
     bad += registry.conflicts(root, x["strategy"], locks, words)
     if registry.time_is_up(locks, words, today):
         bad.append("đã quá hai năm kể từ ý thi đầu tiên mà chưa ý nào ĐẠT: dừng (CLAUDE.md mục 6b)")
@@ -148,11 +163,11 @@ def rehearse(tree: Path, x: Mapping, store: Path) -> int:
         code, said = child(tree, mode, *args, hash_seed=seed, timeout=REHEARSAL_SECONDS, stop=halt.is_set)
         return code, said, time.monotonic() - begun
     with ThreadPoolExecutor(3) as pool:
-        jobs = [pool.submit(go, 0, "rehearse", x["id"]), pool.submit(go, 1, "rehearse", x["id"]),
-                pool.submit(go, 0, "yard", x["strategy"], Path(store).resolve())]
-        try:                                               # chờ từng nhịp: Windows không ngắt được một lần chờ khoá dài
+        try:
+            jobs = [pool.submit(go, 0, "rehearse", x["id"]), pool.submit(go, 1, "rehearse", x["id"]),
+                    pool.submit(go, 0, "yard", x["strategy"], Path(store).resolve())]
             while not all(j.done() for j in jobs) and all(j.result()[0] in (0, PASSED, FAILED) for j in jobs if j.done()):
-                time.sleep(0.2)
+                time.sleep(0.2)                            # chờ từng nhịp: Windows không ngắt được một lần chờ khoá dài
         finally:
             halt.set()                                     # một việc hỏng hay Ctrl+C ⇒ dừng luôn các việc kia
     *plays, yard = [j.result() for j in jobs]
@@ -180,7 +195,7 @@ def score(place: lock.Place, tree: Path, idea: str, store: Path, frame: int) -> 
         return DAT if code == PASSED else KHONG
     why = {None: f"quá {SCORING_SECONDS / 3600:g} giờ (máy ngủ giữa chừng?); gõ lại đúng lệnh này, vẫn vậy thì báo trong phiên AI",
            BAD_BARS: f"{said}. Kiểm kho: python -m backtest.exam bars check; sửa xong gõ lại đúng lệnh này",
-           BROKEN: f"máy chấm hỏng ({said.strip()}), không phải ý trượt. Gõ lại đúng lệnh này một lần; vẫn vậy thì dán dòng này vào phiên AI"}
+           BROKEN: f"{said.strip()}. Đây không phải chữ KHÔNG. Gõ lại đúng lệnh này một lần; vẫn vậy thì dán dòng này vào phiên AI"}
     raise NotGraded(f"ý {idea} chưa chấm xong: " + why.get(code, f"tiến trình chấm bị ngắt (mã {code}); gõ lại đúng lệnh này"))
 
 
@@ -194,6 +209,8 @@ def run(place: lock.Place, idea: str, store: Path, today: date, reports: Path, t
                          "muốn thi nó thì đăng ký bằng số chưa dùng")
     if word := lock.results(place).get(idea):
         return word                                        # đã chấm: chỉ đọc lại chữ
+    if was and (twins := registry.twins_of_locked(place.root, idea, was, lock.locked(place), lock.results(place))):
+        raise NotAllowed(f"ý {idea} đã khoá nhưng chưa chấm, và là cùng một luật với ý {', '.join(twins)} đã có chữ: không chấm nữa")
     if was and was["note"]["python"] != PYTHON:
         raise NotGraded(f"ý {idea} đã khoá trên Python {was['note']['python']}, máy này là {PYTHON}: cài đúng bản đó rồi gõ lại")
     commit, note = (was["commit"], was["note"]) if was else preflight(place, idea, store, today)

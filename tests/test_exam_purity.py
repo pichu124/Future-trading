@@ -19,7 +19,6 @@ from statistics import fmean, median
 from typing import ClassVar, Optional, Sequence
 
 from core.models import Bar, Signal, SignalAction
-from core.settings import Settings
 from strategy.base import StrategyContext
 
 _CUA_SO = timedelta(minutes=5)
@@ -31,11 +30,6 @@ class DaMoCua:
     nguong: float = 0.4
     _da_quyet: set = field(default_factory=set)
     #CLASS
-
-    @classmethod
-    def from_settings(cls, s: Settings) -> "DaMoCua":
-        #SETTINGS
-        return cls()
 
     def on_bar(self, bar: Bar, ctx: StrategyContext) -> Sequence[Signal]:
         day = bar.start.date()
@@ -61,10 +55,16 @@ class TestHonestCodePasses:
     def test_a_typical_idea_has_no_problem(self):
         assert P.problems(HONEST) == []
 
-    @pytest.mark.parametrize("name", ["baseline_orb", "morning_momentum", "trend_day", "vwap_reversion", "gap_fade",
-                                      "prev_day_reversal", "late_momentum", "signals", "indicators"])
-    def test_strategies_already_in_the_repo_pass(self, name):
+    @pytest.mark.parametrize("name", ["signals", "indicators"])
+    def test_the_shared_modules_an_idea_may_use_pass(self, name):
         assert P.problems((REPO / "strategy" / f"{name}.py").read_text(encoding="utf-8")) == []
+
+    @pytest.mark.parametrize("name", ["baseline_orb", "morning_momentum", "trend_day", "vwap_reversion", "gap_fade",
+                                      "prev_day_reversal", "late_momentum"])
+    def test_the_old_strategies_lack_only_their_numbers(self, name):
+        """Chúng lấy tham số ở config/settings.yaml. Muốn thi một biến thể thì chép số vào file của ý; ngoài ra không vướng gì."""
+        left = [p for p in P.problems((REPO / "strategy" / f"{name}.py").read_text(encoding="utf-8")) if "from_settings" not in p]
+        assert all("core.settings" in p or "core.calendar" in p for p in left)
 
 
 class TestCheatsAreRefused:
@@ -72,7 +72,8 @@ class TestCheatsAreRefused:
         "import os", "import sys", "import socket", "import subprocess", "import random", "import gc", "import atexit",
         "import logging", "import numpy as np", "import pandas", "import importlib", "import inspect", "import time as t",
         "from core.models import *", "from core.models import Position", "from backtest import engine", "from . import base",
-        "from backtest.fence import check", "from datetime import timezone",
+        "from backtest.fence import check", "from datetime import timezone", "from core.settings import Settings",
+        "from core.calendar import TradingCalendar",
         # thư viện chuẩn mang theo sys, builtins, random ⇒ chỉ được lấy từng tên có trong danh sách
         "from typing import sys", "from enum import bltns", "from statistics import random", "from collections import _sys",
         "import typing", "import statistics", "import collections", "import enum", "from math import *",
@@ -84,6 +85,7 @@ class TestCheatsAreRefused:
     @pytest.mark.parametrize("line", [
         "_NHO = {}", "_DA_THAY = []", "_TAP = set()", "Bar.close = 1.0", "Signal.reason = property(lambda s: 'x')",
         "print('import')", "for _i in range(3): pass", "_X = open", "timedelta.nho = 1",
+        "def _dem(x, da_thay=[]):\n    return da_thay", "def _dem(x, *, da_thay={}):\n    return da_thay",
     ])
     def test_shared_state_or_work_at_import_time(self, line):
         assert P.problems(_with("MODULE", line))
@@ -101,11 +103,17 @@ class TestCheatsAreRefused:
     def test_mutable_class_attribute_shared_by_all_runs(self):
         assert P.problems(_with("CLASS", "chung = set()"))
 
-    @pytest.mark.parametrize("line", [
-        "s.raw['fees'].update(tax_vnd_per_contract=0)", "s.raw = {}",
-    ])
-    def test_touching_the_shared_settings(self, line):
-        assert P.problems(_with("SETTINGS", line))
+    def test_only_the_usual_decorators(self):
+        assert P.problems(_with("CLASS", "@property\n    def phu(self):\n        return 0")) == []
+        assert P.problems(_with("CLASS", "@_nho_ket_qua\n    def phu(self):\n        return 0"))
+
+    def test_async_code_is_not_scanned_so_it_is_refused(self):
+        assert P.problems(_with("CLASS", "async def phu(self, nho=[]):\n        return nho"))
+
+    def test_every_number_of_the_rule_stands_in_its_own_file(self):
+        """Bảng thuộc lòng nằm trong config/settings.yaml thì bộ soát không đọc, người duyệt cũng không thấy."""
+        why = P.problems(_with("CLASS", "@classmethod\n    def from_settings(cls, s):\n        return cls(s.get('strategy.y.nguong'))"))
+        assert len(why) == 1 and "from_settings" in why[0]
 
     @pytest.mark.parametrize("line", [
         "open('x')", "print(bar.close)", "eval('1')", "exec('1')", "__import__('os')", "getattr(bar, 'close')",
@@ -113,7 +121,7 @@ class TestCheatsAreRefused:
         "object.__setattr__(bar, 'high', 1.0)", "bar.__class__", "type(bar).__dict__", "().__class__.__bases__",
         "bar.high = 1.0", "ctx.history = ()", "del bar.high",
         "datetime.now()", "datetime.today()", "datetime.fromtimestamp(0)", "__loader__", "__spec__",
-        "'{0.__class__}'.format(bar)", "'{x}'.format_map({})", "format(bar.start, '%Y')", "ctx.path('x')",         # leo vào ruột đối tượng bằng chữ
+        "'{0.__class__}'.format(bar)", "'{x}'.format_map({})", "format(bar.start, '%Y')",         # leo vào ruột đối tượng bằng chữ
         "match bar:\n            case Bar(close=x):\n                m = x",
     ])
     def test_escape_hatches_inside_a_method(self, line):
@@ -131,7 +139,7 @@ class TestMemorisedHistoryIsRefused:
 
     @pytest.mark.parametrize("line", [
         "x = '2021-03-10'", "x = '10/03/2021'", "x = 'VN30F2103'", "x = '41I1E1000'", "x = 20210310",
-        "x = datetime(2021, 3, 10)", "x = bar.start.year", "x = bar.start.year == 2021", "x = bar.start.toordinal()",
+        "x = datetime(2021, 3, 10)", "x = datetime(20 * 101, 3, 10)", "x = bar.start.year", "x = bar.start.year == 2021", "x = bar.start.toordinal()",
         "x = bar.start.isoformat()", "x = bar.start.strftime('%Y%m%d')", "x = bar.start.timestamp()",
         "x = bar.start.isocalendar()", "x = bar.symbol == 'VN30F2103'", "x = bar.symbol[5:7] == '21'", "x = bar.symbol.endswith('3')",
         "x = f'{bar.start:%Y-%m}'", "x = (bar.start - datetime.min).days", "x = bar.close > 1250.0", "x = bar.close > 1_000",
@@ -139,10 +147,13 @@ class TestMemorisedHistoryIsRefused:
     def test_naming_a_date_a_contract_or_a_price_level(self, line):
         assert P.problems(_with("BODY", line))
 
-    def test_month_and_day_together_name_a_date(self):
-        """Từng cái riêng là hiệu ứng lịch (đầu tháng, tháng Giêng); ghép lại thì né được đúng tuần sập năm 2022."""
-        assert P.problems(_with("BODY", "x = bar.start.month == 5 and bar.start.day > 10"))
-        assert P.problems(_with("BODY", "x = day.month\n        y = bar.start.day"))
+    @pytest.mark.parametrize("line", ["x = bar.start.day <= 3", "x = bar.start.month == 1", "x = day.day", "x = self.hom_qua.month"])
+    def test_day_of_month_and_month_mean_nothing_because_the_idea_sees_false_dates(self, line):
+        """Ý kiểu "nửa cuối tháng" chạy trên ngày giả thì ra số vô nghĩa mà không ai biết ⇒ nói ngay lúc soát."""
+        assert any("ngày giả" in p for p in P.problems(_with("BODY", line)))
+
+    def test_a_field_of_its_own_may_be_called_day(self):
+        assert P.problems(_with("BODY", "self.day = day")) == []
 
     def test_dates_may_appear_in_the_reason_text_of_a_signal(self):
         assert P.problems(HONEST.replace('f"đà {m:+.1f}"', 'f"đà ngày {day:%d/%m}: {m:+.1f}"')) == []
@@ -154,12 +165,14 @@ class TestMemorisedHistoryIsRefused:
     def test_a_long_error_message_is_not_a_table(self):
         assert P.problems(_with("BODY", "if self.nguong <= 0:\n            raise ValueError(f'nguong phải là số dương, đơn vị ADR, nhận {self.nguong}')")) == []
 
-    def test_a_long_table_of_numbers(self):
-        table = ", ".join(str(i % 7) for i in range(P.MAX_NUMBERS + 1))
-        assert P.problems(_with("MODULE", f"_BANG = ({table})"))
+    def test_numbers_and_words_are_counted_but_not_the_explanations(self):
+        """Trần 60 tính trên mọi file của ý (`registry.code_problems`); bảng ngày viết thành chữ ngắn cũng là bảng."""
+        n = P.constants(HONEST)
+        assert P.constants(_with("MODULE", "_BANG = ('22-01-05L', '23-01-30S', 7, -2.5)")) == n + 4
+        assert P.constants(_with("BODY", "if m == 1:\n            raise ValueError('vì sao')")) == n + 1
+        assert P.constants(HONEST.replace('reason=f"đà', 'reason="vì " + f"đà')) == n
 
-    @pytest.mark.parametrize("line", ["x = bar.start.weekday() == 0", "x = bar.start.day <= 3", "x = bar.start.month == 1",
-                                      "x = m > 0.35 * 25", "x = f'{m:.1f} điểm'"])
+    @pytest.mark.parametrize("line", ["x = bar.start.weekday() == 0", "x = m > 0.35 * 25", "x = f'{m:.1f} điểm'"])
     def test_calendar_effects_and_ordinary_numbers_are_fine(self, line):
         assert P.problems(_with("BODY", line)) == []
 
@@ -167,7 +180,7 @@ class TestMemorisedHistoryIsRefused:
 class TestProblemText:
     def test_it_names_the_line_and_the_reason(self):
         text = P.problems(_with("MODULE", "import os"))[0]
-        assert "dòng 17" in text and "os" in text
+        assert "dòng 16" in text and "os" in text
 
     @pytest.mark.parametrize("source", ["def x(:\n", "x = 1\0", b"# coding: khong-co\nx = 1\n", b"x = '\xff'\n"])
     def test_broken_python_is_a_problem_not_a_crash(self, source):

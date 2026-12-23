@@ -1,4 +1,5 @@
 """Kho nến của phòng thi: đổi mã F1M/F2M, ADR10 từng ngày, bản kê hash. Chỉ nến giả."""
+import os
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 
@@ -12,6 +13,7 @@ from backtest.fence import SealedDates
 from core import contracts
 from core.calendar import TradingCalendar
 from core.continuous import HistoryBuilder
+from core.settings import load_settings
 
 CAL = TradingCalendar.from_dates([date(2022, 1, 3)])
 VN = "Asia/Ho_Chi_Minh"
@@ -69,14 +71,21 @@ class TestLoad:
         with pytest.raises(B.BarsError, match="VN30F1M"):
             B.load(tmp_path, EVE, EXPIRY, CAL, purpose="exam")
 
-    def test_a_price_that_is_not_a_number_is_an_error_not_a_gap(self, store):
+    @pytest.mark.parametrize("col,wrong", [("close", float("nan")), ("open", -1.0), ("high", 1.0), ("low", 9e6)])
+    def test_an_impossible_price_is_an_error_not_a_gap(self, store, col, wrong):
         f = store / "VN30F1M" / "2021-12.parquet"
         df = pd.read_parquet(f)
-        df.loc[5, "close"] = float("nan")
+        df.loc[5, col] = wrong
         df.to_parquet(f)
-        with pytest.raises(B.BarsError):
+        with pytest.raises(B.BarsError, match="^VN30F1M/2021-12: có giá không hợp lệ hoặc phút trùng$"):         # không nêu giá nào
             B.load(store, date(2021, 12, 1), AFTER, CAL, purpose="exam")
 
+    def test_the_same_minute_twice_is_an_error(self, store):
+        f = store / "VN30F1M" / "2021-12.parquet"
+        df = pd.read_parquet(f)
+        pd.concat([df, df.iloc[[5]]]).to_parquet(f)
+        with pytest.raises(B.BarsError, match="phút trùng"):
+            B.load(store, date(2021, 12, 1), AFTER, CAL, purpose="exam")
 
     def test_a_bar_on_a_day_the_market_was_closed_is_an_error(self, tmp_path):
         """Lịch nghỉ sai hoặc kho lẫn ngày lạ: dừng, không đoán hợp đồng."""
@@ -197,6 +206,20 @@ class TestManifest:
         (store / "VN30F1M/2021-12.parquet").unlink()                        # F2M còn đủ thì không bù được
         assert [p for p in B.too_short(B.manifest(store, last), rules)] == ["bản kê nến chỉ có 9 phiên từ 12/2021, luật chấm trên 32 phiên"]
 
+    def test_the_mark_of_a_checked_store(self, store):
+        """`bars check` ghi dấu, `run` so dấu trước khi khoá: kho hay bản kê đổi thì dấu cũ hết giá trị. Không mở file nào."""
+        want, f = B.manifest(store, date(2021, 12, 31)), store / "VN30F1M" / "2021-12.parquet"
+        for g in store.rglob("*.parquet"):
+            g.write_bytes(b"khong phai parquet")
+        mark = B.stamp(store, want)
+        (store / "VN30F1M" / "2022-02.parquet").write_bytes(b"x")              # tải thêm tháng mới sau kỳ thi thì không phải kiểm lại
+        assert B.stamp(store, want) == mark
+        assert B.stamp(store, {**want, "sha256": "khac"}) != mark
+        for change in (lambda: os.utime(f, (1, 1)), lambda: f.write_bytes(b"x"), f.unlink):       # chép đè cùng cỡ; khác cỡ; mất
+            was = B.stamp(store, want)
+            change()
+            assert B.stamp(store, want) != was
+
     def test_manifest_holds_counts_and_hashes_only(self, store):
         m = B.manifest(store, date(2022, 1, 14))
         assert set(m) == {"last_day", "months", "sha256"}
@@ -206,23 +229,52 @@ class TestManifest:
 
 
 class TestSurvey:
-    """Kho đủ phiên, đủ chênh roll chưa: máy đếm, không ai phải nhìn giá."""
+    """Kho đủ phiên, đủ chênh roll, đủ nến cuối ngày chưa: máy đếm trên nhãn giờ, không ai phải nhìn giá."""
 
     FROM, TO = date(2021, 12, 1), date(2022, 1, 14)
 
+    def survey(self, store):
+        return B.survey(B.load(store, self.FROM, self.TO, CAL, "exam"), self.FROM, self.TO, CAL, load_settings())
+
+    def drop(self, store, series, gone):
+        """Bỏ các nến mà `gone(cột ts)` chọn."""
+        f = store / series / "2021-12.parquet"
+        df = pd.read_parquet(f)
+        df[~gone(df["ts"].dt.tz_convert(VN))].to_parquet(f)
+
     def test_full_store(self, store):
         n = len(_sessions(self.FROM, self.TO))
-        assert B.survey(store, self.FROM, self.TO, CAL, 1) == {"sessions": n, "missing": 0, "longest": 0, "rolls": 1, "measured": 1}
+        assert self.survey(store) == {"sessions": n, "missing": 0, "longest": 0, "rolls": 1, "measured": 1, "bad": []}
 
-    def test_holes_and_a_roll_that_cannot_be_measured(self, store):
-        """F2M mất ngày trước roll ⇒ không đo được chênh; F1M mất ba phiên liền và một phiên lẻ ⇒ thiếu bốn, dài nhất ba."""
-        gone = {"VN30F2M": [EVE], "VN30F1M": [date(2021, 12, 6), date(2021, 12, 7), date(2021, 12, 8), date(2021, 12, 21)]}
-        for series, days in gone.items():
-            f = store / series / "2021-12.parquet"
-            df = pd.read_parquet(f)
-            df[~df["ts"].dt.date.isin(days)].to_parquet(f)
+    def test_missing_sessions_are_counted(self, store):
+        self.drop(store, "VN30F1M", lambda t: t.dt.date.isin([date(2021, 12, 6), date(2021, 12, 7), date(2021, 12, 8), date(2021, 12, 21)]))
         n = len(_sessions(self.FROM, self.TO))
-        assert B.survey(store, self.FROM, self.TO, CAL, 1) == {"sessions": n - 4, "missing": 4, "longest": 3, "rolls": 1, "measured": 0}
+        assert self.survey(store) == {"sessions": n - 4, "missing": 4, "longest": 3, "rolls": 1, "measured": 1, "bad": []}
+
+    def test_a_roll_that_the_second_series_leaves_blind(self, store):
+        """F2M tải dở: không đo được chênh giá thì lịch sử bị cắt ở đó, ý cần lịch sử im cả tháng và nhận KHÔNG oan."""
+        self.drop(store, "VN30F2M", lambda t: t.dt.date == EVE)
+        got = self.survey(store)
+        assert got["measured"] == 0 and got["bad"] == ["VN30F2M/2021-12 (ngày 15: không đo được chênh giá lúc đổi hợp đồng)"]
+
+    def test_a_roll_inside_a_real_hole_is_no_fault_of_the_download(self, store):
+        """04–09/2023 nguồn không có nến nào của cả hai chuỗi: sáu lần đổi hợp đồng không đo được, tải lại cũng vậy."""
+        for series in B.SERIES:
+            self.drop(store, series, lambda t: t.dt.date == EVE)
+        got = self.survey(store)
+        assert got["measured"] == 0 and got["bad"] == []
+
+    def test_a_roll_after_the_last_day_needs_no_gap(self, store):
+        """Sân tập hết đúng 14/10/2026, hôm trước ngày đáo hạn: sau đó không chơi nữa thì không cần chênh giá."""
+        self.drop(store, "VN30F2M", lambda t: t.dt.date == EVE)
+        got = B.survey(B.load(store, self.FROM, EVE, CAL, "exam"), self.FROM, EVE, CAL, load_settings())
+        assert (got["rolls"], got["bad"]) == (0, [])
+
+    @pytest.mark.parametrize("day,series", [(date(2021, 12, 21), "VN30F1M"), (EXPIRY, "VN30F2M")])
+    def test_a_session_that_breaks_off_before_the_position_can_be_closed(self, store, day, series):
+        """Kho thật phiên nào cũng có nến 14:25–14:29. Thiếu thì ý đang giữ vị thế hôm đó khoá xong không chấm được."""
+        self.drop(store, series, lambda t: (t.dt.date == day) & (t.dt.time >= time(14, 25)) & (t.dt.time < time(14, 30)))
+        assert self.survey(store)["bad"] == [f"{series}/2021-12 (ngày {day.day}: đứt nến trước giờ đóng vị thế 14:25)"]
 
 
 class TestFake:

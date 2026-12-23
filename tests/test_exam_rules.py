@@ -36,7 +36,7 @@ class TestApprovedNumbers:
         assert r.idea_alpha == pytest.approx(0.1 / 39)
         assert r.window_alpha == pytest.approx(0.00128, abs=5e-6)
         assert r.windows == (date(2020, 1, 1), date(2022, 1, 1))
-        assert r.last_day == date(2025, 7, 21)
+        assert (r.first_day, r.last_day) == (date(2019, 10, 1), date(2025, 7, 21))
         assert r.flips >= 200_000
         assert r.block == 5
         assert r.adr_days == 10
@@ -170,6 +170,14 @@ class TestVerdict:
         block = R.flip_pvalue(x, block=5, flips=FAST.flips, seed=FAST.seed)
         assert plain != block
         assert R.window_pvalue(x, FAST) == plain
+
+
+@pytest.mark.parametrize("ps, word", [
+    ((0.00128, 1.0), R.DAT), ((1.0, 0.00128), R.DAT), ((0.00129, 0.00129), R.KHONG), ((None, 0.00128), R.DAT), ((None, None), R.KHONG)])
+def test_the_pass_mark_is_ten_percent_over_39_ideas_and_two_windows(monkeypatch, ps, word):
+    left = iter(ps)
+    monkeypatch.setattr(R, "window_pvalue", lambda x, rules: next(left))
+    assert R.verdict({date(2022, 1, 4): 1.0}) == word
 
 
 def _shape(win, lose, n=4_000, seed=1):

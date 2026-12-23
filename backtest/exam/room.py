@@ -5,20 +5,17 @@ import hashlib
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
-from functools import cache
 from pathlib import Path
 from typing import Callable, ContextManager, Sequence
 
 from backtest import fence
 from backtest.engine import BacktestEngine, detect_lookahead
-from backtest.exam.bars import BarsError, adr_table, day_ranges, load
+from backtest.exam.bars import BarsError, adr_table, day_ranges, load, must_be_whole, survey
 from backtest.exam.idea_process import Start
 from backtest.exam.rules import RULES, Rules, day_scores, false_alarm
 from backtest.report import TradeRecord
 from backtest.robustness import with_overrides
-from core import contracts
 from core.calendar import TradingCalendar
-from core.continuous import HistoryBuilder
 from core.models import Bar, SignalAction
 from core.settings import Settings
 from strategy.base import Strategy, history_days
@@ -84,7 +81,7 @@ def play(start: Start, bars: Sequence[Bar], settings: Settings, cal: TradingCale
 
     def day_loss(d: date):
         return rules.day_loss_adr * adr[d] if adr.get(d) else None
-    with start(settings) as strategy:
+    with start() as strategy:
         res = BacktestEngine(settings, strategy, calendar=cal, daily_loss_points=day_loss,
                              stop_depth=float(settings.require("exam.stop_fill"))).run_bars(bars)
         needs = history_days(strategy)
@@ -112,51 +109,20 @@ def looks_ahead(make: Callable[[Sequence[Bar]], ContextManager[Strategy]], bars:
     return False
 
 
-def _backs(first: date, last: date, n: int) -> list[timedelta]:
-    """`n` quãng lùi để đoạn [first, last] nằm rải đều từ ngày chấm đầu tiên tới hết phòng thi; bội của 7 để giữ thứ trong tuần."""
-    near, far = (last - RULES.last_day).days, (first - RULES.windows[0]).days
-    return [timedelta(days=-(-(near + (far - near) * i // max(1, n - 1)) // 7) * 7) for i in range(n)]
+def remembers_prices(start: Start, bars: Sequence[Bar], played: Played, settings: Settings, cal: TradingCalendar, rules: Rules = RULES,
+                     levels: int = 10) -> bool:
+    """Cùng đường giá nằm ở mức giá của kỳ thi (650 tới 1.550) thì ý vào lệnh khác đi ⇒ nó nhớ một mức giá cũ. Ngày thì ý không bao giờ
+    thấy (`idea_process`), mỗi mức giá lại là một bộ ngày giả khác.
 
-
-def _comparable(days: Sequence[date], back: timedelta, cal: TradingCalendar, n: int) -> set[date]:
-    """Ngày mà ý thấy đúng `n` phiên trước như cũ sau khi lùi: không phiên nào rơi vào ngày nghỉ, và không phải ngày đáo hạn."""
-    there = [cal.is_trading_day(d - back) for d in days]
-    return {d for i, d in enumerate(days) if all(there[max(0, i - n):i + 1])
-            and not any(contracts.is_expiry_day(x, cal) for x in (d, d - back))}
-
-
-def _path(bars: Sequence[Bar], settings: Settings, cal: TradingCalendar) -> tuple[Bar, ...]:
-    """Đường giá liền mạch của cả đoạn: mọi hợp đồng dịch về mức giá của hợp đồng cuối, đúng cách lịch sử được dịch cho ý."""
-    trading = cache(lambda d: contracts.trading_contract(d, cal, settings.require("contract.roll_days_before_expiry")))
-    history = HistoryBuilder(len(bars), trading, cache(cal.next_trading_day), settings.require("contract.roll_gap_median_minutes"))
-    for b in bars:
-        history.observe(b)
-    for d in sorted({b.start.date() for b in bars}):
-        history.close_day(d)
-    return history.view(trading(d))
-
-
-def knows_the_exam(start: Start, bars: Sequence[Bar], played: Played, settings: Settings, cal: TradingCalendar, rules: Rules = RULES,
-                   windows: int = 10) -> bool:
-    """Cùng đường giá mà mang ngày và mức giá của kỳ thi thì ý vào lệnh khác đi ⇒ nó nhớ ngày, mã hợp đồng hoặc mức giá cũ.
-
-    Mỗi lần dời đưa giá về một mức khác nhau từ 650 tới 1.550. Ngưỡng theo điểm không đổi khi CỘNG, theo phần trăm không đổi khi
-    NHÂN, theo ADR không đổi ở cả hai ⇒ chỉ cần giữ nguyên ở một trong hai. Cho lệch 10 %: ý có thể mang trạng thái từ ngày này
-    sang ngày khác, và giá làm tròn khác nhau khi nhân."""
-    path, roll = _path(bars, settings, cal), settings.require("contract.roll_days_before_expiry")
-    days, base, lowest = sorted({b.start.date() for b in path}), path[0].open, min(b.low for b in path)
+    Ngưỡng theo điểm không đổi khi CỘNG, theo phần trăm không đổi khi NHÂN, theo ADR không đổi ở cả hai ⇒ chỉ cần giữ nguyên ở một
+    trong hai. Cho lệch 10 % vì giá làm tròn khác nhau khi nhân."""
+    base, lowest, here = bars[0].open, min(b.low for b in bars), {(t.entry_ts, t.side) for t in played.trades}
 
     def same(change: Callable[[float], Callable[[float], float]]) -> bool:
-        for i, back in enumerate(_backs(days[0], days[-1], windows)):
-            to, moved = change(650 + 900 * (7 * i % windows) / max(1, windows - 1)), []
-            names = {d: {contracts.front_month(d - back, cal)} | {contracts.trading_contract(x, cal, roll) for x in
-                     (d - back, cal.next_trading_day(d - back))} for d in days if cal.is_trading_day(d - back)}
-            for b in path:
-                px = {f: round(to(getattr(b, f)), 1) for f in ("open", "high", "low", "close")}
-                moved += [replace(b, symbol=s, start=b.start - back, **px) for s in sorted(names.get(b.start.date(), ()))]
-            ok = _comparable(days, back, cal, rules.adr_days)
-            here, there = ({(t.entry_ts + shift, t.side) for t in got.trades if t.entry_ts.date() + shift in ok} for got, shift in
-                           ((played, timedelta(0)), (play(start, moved, settings, cal, rules), back)))
+        for i in range(levels):
+            to = change(650 + 900 * i / max(1, levels - 1))
+            moved = [replace(b, **{f: round(to(getattr(b, f)), 1) for f in ("open", "high", "low", "close")}) for b in bars]
+            there = {(t.entry_ts, t.side) for t in play(start, moved, settings, cal, rules).trades}
             if len(here ^ there) > 2 + 0.1 * len(here | there):
                 return False
         return True
@@ -165,7 +131,7 @@ def knows_the_exam(start: Start, bars: Sequence[Bar], played: Played, settings: 
 
 
 def yard(start: Start, store: Path, settings: Settings, cal: TradingCalendar,
-         parts: Sequence[tuple[date, date]] = fence.spans(fence.YARD), cuts: int = 10, windows: int = 10, rules: Rules = RULES) -> dict:
+         parts: Sequence[tuple[date, date]] = fence.spans(fence.YARD), cuts: int = 10, levels: int = 10, rules: Rules = RULES) -> dict:
     """Số liệu để đăng ký, đo ở sân tập bằng đúng máy chấm. Hai đoạn chơi RIÊNG vì ngày niêm phong nằm giữa."""
     cfg, rules = exam_settings(settings, rules), replace(rules, last_day=parts[-1][1])
     days: list[date] = []
@@ -178,19 +144,19 @@ def yard(start: Start, store: Path, settings: Settings, cal: TradingCalendar,
         if len(gone) > MAX_GONE * len(want):
             raise BarsError(f"kho nến sân tập thiếu {len(gone)}/{len(want)} phiên (tháng {', '.join(sorted({f'{d:%Y-%m}' for d in gone}))}): "
                             "tải lại bằng scripts/import_entrade_1m.py")
+        must_be_whole(survey(bars, first, last, cal, settings))
         seen.update(repr(bars).encode())
         got = play(start, bars, cfg, cal, rules)
         if not got.signal_times:
             raise BadIdea("ý không ra tín hiệu nào")
-        if looks_ahead(lambda _: start(cfg), bars, got, cfg, cal, cuts):
+        if looks_ahead(lambda _: start(), bars, got, cfg, cal, cuts):
             raise BadIdea("ý nhìn trước: tín hiệu đổi khi nến tương lai đổi")
         ready = set(got.days[max(0, got.history_days - rules.adr_days):])     # phiên đầu ý còn đợi đủ lịch sử, trong phòng thi thì không
         days += ready
         entries += [f"{t.entry_ts:%Y-%m-%d} {t.side[0]}" for t in got.trades if t.entry_ts.date() in ready]
-        scores |= got.scores
-    if knows_the_exam(start, bars, got, cfg, cal, rules, windows):            # đoạn sau dài hơn, đủ phủ kín các năm thi
-        raise BadIdea("ý vào lệnh khác đi khi cùng đường giá mang ngày và mức giá của kỳ thi: nó nhớ ngày, mã hợp đồng hoặc mức giá; "
-                      "viết ngưỡng theo ADR")
+        scores |= {d: x for d, x in got.scores.items() if d in ready}
+    if remembers_prices(start, bars, got, cfg, cal, rules, levels):           # đoạn sau dài hơn
+        raise BadIdea("ý vào lệnh khác đi khi cùng đường giá nằm ở mức giá khác: nó nhớ một mức giá; viết ngưỡng theo ADR")
     return {"days": len(days), "trades": len(entries), "per_day": round(len(entries) / len(days), 4),
             "net_adr": round(sum(scores.values()), 4),
             "false_alarm": round(false_alarm(list(scores.values()), len(scores) / len(days), rules), 4),

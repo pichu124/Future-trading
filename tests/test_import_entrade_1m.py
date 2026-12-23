@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 import pandas as pd
 
@@ -60,6 +63,30 @@ def test_run_skips_existing_complete_months(tmp_path):
                                                                         "2020-03.parquet"]
 
 
+def test_an_empty_or_broken_month_is_downloaded_again(tmp_path):
+    """API lỗi thoáng qua thì trả rỗng, mất điện thì để lại file hỏng: chạy lại phải tự vá, không bắt người dùng đi xoá file."""
+    calls = []
+
+    def get(url, params):
+        calls.append(params["from"])
+        return {"t": [params["from"] + 9 * 3600], "o": [1], "h": [1], "l": [1], "c": [1], "v": [1]}
+
+    span = date(2020, 1, 1), date(2020, 3, 31), tmp_path
+    E.run("VN30F2M", *span, get, pause=0, today=date(2020, 5, 4))
+    E.parse({"t": []}).to_parquet(tmp_path / "VN30F2M/2020-01.parquet")
+    (tmp_path / "VN30F2M/2020-03.parquet").write_bytes(b"PAR1")
+    calls.clear()
+    assert E.run("VN30F2M", *span, get, pause=0, today=date(2020, 5, 4)) == {(2020, 1): 1, (2020, 3): 1}
+    assert calls == [_ts(2020, 1, 1, 0, 0), _ts(2020, 3, 1, 0, 0)]
+
+
+def test_an_old_windows_code_page_cannot_break_the_script(tmp_path):
+    """PowerShell chuyển đầu ra vào file dùng bảng mã cũ, không có chữ "ế" hay dấu ❌."""
+    done = subprocess.run([sys.executable, "scripts/import_entrade_1m.py", "--start", "2099-01-01", "--out", str(tmp_path)],
+                          cwd=Path(E.__file__).resolve().parent.parent, capture_output=True, env={**os.environ, "PYTHONIOENCODING": "cp1252"})
+    assert done.returncode == 1 and "không có dữ liệu" in done.stdout.decode("utf-8")
+
+
 def test_a_month_saved_before_it_was_over_is_downloaded_again(tmp_path):
     """Chạy ngày 15, lần sau chạy khi đã sang tháng mới: file cũ mới có nửa tháng."""
     calls = []
@@ -85,4 +112,8 @@ def test_run_empty_month_written_as_empty_marker(tmp_path):
 
     rep = E.run("VN30F1M", date(2023, 6, 1), date(2023, 6, 30), tmp_path, get, pause=0, today=date(2026, 12, 9))
     assert rep[(2023, 6)] == 0
-    assert pd.read_parquet(tmp_path / "VN30F1M" / "2023-06.parquet").empty
+    f = tmp_path / "VN30F1M" / "2023-06.parquet"
+    assert pd.read_parquet(f).empty
+    os.utime(f, (1_700_000_000, 1_700_000_000))             # nguồn vẫn rỗng thì không ghi lại: phòng thi so giờ ghi của từng file
+    assert E.run("VN30F1M", date(2023, 6, 1), date(2023, 6, 30), tmp_path, get, pause=0, today=date(2026, 12, 9)) == {(2023, 6): 0}
+    assert f.stat().st_mtime == 1_700_000_000

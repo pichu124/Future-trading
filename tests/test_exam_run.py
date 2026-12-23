@@ -17,7 +17,7 @@ import pytest
 
 from backtest.exam import __main__ as cli
 from backtest.exam import child as grader
-from backtest.exam import lock, registry
+from backtest.exam import bars, idea_process, lock, registry
 from backtest.exam import run as R
 from backtest.exam.rules import DAT, KHONG, RULES
 from tests.exam_tools import IDEA, LAST, REPO, WINDOWS, edit, exam_store, sessions, small_tree, write_manifest
@@ -25,7 +25,7 @@ from tests.exam_tools import IDEA, LAST, REPO, WINDOWS, edit, exam_store, sessio
 TODAY = date(2027, 2, 1)
 SMALL = replace(RULES, windows=WINDOWS, sessions=tuple(len(sessions(d, LAST)) for d in WINDOWS))
 YARD = {"days": 230, "trades": 184, "per_day": 0.8, "net_adr": 3.2, "false_alarm": 1.1, "bars": "ab", "entries": ["2026-04-01 L"]}
-TEXT = {"title": "Ý mẫu", "kind": "mẫu", "reason": "để test", "source": "không có"}
+TEXT = {"title": "Ý mẫu", "kind": "mẫu", "reason": "để test", "source": "không có", "vn_data": "no", "since_2023": "no"}
 NOTE = {"python": R.PYTHON, "frame": 600}
 LOG = "# Nhật ký\n\n| Ngày | Chiến lược |\n|---|---|\n" + "".join(f"| 2026-11-{i + 1:02d} | cũ |\n" for i in range(RULES.old_trials))
 
@@ -40,7 +40,7 @@ IDEAS = {
 
 
 def git(root, *args):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k == "GIT_COMMITTER_DATE"}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@x",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@x")
     r = subprocess.run(["git", "-C", str(root), *map(str, args)], capture_output=True, encoding="utf-8", env=env)
@@ -57,6 +57,11 @@ def unsettle(root, line):
     """Kiểm toán chi phí chưa chốt ô này."""
     edit(root / "config/settings.yaml", line, line.split(":")[0] + ": null")
     commit(root)
+
+
+def asked(**change):
+    """Các tham số bắt buộc của lệnh `register`."""
+    return [x for k, v in {**TEXT, **change}.items() for x in ("--" + k.replace("_", "-"), v)]
 
 
 def enrol(root, idea, spec, yard=YARD, text=TEXT):
@@ -109,7 +114,14 @@ class World:
         shutil.copytree(self.built / "may1", root)
         git(root, "remote", "add", "origin", self.bare)
         git(root, "fetch", "-q", "origin")
-        return lock.Place(root, self.tmp / f"state_{name}", host=name, wait=lambda s: self.waited.append(s))
+        place = lock.Place(root, self.tmp / f"state_{name}", host=name, wait=lambda s: self.waited.append(s))
+        self.checked(place)
+        return place
+
+    def checked(self, place, store=None):
+        """Máy này vừa chạy xong `bars check` trên kho này."""
+        want = json.loads((place.root / registry.MANIFEST).read_text(encoding="utf-8"))
+        registry.write_json_atomic({"stamp": bars.stamp(store or self.store, want)}, place.state / bars.CHECKED)
 
     def push(self, place=None, branch="main"):
         commit((place or self.place).root)
@@ -119,6 +131,16 @@ class World:
         if self.before is None:                                    # Windows: hai file tạm của capfd nằm sẵn ở đây
             self.before = set(self.temp.iterdir())
         return R.run(place or self.place, idea, kw.pop("store", self.store), TODAY, self.reports, say=self.said.append, **kw)
+
+    def spoiled(self):
+        """Một kho khác bản kê đúng một bước giá."""
+        broken = self.tmp / "kho_hong"
+        shutil.copytree(self.store, broken)
+        f = broken / "VN30F1M" / "2025-06.parquet"
+        df = pd.read_parquet(f)
+        df.loc[7, "high"] += 0.1
+        df.to_parquet(f)
+        return broken
 
     def tags(self):
         return git(self.bare, "for-each-ref", "--format=%(refname:strip=2)", "refs/tags").split()
@@ -201,6 +223,12 @@ class TestTheWholeWay:
     def test_the_set_time_fits_the_speed_of_this_machine(self, w, monkeypatch, slowest, minutes):
         assert R._frame(slowest) == minutes * 60
 
+    @pytest.mark.parametrize("slowest", [1, 300, 301, 900])
+    def test_an_idea_that_hangs_is_cut_before_the_first_set_time(self, slowest):
+        """Treo ở nến cuối cùng: trọn một lượt chơi, một phút nạp nến, rồi máy chấm chờ hết mức. Lỡ mốc đầu thì giờ của hai tag nói
+        ra lý do trượt."""
+        assert slowest + 60 + idea_process.BAR_TICKS * idea_process.TICK < R._frame(slowest)
+
     @pytest.mark.parametrize("idea", ["002", "003"])               # 003: code của ý ném lỗi kèm giá, chỉ trên nến thật
     def test_a_failure_is_one_word_and_leaves_nothing_behind(self, w, capfd, idea):
         w.no_rehearsal()
@@ -244,6 +272,29 @@ class TestRehearsal:
             w.run("001")
         assert sorted(stopped) == ["rehearse", "rehearse", "yard"] and w.tags() == []
 
+    def test_ctrl_c_between_two_starts_leaves_no_process_running(self, w, monkeypatch):
+        """Ba tiến trình được mở lần lượt; Ctrl+C rơi vào giữa thì tiến trình đã mở phải dừng, không chạy nốt nửa giờ."""
+        stopped, pool = [], R.ThreadPoolExecutor
+
+        class Interrupted(pool):
+            def submit(self, *a, **k):
+                if self._work_queue.qsize() or stopped or getattr(self, "one", False):
+                    raise KeyboardInterrupt
+                self.one = True
+                return super().submit(*a, **k)
+
+        def child(tree, mode, *args, stop, **kw):
+            end = time.monotonic() + 5
+            while not stop() and time.monotonic() < end:
+                time.sleep(0.01)
+            stopped.append(stop())
+            return None, ""
+        monkeypatch.setattr(R, "child", child)
+        monkeypatch.setattr(R, "ThreadPoolExecutor", Interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            w.run("001")
+        assert stopped == [True] and w.tags() == []
+
     def test_a_crash_is_shown_in_full_because_the_bars_are_fake(self, w):
         with pytest.raises(registry.NotAllowed, match="ZeroDivisionError"):
             w.run("005")
@@ -257,14 +308,18 @@ class TestRehearsal:
         assert w.tags() == []
 
 
+    def test_a_rehearsal_that_never_ends_is_stopped(self, w, monkeypatch):
+        monkeypatch.setattr(R, "REHEARSAL_SECONDS", 0.2)
+        with pytest.raises(registry.NotAllowed, match="quá lâu"):
+            w.run("001")
+        assert w.tags() == []
+
+
 class TestInterrupted:
     def test_bars_that_differ_by_one_tick_are_refused_and_the_same_command_works_after_repair(self, w, capfd, monkeypatch):
-        broken = w.tmp / "kho_hong"
-        shutil.copytree(w.store, broken)
-        f = broken / "VN30F1M" / "2025-06.parquet"
-        df = pd.read_parquet(f)
-        df.loc[7, "high"] += 0.1
-        df.to_parquet(f)
+        """Lớp thứ hai: dấu đối chiếu còn đúng mà ruột file khác (đĩa hỏng, file bị thay mà giữ nguyên giờ ghi)."""
+        broken = w.spoiled()
+        w.checked(w.place, broken)
         w.no_rehearsal()
         with pytest.raises(R.NotGraded, match="VN30F1M/2025-06") as e:
             w.run("002", store=broken)
@@ -330,10 +385,16 @@ class TestANumberIsUsedOnce:
         assert "KHÁC" in row and DAT not in row
 
     def test_a_used_number_can_be_neither_registered_nor_approved_again(self, done, capfd):
-        args = [x for k, v in TEXT.items() for x in (f"--{k}", v)]
-        for cmd in (["register", "001", "--strategy", "strategy.y_002:FirstHour", *args], ["approve", "001", "--words", "ok"]):
+        for cmd in (["register", "001", "--strategy", "strategy.y_002:FirstHour", *asked()], ["approve", "001", "--words", "ok"]):
             assert TestCommandLine().go(done, *cmd) == 1
             assert "001 đã khoá" in capfd.readouterr().err
+
+    def test_a_word_replaced_on_github_is_not_read_back(self, done):
+        sha = lock._remote(done.place)["exam/001"]
+        other = lock._object(done.place, "exam-result/001", sha, "tag", {"id": "001", "lock": sha, "result": KHONG})
+        git(done.place.root, "push", "-qf", "origin", f"{other}:refs/tags/exam-result/001")
+        with pytest.raises(lock.Tampered, match="exam-result/001 đã bị ghi đè"):
+            done.run("001")
 
     def test_a_locked_idea_whose_file_is_on_another_branch_is_still_listed(self, done, capfd):
         (done.place.root / registry.IDEAS / "001.json").unlink()
@@ -343,8 +404,7 @@ class TestANumberIsUsedOnce:
 
     def test_a_tag_made_by_hand_stops_everything_and_is_named(self, w, capfd):
         git(w.bare, "tag", "exam/006", "main")
-        args = [x for k, v in TEXT.items() for x in (f"--{k}", v)]
-        for cmd in (["register", "007", "--strategy", "strategy.y_001:FirstHour", *args], ["approve", "001", "--words", "ok"], ["list"]):
+        for cmd in (["register", "007", "--strategy", "strategy.y_001:FirstHour", *asked()], ["approve", "001", "--words", "ok"], ["list"]):
             assert TestCommandLine().go(w, *cmd) == 1
             assert "exam/006 không phải do phòng thi tạo" in "".join(capfd.readouterr())
 
@@ -363,7 +423,7 @@ class TestNothingIsReadUnlessTheLockIsOnGitHub:
     def _no_reading(self, w):
         w.no_child()
 
-    def refused(self, w, error=registry.NotAllowed, match="", idea="001", **kw):
+    def refused(self, w, error=registry.NotAllowed, match=None, idea="001", **kw):
         with pytest.raises(error, match=match):
             w.run(idea, **kw)
         assert w.tags() == []
@@ -374,7 +434,7 @@ class TestNothingIsReadUnlessTheLockIsOnGitHub:
         hook.parent.mkdir()
         hook.write_text("#!/bin/sh\nexit 1\n", newline="\n")
         hook.chmod(0o755)
-        self.refused(w, lock.Unsure)
+        self.refused(w, lock.Unsure, "chưa đẩy được tag")
 
     def test_another_machine_opened_it(self, w):
         w.no_rehearsal()
@@ -405,6 +465,17 @@ class TestNothingIsReadUnlessTheLockIsOnGitHub:
         (store / "VN30F2M" / "2025-06.parquet").unlink()
         self.refused(w, match="VN30F2M/2025-06", store=store)
 
+    def test_a_store_that_was_never_compared_with_the_manifest(self, w):
+        """Kho khác bản kê mà chỉ biết sau khi khoá thì lượt thi bị treo tới lúc sửa xong kho."""
+        broken = w.spoiled()
+        self.refused(w, match="bars check", store=broken)
+        assert TestCommandLine().go(w, "bars", "check", store=broken) == 1
+        self.refused(w, match="bars check", store=broken)
+        (w.place.state / bars.CHECKED).unlink()
+        self.refused(w, match="bars check")
+        assert TestCommandLine().go(w, "bars", "check") == 0
+        assert R.preflight(w.place, "001", w.store, TODAY)
+
     def test_code_changed_after_the_approval(self, w):
         edit(w.place.root / "strategy/y_001.py", "min_move: float = 0.02", "min_move: float = 0.03")
         self.refused(w, match="chưa commit")
@@ -412,21 +483,54 @@ class TestNothingIsReadUnlessTheLockIsOnGitHub:
         git(w.place.root, "push", "-q", "origin", "main")
         self.refused(w, match="strategy khác bản đăng ký")
 
+    def test_the_file_asks_for_fewer_trades_than_the_rule(self, w):
+        f = w.place.root / registry.IDEAS / "001.json"
+        x = json.loads(f.read_text(encoding="utf-8")) | {"min_per_day": 0.1}
+        x["approval"]["of"] = registry.content_hash(x)
+        f.write_text(json.dumps(x), encoding="utf-8")
+        w.push()
+        self.refused(w, match="số lệnh/phiên tối thiểu")
+
     def test_the_two_years_are_over(self, w, monkeypatch):
         monkeypatch.setattr(registry, "time_is_up", lambda *a: True)
         self.refused(w, match="hai năm")
 
-    def test_the_file_on_github_is_newer(self, w):
-        """Người dùng vừa duyệt bản mới, máy thi chưa `git pull`: bản cũ không được đem ra thi."""
+    @pytest.mark.parametrize("split", [False, True])
+    def test_the_file_on_github_is_newer(self, w, monkeypatch, split):
+        """Người dùng vừa duyệt bản mới, máy thi chưa `git pull` (hoặc đang đứng ở một nhánh khác hẳn): bản cũ không được đem ra thi."""
         w.no_rehearsal()
         other = w.machine("may2")
-        enrol(other.root, "001", "strategy.y_002:FirstHour")
-        w.push(other, "nhanh-khac")
-        self.refused(w, match="origin/nhanh-khac.*git pull")
+        with monkeypatch.context() as clock:
+            if not split:                                          # nhánh kia đi tiếp từ đây thì mới hơn, dù đồng hồ máy đó chạy chậm
+                clock.setenv("GIT_COMMITTER_DATE", "2020-01-01T00:00:00+07:00")
+            enrol(other.root, "001", "strategy.y_002:FirstHour")
+            w.push(other, "nhanh-khac")
+        if split:                                                  # ở đây cũng có một commit mà bên kia không có
+            w.push()
+        self.refused(w, match="nhánh nhanh-khac .*git switch nhanh-khac rồi git pull")
 
     def test_a_branch_that_only_lags_behind_is_no_reason_to_stop(self, w):
         git(w.place.root, "push", "-q", "origin", "HEAD~3:refs/heads/nhanh-cu")
         assert R.preflight(w.place, "001", w.store, TODAY)[1]["content"] == w.note("001")["content"]
+
+    def test_an_abandoned_branch_with_an_older_version_is_no_reason_to_stop(self, w, monkeypatch):
+        """Hồ sơ sửa dở ở một nhánh rồi bỏ, bản cuối làm ở nhánh này: `git pull` không gỡ được gì, nên không được bắt người dùng làm vậy."""
+        other = w.machine("may2")
+        monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-12-01T00:00:00+07:00")
+        enrol(other.root, "001", "strategy.y_002:FirstHour")
+        w.push(other, "nhanh-bo")
+        monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-12-02T00:00:00+07:00")
+        enrol(w.place.root, "001", "strategy.y_001:FirstHour", text={**TEXT, "title": "Bản cuối"})
+        w.push()
+        assert R.preflight(w.place, "001", w.store, TODAY)[1]["content"] == w.note("001")["content"]
+
+    def test_a_branch_deleted_on_github_does_not_count(self, w):
+        other = w.machine("may2")
+        enrol(other.root, "001", "strategy.y_002:FirstHour")
+        w.push(other, "nhanh-khac")
+        git(w.place.root, "fetch", "-q", "origin")
+        git(w.bare, "update-ref", "-d", "refs/heads/nhanh-khac")
+        assert R.preflight(w.place, "001", w.store, TODAY)
 
     def test_too_few_sessions_in_the_manifest(self, w, monkeypatch):
         """Xoá vài tháng xấu khỏi kho rồi lập lại bản kê thì hai bên vẫn khớp nhau."""
@@ -443,6 +547,18 @@ class TestNothingIsReadUnlessTheLockIsOnGitHub:
         with pytest.raises(registry.NotAllowed, match="cùng một luật với ý 001"):
             w.run("006")
         assert "exam/006" not in w.tags()
+
+    def test_a_locked_idea_whose_rule_got_its_word_under_another_number_is_not_graded(self, w):
+        """Máy hỏng sau khi khoá 001, ý được đăng ký lại bằng số 006 và thi xong. Gõ lại `run 001` thì cùng một luật được chấm hai lần."""
+        head = git(w.place.root, "rev-parse", "HEAD")
+        lock.acquire(w.place, "001", head, w.note("001"))
+        w.no_rehearsal()
+        enrol(w.place.root, "006", "strategy.y_001:FirstHour")
+        w.push()
+        lock.publish(w.place, "006", lock.acquire(w.place, "006", git(w.place.root, "rev-parse", "HEAD"), w.note("006")), KHONG)
+        with pytest.raises(registry.NotAllowed, match="001.*cùng một luật với ý 006"):
+            w.run("001")
+        assert "exam-result/001" not in w.tags()
 
     def test_ids_outside_the_quota(self, w):
         self.refused(w, match="001 tới 024", idea="025")
@@ -502,8 +618,8 @@ def test_every_spelling_of_the_official_address(url):
 
 
 class TestCommandLine:
-    def go(self, w, *args):
-        return cli.main(["--store", str(w.store), "--reports", str(w.reports), *args], place=w.place, today=TODAY)
+    def go(self, w, *args, store=None):
+        return cli.main(["--store", str(store or w.store), "--reports", str(w.reports), *args], place=w.place, today=TODAY)
 
     @pytest.mark.parametrize("word,here", [(DAT, True), (DAT, False), (KHONG, False)])
     def test_run_ends_with_one_word_and_the_same_exit_code(self, w, monkeypatch, capfd, word, here):
@@ -545,6 +661,22 @@ class TestCommandLine:
         monkeypatch.setattr(cli, "RULES", RULES)
         assert self.go(w, "bars", "manifest") == 1 and "1255 phiên" in capfd.readouterr().err
 
+    @pytest.mark.parametrize("what", ["manifest", "check"])
+    def test_a_half_downloaded_second_series_is_named_with_the_way_out(self, w, capfd, what):
+        """Chạy lại script tải thì file có sẵn bị bỏ qua ⇒ lời báo phải nói xoá file nào."""
+        broken = w.tmp / "kho_hong"
+        shutil.copytree(w.store, broken)
+        f = broken / "VN30F2M" / "2025-06.parquet"
+        df = pd.read_parquet(f)
+        df[df["ts"].dt.day > 20].to_parquet(f)
+        if what == "check":
+            write_manifest(w.place.root, broken)
+        before = (w.place.root / registry.MANIFEST).read_bytes()
+        assert self.go(w, "bars", what, store=broken) == 1
+        err = capfd.readouterr().err
+        assert "VN30F2M/2025-06" in err and "xoá" in err and "import_entrade_1m.py" in err
+        assert (w.place.root / registry.MANIFEST).read_bytes() == before
+
     def test_manifest_and_check_say_counts_only(self, w, capfd):
         (w.place.root / registry.MANIFEST).unlink()
         assert self.go(w, "bars", "manifest") == 0
@@ -560,15 +692,20 @@ class TestCommandLine:
     def test_what_cannot_be_registered_is_refused_before_the_slow_yard_run(self, w, monkeypatch, capfd, spoil, why):
         monkeypatch.setattr(R, "measure", lambda *a, **k: pytest.fail("đã chạy sân tập"))
         spoil(w.place.root)
-        args = [x for k, v in TEXT.items() for x in (f"--{k}", v)]
-        assert self.go(w, "register", "007", "--strategy", "strategy.y_001:FirstHour", *args) == 1
+        assert self.go(w, "register", "007", "--strategy", "strategy.y_001:FirstHour", *asked()) == 1
         assert why in capfd.readouterr().err
+
+    def test_an_examined_rule_is_refused_before_the_slow_yard_run(self, w, monkeypatch, capfd):
+        monkeypatch.setattr(R, "measure", lambda *a, **k: pytest.fail("đã chạy sân tập"))
+        lock.publish(w.place, "001", lock.acquire(w.place, "001", git(w.place.root, "rev-parse", "HEAD"), w.note("001")), KHONG)
+        assert self.go(w, "register", "006", "--strategy", "strategy.y_001:FirstHour", *asked()) == 1
+        assert "cùng một luật với ý 001" in capfd.readouterr().err
 
     @pytest.fixture
     def register(self, w, monkeypatch):
         def go(yard, idea="006"):
             monkeypatch.setattr(R, "measure", lambda *a, **k: dict(yard))
-            return self.go(w, "register", idea, "--strategy", "strategy.y_001:FirstHour", *(x for k, v in TEXT.items() for x in (f"--{k}", v)))
+            return self.go(w, "register", idea, "--strategy", "strategy.y_001:FirstHour", *asked())
         return go
 
     def yard_log(self, w):
@@ -588,14 +725,27 @@ class TestCommandLine:
         measure = R.measure
         assert register({**YARD, "net_adr": -1.0}) == 1 and "sân tập phải dương" in capfd.readouterr().err
         monkeypatch.setattr(R, "child", lambda *a, **k: (1, "ý nhìn trước\n"))
-        args = [x for k, v in TEXT.items() for x in (f"--{k}", v)]
         monkeypatch.setattr(R, "measure", measure)
-        assert self.go(w, "register", "006", "--strategy", "strategy.y_001:FirstHour", *args) == 1
+        assert self.go(w, "register", "006", "--strategy", "strategy.y_001:FirstHour", *asked()) == 1
         assert registry.load(w.place.root, "006") is None
         one, two = self.yard_log(w)
         assert one["net_adr"] == -1.0 and "ý nhìn trước" in two["refused"]
 
     def test_the_person_who_approves_is_told_about_a_lookalike(self, w, register, capfd):
         lock.acquire(w.place, "002", git(w.place.root, "rev-parse", "HEAD"), w.note("002"))
+        edit(w.place.root / "config/settings.yaml", "  max_consecutive_losses: 2", "  max_consecutive_losses: 3")
+        commit(w.place.root)
         assert register(YARD) == 0
-        assert re.search(r"100 ?%.*002", capfd.readouterr().out) and registry.load(w.place.root, "006")["alike"] == {"002": 1.0}
+        out, x = capfd.readouterr().out, registry.load(w.place.root, "006")
+        told = [ln for ln in out.splitlines() if ln.startswith("Phải nói với người duyệt")]
+        assert x["alike"]["002"] == 1.0 and any(re.search(r"100 ?%.*ý 002", ln) for ln in told)
+        assert x["ruler"] == ["config/settings.yaml: risk.max_consecutive_losses 2 → 3"] and any("max_consecutive_losses 2 → 3" in ln for ln in told)
+
+    @pytest.mark.parametrize("question", ["vn_data", "since_2023"])
+    def test_an_idea_for_the_forward_step_is_turned_away_before_the_slow_yard_run(self, w, monkeypatch, capfd, question):
+        monkeypatch.setattr(R, "measure", lambda *a, **k: pytest.fail("đã chạy sân tập"))
+        args = asked(**{question: "yes"})
+        assert self.go(w, "register", "006", "--strategy", "strategy.y_001:FirstHour", *args) == 1
+        assert "phiên mới" in capfd.readouterr().err
+        with pytest.raises(SystemExit):                             # hai câu hỏi không có câu trả lời mặc định
+            self.go(w, "register", "006", "--strategy", "strategy.y_001:FirstHour", *args[:-2])

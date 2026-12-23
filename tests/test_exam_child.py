@@ -2,6 +2,8 @@
 import json
 import re
 import shutil
+import subprocess
+import sys
 
 import pytest
 
@@ -9,7 +11,7 @@ from backtest.exam import child, registry
 from backtest.exam.child import BAD_BARS, BROKEN, FAILED, PASSED
 from backtest.exam.idea_process import IdeaDied, IdeaFault
 from backtest.exam.run import child as run_child
-from tests.exam_tools import IDEA, edit, exam_store, small_tree, write_manifest
+from tests.exam_tools import IDEA, REPO, edit, exam_store, small_tree, write_manifest
 
 START = "        day, now = "
 
@@ -23,7 +25,7 @@ def idea(line, top=""):
 def world(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("cham")
     root, store = small_tree(tmp / "cay"), exam_store(tmp / "kho")
-    edit(root / "backtest/exam/idea_process.py", "BAR_TICKS = 600", "BAR_TICKS = 3")
+    edit(root / "backtest/exam/idea_process.py", "BAR_TICKS = 120", "BAR_TICKS = 3")
     write_manifest(root, store)
     return root, store
 
@@ -48,6 +50,10 @@ class TestScoring:
         page = (tmp_path / "bao_cao.html").read_text(encoding="utf-8")
         assert "KHÔNG dán vào phiên AI" in page and "Win rate" in page
 
+    def test_an_idea_that_loses_leaves_no_report_behind(self, grade, tmp_path):
+        assert grade(IDEA.replace("side = 1 if move > 0 else -1", "side = -1 if move > 0 else 1")) == (FAILED, "")
+        assert not (tmp_path / "bao_cao.html").exists()
+
     @pytest.mark.parametrize("line,top", [
         ("os._exit(61)", "import os"), ("raise SystemExit(61)", ""), ("raise ValueError(f'giá {bar.close}')", ""),
         ("print(bar.close, flush=True); os.write(1, b'4000.1'); raise MemoryError", "import os"),
@@ -69,7 +75,30 @@ class TestScoring:
         shutil.copytree(world[0], root)
         edit(root / "backtest/exam/rules.py", "        width = adr.get(d)\n", "        width = 1 / 0 if t.exit_price else 0\n")
         code, said = grade(IDEA, root=root)
-        assert code == BROKEN and re.fullmatch(r"ZeroDivisionError ở backtest/exam/rules\.py:\d+", said)
+        assert code == BROKEN and re.fullmatch(r"máy chấm hỏng: ZeroDivisionError ở backtest/exam/rules\.py:\d+", said)
+
+    def test_nothing_but_the_told_line_leaves_the_process(self):
+        """Thư viện in cảnh báo, máy chấm in nhầm, tiến trình con in: không chữ nào ra tới màn hình."""
+        code = ("import os, sys, warnings\nfrom backtest.exam import child\ntell = child._mute()\nprint('giá 1', flush=True)\n"
+                "warnings.warn('giá 2')\nos.write(1, b'3'), os.write(2, b'4'), os.system('echo 5')\ntell('xong')")
+        done = subprocess.run([sys.executable, "-X", "utf8", "-c", code], cwd=REPO, capture_output=True)
+        assert (done.stdout.decode(), done.stderr, done.returncode) == ("xong", b"", 0)
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows không có RLIMIT_CORE")
+    def test_a_crash_leaves_no_copy_of_the_memory(self):
+        """Bản chụp bộ nhớ có đủ giá của kỳ thi."""
+        code = ("import resource as r\nfrom backtest.exam import child\nhard = r.getrlimit(r.RLIMIT_CORE)[1]\n"
+                "r.setrlimit(r.RLIMIT_CORE, (hard, hard))\nchild._no_crash_dump()\nprint(hard != 0, r.getrlimit(r.RLIMIT_CORE))")
+        done = subprocess.run([sys.executable, "-X", "utf8", "-c", code], cwd=REPO, capture_output=True, encoding="utf-8")
+        if done.stdout.startswith("False"):
+            pytest.skip("máy này vốn đã cấm bản chụp bộ nhớ")
+        assert done.stdout.strip() == "True (0, 0)", done.stderr
+
+    def test_a_crash_outside_the_grading_names_only_its_kind(self, grade, world, tmp_path):
+        root = tmp_path / "cay_hong"
+        shutil.copytree(world[0], root)
+        edit(root / "backtest/exam/bars.py", "class BarsError(", "raise ValueError('giá 1234.5')\n\n\nclass BarsError(")
+        assert grade(IDEA, root=root) == (1, "ValueError")
 
     def test_an_idea_that_cannot_even_start_was_not_examined(self, grade):
         code, said = grade(IDEA + "\nraise ImportError('thiếu thư viện')\n")

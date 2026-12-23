@@ -29,7 +29,8 @@ LOG = ("# Nhật ký\n\n| Ngày | Chiến lược | Ghi chú |\n|---|---|---|\n"
 YARD = {"days": 230, "trades": 184, "per_day": 0.8, "net_adr": 3.2, "false_alarm": 1.1, "bars": "ab",
         "entries": [f"2026-04-{d:02d} L" for d in range(1, 11)]}
 SPEC = "strategy.first_hour:FirstHour"
-TEXT = {"title": "Đà giờ đầu", "kind": "đà trong ngày", "reason": "Lệnh tổ chức chia nhỏ cả ngày", "source": "arXiv 0000.00000"}
+TEXT = {"title": "Đà giờ đầu", "kind": "đà trong ngày", "reason": "Lệnh tổ chức chia nhỏ cả ngày", "source": "arXiv 0000.00000",
+        "vn_data": "no", "since_2023": "no"}
 
 
 def _git(root, *args):
@@ -91,6 +92,17 @@ class TestRegister:
         with pytest.raises(G.NotAllowed, match=field):
             _registered(root, text={**TEXT, field: "  "})
 
+    @pytest.mark.parametrize("question", ["vn_data", "since_2023"])
+    def test_two_kinds_of_ideas_do_not_belong_in_the_exam(self, root, question):
+        """Luật 2: nguồn đã dùng dữ liệu Việt Nam 2018–2025 thì phòng thi chỉ soi lại dữ liệu cũ; lý do chỉ đúng từ 2023 thì các năm
+        trước là nhiễu. Cả hai đi thẳng bước chạy thử."""
+        with pytest.raises(G.NotAllowed, match="phiên mới"):
+            _registered(root, text={**TEXT, question: "yes"})
+        with pytest.raises(G.NotAllowed, match="yes hoặc no"):
+            _registered(root, text={**TEXT, question: ""})
+        _registered(root)
+        assert G.load(root, "001")["answers"] == {"vn_data": "no", "since_2023": "no"}
+
     @pytest.mark.parametrize("change,why", [({"net_adr": 0.0}, "sân tập"), ({"net_adr": -1.0}, "sân tập"),
                                             ({"per_day": 0.55}, "0.56"), ({"false_alarm": 1.51}, "báo động giả"),
                                             ({"false_alarm": None}, "báo động giả"), ({"net_adr": float("nan")}, "sân tập")])
@@ -112,6 +124,17 @@ class TestRegister:
         _write(root, "strategy/helper.py", HELPER + "\nseen = {}\n")
         _commit(root)
         with pytest.raises(G.NotAllowed, match=r"strategy/helper.py.*biến chung"):
+            _registered(root)
+
+    def test_a_table_split_over_several_files_is_still_one_table(self, root):
+        table = f"BANG = ({', '.join(['1'] * 35)})\n"
+        _write(root, "strategy/helper.py", HELPER + table)
+        _commit(root)
+        assert G.code_problems(root, SPEC) == []
+        _write(root, "strategy/more.py", table)
+        _write(root, "strategy/first_hour.py", IDEA.replace("from strategy.base", "from strategy.more import BANG\nfrom strategy.base"))
+        _commit(root)
+        with pytest.raises(G.NotAllowed, match="hằng số"):
             _registered(root)
 
     @pytest.mark.parametrize("name,line", [
@@ -341,6 +364,25 @@ class TestReadyToRun:
         _commit(root)
         assert any("sân tập" in p for p in G.obstacles(root, "001"))
 
+    def test_hand_written_registration_of_code_with_a_shortcut(self, root):
+        _approved(root)
+        _write(root, "strategy/first_hour.py", "import os\n" + IDEA)
+        _commit(root)
+        f = root / G.IDEAS / "001.json"
+        x = json.loads(f.read_text(encoding="utf-8"))
+        x["frozen"] = G._frozen(root, "HEAD")
+        x["approval"]["of"] = G.content_hash(x)
+        f.write_text(json.dumps(x), encoding="utf-8")
+        _commit(root)
+        said = G.obstacles(root, "001")
+        assert said and all("first_hour.py" in p for p in said)
+
+    def test_a_file_renamed_to_another_number(self, root):
+        _approved(root)
+        (root / G.IDEAS / "001.json").rename(root / G.IDEAS / "002.json")
+        _commit(root)
+        assert any("002.json ghi mã '001'" in p for p in G.obstacles(root, "002"))
+
     def test_the_row_must_still_be_in_the_log(self, root):
         _approved(root)
         _write(root, "research/log.md", LOG)
@@ -381,7 +423,7 @@ class TestAgainstLockedIdeas:
     @pytest.fixture
     def locks(self, root):
         _approved(root)
-        return {"001": {"commit": _git(root, "rev-parse", "HEAD")}}
+        return {"001": {"commit": _git(root, "rev-parse", "HEAD"), "time": "2027-01-10T03:00:00+00:00"}}
 
     def _new(self, root, **files):
         for name, text in files.items():
@@ -398,6 +440,28 @@ class TestAgainstLockedIdeas:
     ], ids=["đổi tên và số", "đổi tên cả module phụ", "bọc vỏ", "bọc vỏ rồi đổi số"])
     def test_an_examined_rule_in_new_clothes(self, root, locks, files):
         spec = self._new(root, **files)
+        assert any("cùng một luật với ý 001" in p for p in G.conflicts(root, spec, locks, {"001": "KHÔNG"}))
+
+    @pytest.mark.parametrize("copy", [IDEA.replace("0.3", "0.5").replace("FirstHour", "Other"),
+                                      "from strategy.first_hour import FirstHour\n\n\nclass Other(FirstHour):\n    pass\n"], ids=["chép", "bọc vỏ"])
+    def test_an_examined_rule_whose_helper_was_rewritten_meanwhile(self, root, locks, copy):
+        """Sửa một file dùng chung thì tập file của hai ý khác nhau, mà file chính của ý vẫn là luật đã thi."""
+        spec = self._new(root, copy=copy, helper="def half(x):\n    return max(x, 1) / 2\n")
+        assert any("cùng một luật với ý 001" in p for p in G.conflicts(root, spec, locks, {"001": "KHÔNG"}))
+
+    def test_an_examined_rule_that_sheds_its_shell(self, root):
+        """Ý đã thi chỉ là cái vỏ quanh `first_hour`: đem chính `first_hour` (đổi tên, đổi số) đi thi cũng là thi lại."""
+        _write(root, "strategy/shell.py", "from strategy.first_hour import FirstHour\n\n\nclass Other(FirstHour):\n    pass\n")
+        _commit(root)
+        _approved(root, spec="strategy.shell:Other")
+        locks = {"001": {"commit": _git(root, "rev-parse", "HEAD"), "time": "2027-01-10T03:00:00+00:00"}}
+        spec = self._new(root, copy=IDEA.replace("0.3", "0.5").replace("FirstHour", "Other"))
+        assert any("cùng một luật với ý 001" in p for p in G.conflicts(root, spec, locks, {"001": "KHÔNG"}))
+
+    def test_the_examined_rule_is_the_one_in_the_locked_commit(self, root, locks):
+        """Viết lại file của ý đã thi thành luật khác, rồi đem luật cũ đi thi dưới tên mới."""
+        _write(root, "strategy/first_hour.py", IDEA.replace("bar.close", "bar.open"))
+        spec = self._new(root, copy=IDEA.replace("FirstHour", "Other"))
         assert any("cùng một luật với ý 001" in p for p in G.conflicts(root, spec, locks, {"001": "KHÔNG"}))
 
     def test_a_different_rule_that_shares_a_helper_is_welcome(self, root, locks):
@@ -421,15 +485,50 @@ class TestAgainstLockedIdeas:
 
     def test_rows_cut_out_of_the_log_do_not_give_the_quota_back(self, root, locks):
         spec = self._new(root, other=IDEA.replace("bar.close", "bar.open"))
-        _write(root, "research/log.md", LOG)
+        log = (root / "research/log.md").read_text(encoding="utf-8")
+        _write(root, "research/log.md", log.replace("| 2026-11-01 | cũ #1 | trượt |\n", ""))
         _commit(root)
-        assert any("ít lần thử hơn" in p for p in G.conflicts(root, spec, locks, {}))
+        assert G.conflicts(root, spec, locks, {}) == ["research/log.md có ít lần thử hơn lúc khoá ý 001"]
 
-    def test_yard_trades_shared_with_an_examined_idea_are_pointed_out(self, root, locks):
+    def test_every_locked_idea_still_has_its_row(self, root, locks):
+        """Hai nhánh chưa gộp: nhánh này thiếu dòng của ý đã khoá ở nhánh kia thì quỹ bị đếm thiếu, dù số dòng vẫn bằng nhau."""
+        spec = self._new(root, other=IDEA.replace("bar.close", "bar.open"))
+        _write(root, "research/log.md", LOG.replace("\n## Mục sau", "| 2027-01-09 | lần thử khác | x |\n\n## Mục sau"))
+        _commit(root)
+        assert G.conflicts(root, spec, locks, {}) == ["research/log.md thiếu dòng lần thử của ý 001 đã khoá: gộp nhánh có dòng đó vào đây"]
+
+    def test_a_new_key_in_the_exam_section_is_not_a_new_ruler(self, root, locks):
+        spec = self._new(root, other=IDEA.replace("bar.close", "bar.open"))
+        _write(root, "config/settings.yaml", "risk: {max_contracts: 1}\nexam: {note: x}\n")
+        _commit(root)
+        assert G.conflicts(root, spec, locks, {}) == []
+
+    def test_what_changed_in_the_grader_since_the_last_exam_is_listed(self, root, locks):
+        """Sửa engine hay một giới hạn rủi ro giữa hai ý là được phép, nhưng người duyệt phải biết hai ý bị chấm bằng hai thước."""
+        assert G.ruler_changes(root, locks) == G.ruler_changes(root, {}) == []
+        self._new(root, other=IDEA.replace("bar.close", "bar.open"))
+        _write(root, "config/settings.yaml", "risk: {max_contracts: 1, max_trades_per_day: 9}\nmonitoring: {x: 1}\n")
+        _commit(root)
+        assert G.ruler_changes(root, locks) == ["config/settings.yaml: risk.max_trades_per_day None → 9"]
+        _write(root, "backtest/engine.py", "x = 1\n")
+        _commit(root)
+        later = {"commit": _git(root, "rev-parse", "HEAD"), "time": "2027-03-01T03:00:00+00:00"}
+        assert G.ruler_changes(root, locks) == ["backtest/engine.py", "config/settings.yaml: risk.max_trades_per_day None → 9"]
+        assert G.ruler_changes(root, {"002": later, **locks}) == []                     # so với ý khoá gần nhất
+
+    def test_yard_trades_shared_with_another_idea_are_pointed_out(self, root, locks):
         old = YARD["entries"]
-        assert G.lookalikes(root, old[:9] + ["2026-05-04 S"], locks) == {"001": 0.9}
-        assert G.lookalikes(root, old[:3], locks) == {"001": 1.0}                       # tập con: ý cũ thêm một bộ lọc
-        assert G.lookalikes(root, [e.replace("L", "S") for e in old], locks) == {}      # cùng ngày nhưng ngược chiều
+        assert G.lookalikes(root, "002", old[:9] + ["2026-05-04 S"], locks) == {"001": 0.9}
+        assert G.lookalikes(root, "002", old[:3], locks) == {"001": 1.0}                       # tập con: ý cũ thêm một bộ lọc
+        assert G.lookalikes(root, "002", [e.replace("L", "S") for e in old], locks) == {}      # cùng ngày nhưng ngược chiều
+        (root / G.IDEAS / "001.json").unlink()                                                 # hồ sơ nằm ở nhánh khác: đọc từ bản đã khoá
+        assert G.lookalikes(root, "002", old, locks) == {"001": 1.0} and G.lookalikes(root, "002", old, {}) == {}
+
+    def test_ideas_still_waiting_for_their_turn_are_compared_too(self, root):
+        """Hai biến thể đăng ký cùng lúc, chưa ý nào khoá: người duyệt phải biết trước khi tốn hai lượt."""
+        _registered(root)
+        assert G.lookalikes(root, "002", YARD["entries"], {}) == {"001": 1.0}
+        assert G.lookalikes(root, "001", YARD["entries"], {}) == {}                            # đăng ký lại chính nó
 
 
 class TestStopRule:

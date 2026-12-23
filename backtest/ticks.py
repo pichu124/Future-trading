@@ -48,34 +48,34 @@ def _name_date(p: Path) -> Optional[date]:
         return None
 
 
-def _collect(p: Path, out: list[Tick], keep, seen: list) -> None:
-    from recorder.tick_recorder import load_ticks
-    d = _name_date(p)
+def _scan(p: Path, out: list[Path]) -> None:
+    """Các file tick và thư mục ngày của recorder nằm trong `p`. Chỉ nhìn tên."""
     if p.is_dir():
         if _is_recorder_day(p):
-            seen.append(p)
-            if d is None or keep(d):
-                out.extend(load_ticks(p))
+            out.append(p)
             return
         for child in sorted(p.iterdir()):
             if child.is_dir() or child.suffix == ".parquet":
-                _collect(child, out, keep, seen)
+                _scan(child, out)
     elif p.suffix == ".parquet":
-        seen.append(p)
-        if d is None or keep(d):
-            out.extend(_read_file(p))
+        out.append(p)
 
 
 def load_tick_files(paths: Sequence[PathLike], source: Optional[str] = None, date_from: Optional[date] = None,
                     date_to: Optional[date] = None, *, purpose: str = "research") -> list[Tick]:
-    def keep(d: date) -> bool:
-        return fence.allowed(d, purpose) and (date_from is None or d >= date_from) and (date_to is None or d <= date_to)
-    ticks: list[Tick] = []
-    seen: list = []
+    from recorder.tick_recorder import load_ticks
+
+    def keep(d: Optional[date]) -> bool:
+        return d is None or (date_from is None or d >= date_from) and (date_to is None or d <= date_to)
+    entries: list[Path] = []
     for p in paths:
-        _collect(Path(p), ticks, keep, seen)
-    if not seen:
+        _scan(Path(p), entries)
+    if not entries:
         raise ValueError(f"Không có file tick nào trong {', '.join(str(p) for p in paths)}")
+    ticks: list[Tick] = []
+    for p in fence.readable(entries, purpose, "kho tick"):
+        if keep(_name_date(p)):
+            ticks.extend(load_ticks(p) if p.is_dir() else _read_file(p))
     if date_from is not None or date_to is not None:
         ticks = [t for t in ticks if keep(t.ts.date())]
     fence.check({t.ts.date() for t in ticks}, purpose, "tick")
@@ -157,7 +157,7 @@ class TickStore:
         self.tick_size, self.spread_ticks, self.source = tick_size, spread_ticks, source
         entries: list[Path] = []
         for p in paths:
-            self._scan(Path(p), entries)
+            _scan(Path(p), entries)
         if not entries:
             raise ValueError(f"Không có file tick nào trong {', '.join(str(p) for p in paths)}")
         entries = fence.readable(entries, purpose, "kho tick")               # trước khi đọc cột source
@@ -175,18 +175,6 @@ class TickStore:
             raise ValueError(f"Dữ liệu có nhiều nguồn ({', '.join(sources)}) — chọn một bằng --source "
                              "(trộn nguồn ⇒ tick đôi, bar sai)")
         self._fake: dict[date, int] = {}
-
-    @staticmethod
-    def _scan(p: Path, out: list[Path]) -> None:
-        if p.is_dir():
-            if _is_recorder_day(p):
-                out.append(p)
-                return
-            for child in sorted(p.iterdir()):
-                if child.is_dir() or child.suffix == ".parquet":
-                    TickStore._scan(child, out)
-        elif p.suffix == ".parquet":
-            out.append(p)
 
     def days(self) -> list[date]:
         return sorted(self._by_day)

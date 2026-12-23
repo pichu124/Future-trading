@@ -2,7 +2,7 @@
 
 Nguồn: `services.entrade.com.vn/chart-api/v2/ohlcs/derivative`, `resolution=1` (API công khai, không có tài liệu, có thể đổi).
 Nến có nhãn giờ VN 09:00 → 14:45 (nến 14:45 = ATC). Có tháng thủng (vd 06/2023 rỗng) ⇒ ghi file rỗng làm dấu, báo cáo.
-Tháng đã có file thì bỏ qua, trừ tháng hiện tại và tháng mà file được ghi khi tháng đó chưa hết.
+Tháng đã có file thì bỏ qua, trừ: tháng hiện tại, tháng mà file được ghi khi tháng đó chưa hết, file rỗng, file hỏng.
 
     python scripts/import_entrade_1m.py                     # 08/2018 → nay ⇒ data/ext/entrade_1m/VN30F1M/YYYY-MM.parquet
 """
@@ -52,6 +52,14 @@ def fetch_month(symbol: str, y: int, m: int, get: Callable = http_json) -> pd.Da
     return parse(get(f"{ENTRADE}/derivative", {"symbol": symbol, "resolution": "1", "from": a, "to": b}))
 
 
+def _rows(f: Path) -> Optional[int]:
+    """Số nến trong file; chưa có file hoặc file hỏng ⇒ None."""
+    try:
+        return len(pd.read_parquet(f)) if f.exists() else None
+    except Exception:                                      # pyarrow ném đủ loại
+        return None
+
+
 def run(symbol: str, start: date, end: date, out: Path, get: Callable = http_json, pause: float = 1.0,
         today: Optional[date] = None) -> dict[tuple[int, int], int]:
     from utils.atomic_io import write_dataframe_atomic
@@ -60,12 +68,13 @@ def run(symbol: str, start: date, end: date, out: Path, get: Callable = http_jso
     rep: dict[tuple[int, int], int] = {}
     for y, m in months(start, end):
         path = d / f"{y:04d}-{m:02d}.parquet"
-        if path.exists() and (y, m) < (today.year, today.month):
+        if have := _rows(path):
             saved = datetime.fromtimestamp(path.stat().st_mtime, VN)
-            if (saved.year, saved.month) > (y, m):
+            if (y, m) < min((today.year, today.month), (saved.year, saved.month)):      # ghi sau khi tháng đã hết
                 continue
         df = fetch_month(symbol, y, m, get)
-        write_dataframe_atomic(df, path)
+        if len(df) or have is None:                        # nguồn trả rỗng thì giữ nguyên file cũ, cả giờ ghi (phòng thi so giờ ghi)
+            write_dataframe_atomic(df, path)
         rep[(y, m)] = int(df["ts"].dt.date.nunique()) if len(df) else 0
         if pause:
             time.sleep(pause)
@@ -112,4 +121,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if not stream.isatty():                            # ống hay file trên Windows dùng bảng mã cũ, không có chữ "ế"
+            stream.reconfigure(encoding="utf-8", line_buffering=True)
     raise SystemExit(main())

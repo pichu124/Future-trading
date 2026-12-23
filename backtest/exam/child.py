@@ -45,7 +45,7 @@ def _grade(idea: str, store: Path, want: Optional[dict]):
     x, cal, settings = registry.load(ROOT, idea), TradingCalendar.default(), load_settings()
     bars.check_manifest(store, want or json.loads((ROOT / registry.MANIFEST).read_text(encoding="utf-8")))
     data = bars.load(store, RULES.first_day, RULES.last_day, cal, "exam", settings.require("contract.roll_days_before_expiry"))
-    played = _twice(lambda: room.play(lambda s: idea_process.start(ROOT, x["strategy"], s), data, room.exam_settings(settings), cal))
+    played = _twice(lambda: room.play(lambda: idea_process.start(ROOT, x["strategy"]), data, room.exam_settings(settings), cal))
     return x, played, verdict(played.scores)
 
 
@@ -84,7 +84,8 @@ def grade(idea: str, store: Path, want: Optional[dict], report: Path, fake: bool
         tell(str(e))
         return BROKEN
     except IdeaDied as e:
-        tell(str(e) if fake else "tiến trình của ý chết ở hai chỗ khác nhau trong hai lượt: máy thiếu bộ nhớ?")
+        tell(str(e) if fake else "tiến trình của ý chết ở hai chỗ khác nhau trong hai lượt chơi: máy thiếu bộ nhớ, hoặc code của ý lúc "
+                                 "chạy được lúc không (đọc lại nó trước khi đăng ký lại)")
         return BROKEN
     except IdeaFault as e:                                 # code của ý hỏng trên nến thật: ý trượt, không được sửa rồi thi lại
         if not fake:
@@ -94,7 +95,7 @@ def grade(idea: str, store: Path, want: Optional[dict], report: Path, fake: bool
     except BaseException as e:
         ours = [f for f in traceback.extract_tb(e.__traceback__) if Path(f.filename).is_relative_to(ROOT)]
         where = f"{Path(ours[-1].filename).relative_to(ROOT).as_posix()}:{ours[-1].lineno}" if ours else "child.py"
-        tell(traceback.format_exc() if fake else f"{type(e).__name__} ở {where}")
+        tell(traceback.format_exc() if fake else f"máy chấm hỏng: {type(e).__name__} ở {where}")
         return BROKEN
 
 
@@ -115,7 +116,7 @@ def yard(spec: str, store: str, tell: Callable[[str], None]) -> int:
     from core.calendar import TradingCalendar
     from core.settings import load_settings
     try:
-        tell(json.dumps(room.yard(lambda s: idea_process.start(ROOT, spec, s), Path(store), load_settings(), TradingCalendar.default())))
+        tell(json.dumps(room.yard(lambda: idea_process.start(ROOT, spec), Path(store), load_settings(), TradingCalendar.default())))
         return 0
     except (BarsError, room.BadIdea, idea_process.IdeaFault, idea_process.NotStarted) as e:
         tell(str(e))

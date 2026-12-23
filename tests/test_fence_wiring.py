@@ -64,6 +64,22 @@ class TestTicks:
         with pytest.raises(F.SealedDates):
             TickStore([tmp_path / "ohlc1m"], tick_size=0.1, spread_ticks=1)
 
+    def test_tick_files_of_sealed_days_are_not_opened_and_content_is_checked_too(self, tmp_path, capsys):
+        from backtest.ticks import load_tick_files
+
+        def write(day, name):
+            pd.DataFrame({"symbol": "VN30F", "ts": [datetime(day.year, day.month, day.day, 9, 0)], "last": 1500.0}).to_parquet(tmp_path / name)
+        write(YARD, f"{YARD}.parquet")
+        (tmp_path / f"{C}.parquet").write_bytes(b"rac")
+        assert {t.ts.date() for t in load_tick_files([tmp_path])} == {YARD}
+        with pytest.raises(F.SealedDates):                                  # chỉ còn ngày niêm phong: nói đúng lý do, không nói "không có file"
+            load_tick_files([tmp_path / f"{C}.parquet"])
+        assert "không mở" in capsys.readouterr().err
+        write(C, "gop.parquet")
+        with pytest.raises(F.SealedDates):
+            load_tick_files([tmp_path / "gop.parquet"])
+        assert len(load_tick_files([tmp_path / "gop.parquet"], purpose="ops")) == 1
+
     def test_recorder_day_for_research(self, tmp_path):
         from backtest.cost_audit import load_day
         d = tmp_path / str(C)

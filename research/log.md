@@ -1250,17 +1250,27 @@ Cách chấm:
 
 Đăng ký (trượt thì sửa rồi đăng ký lại, không tốn lượt; mỗi lần đo ghi một dòng vào `research/exam/yard_log.jsonl`):
 - **Hai ô để trống** tới kiểm toán chi phí lần 2: `exam.fill_cost` (chi phí khớp đã đo hay còn giả định) và `exam.stop_fill` (stop khớp ở đâu trong nến 1 phút). Còn
-  trống thì không đăng ký được. Đã khoá một ý thì hai ô này và mọi con số của luật chấm phải giữ nguyên cho các ý sau.
+  trống thì không đăng ký được. Đã khoá một ý thì hai ô này và mọi con số của luật chấm phải giữ nguyên cho các ý sau. Chỗ khác của máy chấm (code, giới hạn rủi ro
+  theo bot live) đổi thì không bị từ chối, nhưng máy ghi rõ đã đổi gì vào hồ sơ để người duyệt biết.
+- **Hai loại ý bỏ qua phòng thi** (luật 2): người đăng ký phải trả lời có/không cho từng loại; "có" ⇒ máy từ chối đăng ký.
+- **Sổ sân tập** chỉ có các lần `register` đo. Thử bằng công cụ khác thì máy không tự ghi, nên khi xin duyệt AI phải nói đã thử bao nhiêu kiểu.
 - **Số sân tập** đo trên bản chép sạch của đúng commit sẽ đóng băng, đo lại lần nữa ngay trước khi khoá; khác nhau thì từ chối.
-- **Không nhìn trước, không nhớ quá khứ:** tín hiệu không được đổi khi nến tương lai đổi. Cùng đường giá sân tập mà mang ngày của kỳ thi và mức giá từ 650 tới 1.550 thì
-  lệnh vào không được khác quá 10 % (thử cả cách cộng và cách nhân, đạt một là được: ngưỡng theo điểm, theo phần trăm hay theo ADR đều qua).
-- **Code** không được gọi tên một ngày, đọc file, đọc đồng hồ, nhớ dữ liệu qua biến chung, hay chứa quá 60 con số. Ý chạy trong tiến trình riêng, được dựng lại mỗi sáng
-  như bot khởi động lại, và không nhớ được gì cũ hơn 60 phiên.
-- **Một luật thi một lần:** bỏ tên, con số và chú thích đi mà code trùng một ý đã có chữ ĐẠT/KHÔNG (hoặc chỉ bọc thêm vỏ) ⇒ từ chối. Trùng từ 80 % lệnh sân tập (cùng ngày,
-  cùng chiều) với một ý đã khoá ⇒ máy nói rõ trong hồ sơ để người duyệt quyết.
+- **Không nhìn trước:** tín hiệu không được đổi khi nến tương lai đổi.
+- **Không nhớ quá khứ:** ý không bao giờ thấy ngày thật. Mọi ngày bị dời đi cùng một số tuần (giờ, thứ và khoảng cách giữa các ngày giữ nguyên), mã hợp đồng thay bằng
+  `VN30F`. Cùng đường giá sân tập nằm ở mức giá từ 650 tới 1.550 thì lệnh vào không được khác quá 10 % (thử cả cách cộng và cách nhân, đạt một là được: ngưỡng theo điểm,
+  theo phần trăm hay theo ADR đều qua). Hệ quả: ý theo ngày trong tháng, theo tháng hay theo tuần đáo hạn không thi được.
+- **Code** không được gọi tên một ngày, đọc file, đọc đồng hồ, đọc cấu hình, nhớ dữ liệu qua biến chung, hay chứa quá 60 con số và chữ (cộng mọi file nó import). Ý chạy
+  trong tiến trình riêng, được dựng lại mỗi sáng như bot khởi động lại, và không nhớ được gì cũ hơn 60 phiên.
+- **Một luật thi một lần:** bỏ tên, con số và chú thích đi mà file chính của ý trùng một file của ý đã có chữ ĐẠT/KHÔNG, hoặc ngược lại ⇒ từ chối. Trùng từ 80 % lệnh sân
+  tập (cùng ngày, cùng chiều) với một ý khác ⇒ máy nói rõ trong hồ sơ để người duyệt quyết.
+- **Phiên chưa đủ lịch sử** mà ý xin (ý xin hơn 10 phiên, đầu mỗi đoạn sân tập) không tính vào số lệnh, số phiên lẫn lãi lỗ.
+- **Kho nến tải dở** ⇒ từ chối cả ở sân tập lẫn phòng thi: phiên có nến mà đứt trước 14:25, hoặc lúc đổi hợp đồng chỉ một trong hai chuỗi có nến nên không đo được chênh
+  giá. Đếm trên nhãn giờ của kho thật (không đọc giá, 23/12/2026): kho tải đủ không có chỗ nào như vậy; sáu lần đổi hợp đồng không đo được đều nằm trong quãng
+  04–09/2023 mà nguồn không có nến của cả hai chuỗi.
 
 Lúc thi:
-- **Trước khi khoá** máy diễn tập trọn đường chấm trên nến giả hai lượt; khác nhau, lỗi, hoặc dưới 20 lệnh trên hơn năm năm nến giả ⇒ từ chối.
+- **Trước khi khoá** máy diễn tập trọn đường chấm trên nến giả hai lượt; khác nhau, lỗi, hoặc dưới 20 lệnh trên hơn năm năm nến giả ⇒ từ chối. Kho nến phải vừa được đối
+  chiếu với bản kê (`bars check`) và chưa đổi từ đó; máy so tên, cỡ và giờ ghi của file, không mở file.
 - **Kết quả luôn ra ở một mốc giờ định trước** (bội của khung ≥ 10 phút, tính từ lượt diễn tập): chấm xong nhanh hay chậm cũng làm lộ ý trượt vì sao.
 - **Lỗi lúc chấm:** code của ý hỏng trên nến thật ⇒ KHÔNG, không nói là do lỗi. Kho nến hỏng hoặc máy chấm hỏng ⇒ chưa chấm xong, không phải KHÔNG; lượt đã khoá vẫn
   tính. Phải sửa máy chấm sau khi khoá thì hỏi người dùng trước; ý đó đăng ký lại bằng số mới và mất thêm một lượt.

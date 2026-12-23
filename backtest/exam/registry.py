@@ -36,6 +36,9 @@ MAX_FALSE_ALARM = 1.5
 ALIKE = 0.8                                        # trùng từng này lệnh ở sân tập với một ý đã khoá thì phải nói cho người duyệt
 YEARS = 2
 _TEXTS = ("title", "kind", "reason", "source")
+# research/log.md 23/12/2026, luật 2: "có" ở một câu ⇒ ý không vào phòng thi mà đi thẳng bước chạy thử trên phiên mới
+QUESTIONS = {"vn_data": "nguồn của ý đã dùng dữ liệu Việt Nam 2018–2025", "since_2023": "lý do của ý chỉ đúng từ 2023"}
+_RULER = ("backtest", "contract", "risk", "session")            # khối cấu hình làm đổi cách chấm (phí và paper thì `room.exam_settings` ghim)
 _ROW = re.compile(r"^\|\s*\d{4}-\d{2}-\d{2}")
 
 
@@ -94,8 +97,11 @@ def _folder_problems(root: Path, commit: str) -> list[str]:
 
 
 def code_problems(root: Path, spec: str, commit: str = "HEAD") -> list[str]:
-    return _folder_problems(root, commit) + [f"{name} {why}" for name, code in sources(root, spec, commit).items()
-                                             for why in purity.problems(code)]
+    files = sources(root, spec, commit)
+    out = _folder_problems(root, commit) + [f"{name} {why}" for name, code in files.items() for why in purity.problems(code)]
+    if not out and (n := sum(map(purity.constants, files.values()))) > purity.MAX_CONSTANTS:
+        out.append(f"{', '.join(files)}: {n} hằng số (số và chữ, tối đa {purity.MAX_CONSTANTS}), giống bảng thuộc lòng hơn là một luật")
+    return out
 
 
 def _shadows(root: Path) -> list[str]:
@@ -186,17 +192,30 @@ def log_yard(root: Path, idea: str, spec: str, commit: str, result: Mapping, tod
         h.write(json.dumps({"date": today.isoformat(), "idea": idea, "strategy": spec, "commit": commit, **result}, ensure_ascii=False) + "\n")
 
 
+def must_skip(text: Mapping[str, str]) -> list[str]:
+    """Vì sao ý này không được vào phòng thi, theo hai câu trả lời của người đăng ký; [] = được vào."""
+    out = []
+    for k, what in QUESTIONS.items():
+        if text.get(k) == "yes":
+            out.append(f"{what}: ý loại này không vào phòng thi, đi thẳng bước chạy thử trên phiên mới (research/log.md 23/12/2026)")
+        elif text.get(k) != "no":
+            out.append(f"{what}? Trả lời --{k.replace('_', '-')} yes hoặc no")
+    return out
+
+
 def register(root: Path, idea: str, spec: str, text: Mapping[str, str], yard: Mapping, min_per_day: float, today: date,
-             commit: str, alike: Mapping[str, float] = {}) -> dict:
-    """Ghi ý vào sổ khi đủ điều kiện, không thì `NotAllowed`. `yard` do máy đo ở sân tập trên bản chép của `commit` (lấy từ `ready`)."""
+             commit: str, alike: Mapping[str, float] = {}, ruler: Iterable[str] = ()) -> dict:
+    """Ghi ý vào sổ khi đủ điều kiện, không thì `NotAllowed`. `yard` do máy đo ở sân tập trên bản chép của `commit` (lấy từ `ready`);
+    `alike` và `ruler` là hai điều phải nói với người duyệt (`lookalikes`, `ruler_changes`)."""
     f = _file(root, idea)
     clean = {k: " ".join(str(text.get(k) or "").split()) for k in _TEXTS}
     bad = [f"thiếu {k}" for k, v in clean.items() if not v]
-    bad += code_problems(root, spec, commit) + _yard_problems(yard, min_per_day)
+    bad += must_skip(text) + code_problems(root, spec, commit) + _yard_problems(yard, min_per_day)
     if bad:
         raise NotAllowed("; ".join(bad))
-    x = {"id": idea, **clean, "strategy": spec, "min_per_day": min_per_day, "alike": dict(alike), "yard": dict(yard),
-         "frozen": _frozen(root, commit), "registered": today.isoformat(), "approval": None}
+    x = {"id": idea, **clean, "answers": {k: text[k] for k in QUESTIONS}, "strategy": spec, "min_per_day": min_per_day,
+         "alike": dict(alike), "ruler": list(ruler), "yard": dict(yard), "frozen": _frozen(root, commit),
+         "registered": today.isoformat(), "approval": None}
     write_json_atomic(x, f)
     return x
 
@@ -257,44 +276,76 @@ def obstacles(root: Path, idea: str, rules: Rules = RULES) -> list[str]:
     return out
 
 
-def _bones(root: Path, spec: str, commit: str) -> set[str]:
-    return {purity.skeleton(code) for code in sources(root, spec, commit).values()}
+def _bones(root: Path, spec: str, commit: str) -> tuple[str, set[str]]:
+    """(bộ xương của file chứa ý, bộ xương của mọi file nó dùng)."""
+    bones = [purity.skeleton(code) for code in sources(root, spec, commit).values()]
+    return bones[0], set(bones)
 
 
-def _rows(root: Path, commit: str) -> int:
-    return sum(bool(_ROW.match(ln)) for ln in _git(root, "show", f"{commit}:{LOG}").splitlines())
+def _then(root: Path, idea: str, x: Mapping) -> dict:
+    """Hồ sơ của ý đã khoá, đọc từ chính commit đã khoá."""
+    return json.loads(_git(root, "show", f"{x['commit']}:{IDEAS}/{idea}.json"))
 
 
-def _costs(root: Path, commit: str):
-    return yaml.safe_load(_bytes(root, "show", f"{commit}:config/settings.yaml")).get("exam")
+def twins(root: Path, spec: str, commit: str, locks: Mapping[str, Mapping], words: Mapping[str, str]) -> list[str]:
+    """Các ý ĐÃ CÓ CHỮ mang cùng luật với `spec` ở `commit`: file chính của ý này là một file của ý kia hoặc ngược lại, sau khi bỏ tên,
+    số và chữ. File dùng chung đổi thế nào cũng không che được."""
+    own, everything = _bones(root, spec, commit)
+    return [i for i in sorted(words) for their_own, theirs in [_bones(root, _then(root, i, locks[i])["strategy"], locks[i]["commit"])]
+            if own in theirs or their_own in everything]
+
+
+def twins_of_locked(root: Path, idea: str, was: Mapping, locks: Mapping[str, Mapping], words: Mapping[str, str]) -> list[str]:
+    """Như `twins`, cho một ý đã khoá mà chưa có chữ."""
+    return twins(root, _then(root, idea, was)["strategy"], was["commit"], locks, words)
+
+
+def _rows(root: Path, commit: str) -> list[str]:
+    return [ln for ln in _git(root, "show", f"{commit}:{LOG}").splitlines() if _ROW.match(ln)]
+
+
+def _config(root: Path, commit: str) -> dict:
+    return yaml.safe_load(_bytes(root, "show", f"{commit}:config/settings.yaml"))
 
 
 def conflicts(root: Path, spec: str, locks: Mapping[str, Mapping], words: Mapping[str, str]) -> list[str]:
-    """So ý mới (ở HEAD) với mọi ý đã khoá, đọc từ chính commit đã khoá: sổ lần thử không được ngắn đi, thước chấm không được đổi giữa
-    chừng, và không phải một luật ĐÃ THI được đổi tên, đổi số hay bọc thêm vỏ. Ý đã khoá mà chưa có chữ thì được đăng ký lại."""
-    mine, out = _bones(root, spec, "HEAD"), []
+    """So ý mới (ở HEAD) với mọi ý đã khoá: sổ lần thử phải còn đủ, luật chấm không được đổi giữa chừng, và không phải một luật ĐÃ THI
+    mặc áo mới. Ý đã khoá mà chưa có chữ thì được đăng ký lại."""
+    now, exam, out = _rows(root, "HEAD"), _config(root, "HEAD").get("exam") or {}, []
     for idea, x in sorted(locks.items()):
-        there = x["commit"]
-        old = json.loads(_git(root, "show", f"{there}:{IDEAS}/{idea}.json"))
-        if _rows(root, "HEAD") < _rows(root, there):
+        was = _config(root, x["commit"]).get("exam") or {}
+        if not any(_marker(idea) in ln for ln in now):
+            out.append(f"{LOG} thiếu dòng lần thử của ý {idea} đã khoá: gộp nhánh có dòng đó vào đây")
+        elif len(now) < len(_rows(root, x["commit"])):
             out.append(f"{LOG} có ít lần thử hơn lúc khoá ý {idea}")
-        if old["frozen"]["rules"] != _rules_hash() or _costs(root, "HEAD") != _costs(root, there):
+        if _then(root, idea, x)["frozen"]["rules"] != _rules_hash() or any(exam.get(k) != was.get(k) for k in ("fill_cost", "stop_fill")):
             out.append(f"luật chấm, exam.fill_cost hoặc exam.stop_fill khác lúc khoá ý {idea}: thước đo không được đổi giữa chừng")
-        if idea in words:
-            theirs = _bones(root, old["strategy"], there)
-            if mine <= theirs or theirs <= mine:
-                out.append(f"{spec} là cùng một luật với ý {idea} đã thi (đổi tên, đổi số hoặc bọc thêm vỏ); mỗi luật thi một lần")
-    return out
+    return out + [f"{spec} là cùng một luật với ý {i} đã thi (đổi tên, đổi số, bọc thêm vỏ hoặc import file của ý đó); mỗi luật thi một "
+                  "lần. Khác thật thì viết phần khác đó vào file chính của ý" for i in twins(root, spec, "HEAD", locks, words)]
 
 
-def lookalikes(root: Path, entries: Iterable[str], locks: Mapping[str, Mapping]) -> dict[str, float]:
-    """{ý đã khoá: tỉ lệ lệnh sân tập trùng ngày và chiều}, từ `ALIKE` trở lên. Chỉ để báo: hai ý theo đà khác nhau thật cũng có thể trùng."""
+def ruler_changes(root: Path, locks: Mapping[str, Mapping]) -> list[str]:
+    """Code và cấu hình của máy chấm đã đổi gì từ lúc khoá ý gần nhất. Được phép, nhưng người duyệt phải biết."""
+    if not locks:
+        return []
+    there = max(locks.values(), key=lambda x: datetime.fromisoformat(x["time"]))["commit"]
+    dirs = [d for d in CODE_DIRS if d != "strategy"]
+    out = [n for n in _git(root, "diff", "--name-only", "-z", there, "HEAD", "--", *dirs).split("\0") if n and n != "config/settings.yaml"]
+    was, now = ({f"{part}.{k}": v for part in _RULER for k, v in (_config(root, c).get(part) or {}).items()} for c in (there, "HEAD"))
+    return out + [f"config/settings.yaml: {k} {was.get(k)} → {now.get(k)}" for k in sorted({*was, *now}) if was.get(k) != now.get(k)]
+
+
+def lookalikes(root: Path, idea: str, entries: Iterable[str], locks: Mapping[str, Mapping]) -> dict[str, float]:
+    """{ý khác, đã khoá hay còn chờ: tỉ lệ lệnh sân tập trùng ngày và chiều}, từ `ALIKE` trở lên. Chỉ để báo: hai ý theo đà khác nhau
+    thật cũng có thể trùng."""
+    others = {f.stem: json.loads(f.read_text(encoding="utf-8")) for f in (Path(root) / IDEAS).glob("0??.json") if f.stem != idea}
+    others |= {i: _then(root, i, x) for i, x in locks.items() if i != idea}
     mine, out = set(entries), {}
-    for idea, x in sorted(locks.items()):
-        old = set(json.loads(_git(root, "show", f"{x['commit']}:{IDEAS}/{idea}.json"))["yard"]["entries"])
-        share = len(mine & old) / max(1, min(len(mine), len(old)))
+    for i, x in sorted(others.items()):
+        theirs = set(x["yard"]["entries"])
+        share = len(mine & theirs) / max(1, min(len(mine), len(theirs)))
         if share >= ALIKE:
-            out[idea] = round(share, 2)
+            out[i] = round(share, 2)
     return out
 
 

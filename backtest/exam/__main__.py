@@ -1,10 +1,11 @@
 """Phòng thi: chấm mỗi ý trong ngày đúng một lần. Hướng dẫn: docs/phong_thi.md.
 
     python -m backtest.exam register 001 --strategy strategy.ten_file:TenLop --title … --kind … --reason … --source …
+                                         --vn-data no --since-2023 no
     python -m backtest.exam approve 001 --words "nguyên lời duyệt của người dùng"
     python -m backtest.exam run 001              (chỉ trên máy có kho nến và đẩy được tag lên GitHub)
     python -m backtest.exam list                 (trạng thái mọi ý, kiểm khoá trên GitHub còn nguyên)
-    python -m backtest.exam bars check           (kho nến khớp bản kê không; chỉ in số đếm)
+    python -m backtest.exam bars check           (kho nến khớp bản kê không; chỉ in số đếm; phải chạy trên máy thi trước khi thi)
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ from core.clock import SystemClock
 from core.settings import REPO_ROOT, MissingSetting, Settings, load_settings
 from utils.atomic_io import write_json_atomic
 
+_TEXTS = {"title": "tên ý", "kind": "loại hiệu ứng", "reason": "lý do kinh tế", "source": "nguồn"}
 _EXPECTED = (registry.NotAllowed, lock.Refused, lock.Unsure, lock.Tampered, runner.NotGraded, bars.BarsError, SealedDates,
              MissingSetting)
 
@@ -40,9 +42,9 @@ def _unused(place: lock.Place, idea: str) -> dict[str, dict]:
 
 
 def _register(a, place: lock.Place, settings: Settings, store: Path, today: date) -> int:
-    root, locks = place.root, _unused(place, a.idea)
+    root, locks, text = place.root, _unused(place, a.idea), {k: getattr(a, k) for k in (*_TEXTS, *registry.QUESTIONS)}
     commit = registry.ready(root, a.idea, a.strategy)               # soát code TRƯỚC khi chạy nó; sân tập mất vài phút
-    if bad := registry.conflicts(root, a.strategy, locks, lock.results(place)):
+    if bad := registry.must_skip(text) + registry.conflicts(root, a.strategy, locks, lock.results(place)):
         raise registry.NotAllowed("; ".join(bad))
     room.exam_settings(settings)                                    # hai ô chi phí còn trống thì dừng ở đây
     print("Đang đo ở sân tập, mất vài phút…", flush=True)
@@ -56,11 +58,12 @@ def _register(a, place: lock.Place, settings: Settings, store: Path, today: date
     shown = {k: v for k, v in yard.items() if k != "entries"}
     registry.log_yard(root, a.idea, a.strategy, commit, shown, today)
     print(f"Sân tập (không phải bằng chứng): {json.dumps(shown, ensure_ascii=False)}")
-    alike = registry.lookalikes(root, yard["entries"], locks)
+    alike, ruler = registry.lookalikes(root, a.idea, yard["entries"], locks), registry.ruler_changes(root, locks)
     for idea, share in alike.items():
-        print(f"Phải nói với người duyệt: {share:.0%} lệnh sân tập trùng ngày và chiều với ý {idea} đã khoá.")
-    registry.register(root, a.idea, a.strategy, {k: getattr(a, k) for k in ("title", "kind", "reason", "source")},
-                      yard, room.min_per_day(settings), today, commit, alike)
+        print(f"Phải nói với người duyệt: {share:.0%} lệnh sân tập trùng ngày và chiều với ý {idea}.")
+    if ruler:
+        print(f"Phải nói với người duyệt: từ lần khoá gần nhất, máy chấm đã đổi: {'; '.join(ruler)}")
+    registry.register(root, a.idea, a.strategy, text, yard, room.min_per_day(settings), today, commit, alike, ruler)
     print(f"Đã ghi {registry.IDEAS}/{a.idea}.json và một dòng vào {registry.YARD_LOG}. Commit cả hai, rồi hỏi người dùng duyệt.")
     return 0
 
@@ -83,21 +86,23 @@ def _list(place: lock.Place, today: date) -> int:
 
 
 def _bars(a, place: lock.Place, settings: Settings, store: Path) -> int:
-    f = place.root / registry.MANIFEST
+    f, first, last, cal = place.root / registry.MANIFEST, RULES.first_day, RULES.last_day, TradingCalendar.default()
+    if a.what == "check" and not f.is_file():
+        raise registry.NotAllowed(f"chưa có {registry.MANIFEST} (python -m backtest.exam bars manifest)")
+    n = bars.survey(bars.load(store, first, last, cal, "exam", settings.require("contract.roll_days_before_expiry")), first, last, cal, settings)
+    print(f"{n['sessions']} phiên có nến, thiếu {n['missing']} phiên so với lịch, quãng thiếu dài nhất {n['longest']} phiên.")
+    print(f"{n['rolls']} lần đổi hợp đồng, đo được chênh giá ở {n['measured']} lần.")
+    bars.must_be_whole(n)
     if a.what == "manifest":
-        want = bars.manifest(store, RULES.last_day)
+        want = bars.manifest(store, last)
         if short := bars.too_short(want, RULES):
             raise bars.BarsError("; ".join(short) + ": tải nốt bằng scripts/import_entrade_1m.py")
         write_json_atomic(want, f)
-        print(f"Đã ghi {registry.MANIFEST} (chỉ hash và số đếm). Commit file này.")
+        print(f"Đã ghi {registry.MANIFEST} (chỉ hash và số đếm). Commit file này, rồi chạy bars check.")
         return 0
-    if not f.is_file():
-        raise registry.NotAllowed(f"chưa có {registry.MANIFEST} (python -m backtest.exam bars manifest)")
-    n = bars.survey(store, RULES.first_day, RULES.last_day, TradingCalendar.default(),
-                    settings.require("contract.roll_days_before_expiry"))
-    print(f"{n['sessions']} phiên có nến, thiếu {n['missing']} phiên so với lịch, quãng thiếu dài nhất {n['longest']} phiên.")
-    print(f"{n['rolls']} lần đổi hợp đồng, đo được chênh giá ở {n['measured']} lần.")
-    bars.check_manifest(store, json.loads(f.read_text(encoding="utf-8")))
+    want = json.loads(f.read_text(encoding="utf-8"))
+    bars.check_manifest(store, want)
+    write_json_atomic({"stamp": bars.stamp(store, want)}, place.state / bars.CHECKED)
     print("Kho nến khớp bản kê.")
     return 0
 
@@ -110,8 +115,10 @@ def main(argv: Optional[Sequence[str]] = None, place: Optional[lock.Place] = Non
     p = sub.add_parser("register", help="đo ở sân tập rồi đăng ký ý")
     p.add_argument("idea")
     p.add_argument("--strategy", required=True, help="strategy.<file>:<Lớp>")
-    for k, what in (("title", "tên ý"), ("kind", "loại hiệu ứng"), ("reason", "lý do kinh tế"), ("source", "nguồn")):
+    for k, what in _TEXTS.items():
         p.add_argument(f"--{k}", required=True, help=what)
+    for k, what in registry.QUESTIONS.items():
+        p.add_argument(f"--{k.replace('_', '-')}", required=True, choices=["yes", "no"], help=f"{what}?")
     p = sub.add_parser("approve", help="ghi lời duyệt của người dùng")
     p.add_argument("idea")
     p.add_argument("--words", required=True, help="nguyên lời duyệt")

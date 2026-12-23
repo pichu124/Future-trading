@@ -1,5 +1,40 @@
 # Tiến độ
 
+## 2026-12-23 — Phòng thi: chấm mỗi ý trong ngày đúng một lần (backtest/exam/, backtest/fence.py) — bước 1 của "AI đề xuất, máy chấm"
+
+- Người dùng duyệt bốn chỗ sửa luật 23/12/2026 ⇒ CLAUDE.md mục 6b, `research/log.md` mục 23/12 (kèm phần "Làm rõ khi viết code phòng thi"). Hướng dẫn
+  cho người dùng: `docs/phong_thi.md`.
+- `backtest/fence.py`: mọi hàm đọc nến nghiên cứu chỉ đọc được sân tập; #12, P1, kiểm toán chi phí có mục đích riêng đặt ở chỗ gọi. Lệnh cũ của #1–#10 và
+  #15 trên dữ liệu ngoài sân tập nay bị từ chối (cố ý).
+- `backtest/exam/`: `rules` (luật ĐẠT/KHÔNG), `bars` (đọc nến, ADR10, bản kê), `fake` (kho nến giả đủ tật của kho thật), `purity` (soát code), `idea_process`
+  (chạy code của ý trong tiến trình riêng; ý chỉ thấy ngày GIẢ), `room` (máy chấm dùng chung cho sân tập, diễn tập, thi), `registry` (sổ ý), `lock` (tag trên
+  GitHub, một lần), `run` + `child` (chạy trọn đường). Lệnh: `python -m backtest.exam register|approve|run|list|bars`.
+- Engine: giới hạn lỗ ngày riêng từng phiên, `stop_depth`; paper broker: thuế theo giá. Mặc định giữ hành vi cũ. Lịch nghỉ 08/2018–2024.
+- Hai vòng phản biện, mỗi vòng năm người độc lập, chỉ trên nến giả. Vòng một nêu 36 lỗi: sửa 34. Hai cái còn
+  lại đụng luật đã duyệt: nến chứa cả stop lẫn chốt lời thì đo lại thấy không cần đổi (mục dưới); ý vào lệnh quá thưa thì **chờ người dùng quyết**.
+- Vòng hai nêu 38 lỗi (34 sau khi gộp chỗ trùng): sửa 33, một lỗi nhỏ (soi tiến trình chấm tắt sớm hay muộn thì đoán được ý hỏng hay thua) chỉ dặn trong hướng dẫn. Bốn
+  lỗi nặng: (1) bảng thuộc lòng 90 ngày biến một luật lỗ thành ĐẠT ⇒ nay ý không bao giờ thấy ngày
+  thật; (2) phép thử ngày vu oan ý thật thà cần từ 13 phiên lịch sử ⇒ bỏ phép đó, chỉ còn dời mức giá; (3) kho VN30F2M thiếu tháng làm ý tốt ra KHÔNG mà không ai
+  biết ⇒ `bars manifest`, `bars check` và sân tập đều từ chối kho tải dở; (4) lời báo `(git pull)` là ngõ cụt khi hồ sơ nằm ở nhánh khác ⇒ nêu đúng nhánh, đúng lệnh.
+- Một máy chấm viết lại từ đầu, không dùng code repo, chơi 5 lượt trên nến giả: 1.612 lệnh, 0 lệnh lệch, cùng chữ cuối.
+- Vì sao cần mức tối thiểu số ngày có lệnh trong kỳ thi: ý thắng nhỏ thua to mà vào lệnh thưa thì lọt nhờ chưa kịp gặp lần thua. Mô phỏng giá không xu hướng, trả đủ
+  phí 0,57 điểm, chốt lời 0,7 điểm / stop 14 điểm: có lệnh ở 1 / 4 / 8 / 15 / 28 % số phiên ⇒ ĐẠT 52 / 22 / 6 / 0,5 / 0,05 % (mức định 0,256 %); chốt lời 3 / stop 3 thì
+  luôn 0. Sân tập chỉ canh được tần suất ở sân tập. Đề nghị: mỗi cửa sổ phải có lệnh ở ít nhất 28 % số phiên (212 ngày từ 2022, 351 ngày từ 2020), thưa hơn ⇒ KHÔNG.
+- Hiệu chuẩn trên lãi lỗ giả (20.000 bộ mỗi kịch bản, mức định 0,256 %): không lợi thế 0,20–0,23 %; đuôi dày 0,27 %; hai lệnh tương quan một ngày 0,26 %;
+  ngày dính nhau 0,35 %; thắng 3 thua 15 0,49 %. Lực: +1,5 điểm/lệnh đều đặn ở 0,56 lệnh/phiên 79 %; +1,0 điểm ở 1 lệnh/phiên 61 %.
+- Đi trọn đường trên kho nến giả cỡ thật (1.337 phiên thi có đủ tật): đăng ký ~3 phút, cả lượt thi ~13 phút, chạy lại ra đúng chữ cũ.
+- **Chưa làm và chưa mở gì:** chưa chấm ý nào, chưa đọc nến phòng thi, `n_trials` giữ 15. Đăng ký còn bị chặn tới khi kiểm toán chi phí lần 2 điền
+  `exam.fill_cost` và `exam.stop_fill`.
+- Test: `tests/test_exam_*.py`, `tests/test_fence*.py`, `tests/test_stop_depth.py`, `tests/test_import_entrade_1m.py`. CI chia hai phần chạy song song (test phòng
+  thi / phần còn lại) trên Linux và Windows, giới hạn 20 phút.
+- `scripts/import_entrade_1m.py` hỏi lại tháng nào file rỗng hoặc hỏng, và tháng tải khi chưa hết tháng; nguồn vẫn rỗng thì giữ nguyên file cũ.
+- Ý không thi được ở đây: ý theo ngày trong tháng, theo tháng, theo tuần đáo hạn; ý cần khối lượng, basis hay chỉ số VN30. Bảy chiến lược có sẵn muốn thi phải chép
+  sang một file riêng, số đặt ngay trong file (nay chúng đọc số từ `settings.yaml`).
+- Rủi ro / giả định: tiến trình riêng chặn đường tắt, không phải nhà tù ⇒ người dùng vẫn phải đọc code từng ý; ý nhận ra ngày cũ bằng đúng giá của vài cây nến hay
+  bằng khoảng cách giữa các kỳ nghỉ thì máy không thấy; chưa ai chạy trọn đường trên một máy Windows thật (CI Windows thì có); máy khác không thấy được nếu tag
+  MỚI NHẤT bị xoá (nên đặt tag ruleset); ngày giá chạm trần/sàn không mô phỏng; phí hôm nay áp cho mọi năm; thêm chiến lược hay sửa lịch nghỉ thì ý đang chờ thi
+  phải đăng ký lại.
+
 ## 2026-12-23 — Máy khớp backtest nến: bỏ quyền chọn miễn phí ở giá mở, lệnh chưa khớp hết hạn theo ngày
 
 - Phản biện phòng thi: chốt lời LO đặt tại (hoặc kém) giá đang có, ngay sau khi lệnh vào khớp ở giá mở, bán được ở ĐỈNH nến khi đỉnh tới trước; khi đáy
@@ -15,8 +50,10 @@
   (`stop_depth=0`): lệnh nào mà nến ra không chứa cả hai mức cũng khớp y như đi từng bước giá.
 - Test: `tests/test_fills_at_open.py` (64), thêm vào `test_backtest_engine.py`, `test_paper_broker.py`, `test_validation.py`; `test_stop_depth.py` đổi một con
   số ở chế độ mặc định (stop đã bị vượt ở giá mở: 1341,8 → 1340,8, số cũ tốt hơn giá mở).
-- Rủi ro / giả định: CÒN LẠI quy tắc "cực trị gần giá mở chạm trước" (CLAUDE.md mục 6) — nến chứa cả stop lẫn chốt lời, nhất là stop gần hơn chốt lời, vẫn lời
-  thừa tới ~0,24 điểm/lệnh; người dùng quyết. Chốt nhiều phần kèm dời stop về giá vốn cũng lời thừa 0,09–0,24 điểm/HĐ (đường 4 điểm không quay lại chạm
+- Quy tắc "cực trị gần giá mở chạm trước" (CLAUDE.md mục 6) giữ nguyên: đo trên 20.000 đường giá mỗi mức, lệch sự thật dưới 0,05 điểm/lệnh, trừ khi stop chỉ
+  cách 0,1–0,5 điểm trong những phút dao động rất mạnh (độ lệch chuẩn 2 / 4 / 6 điểm một phút: lời thừa tới 0,10 / 0,25 / 0,42) — vẫn nhỏ hơn phí một lượt (≥ 0,47).
+  "Stop luôn thắng" thì phạt oan tới 0,94 điểm/lệnh.
+- Rủi ro / giả định: Chốt nhiều phần kèm dời stop về giá vốn cũng lời thừa 0,09–0,24 điểm/HĐ (đường 4 điểm không quay lại chạm
   stop vừa dời giữa nến); nay `max_contracts: 1` chặn kiểu này, phải xử lý trước khi nâng. Kết quả nghiên cứu cũ có thể lệch vài lệnh khi chạy lại. Độ trễ
   paper ≥ 4 giây thì giá mở không đủ chỗ lặp (hiện 0,3–0,5 giây). Râu nến của `exam/fake.py` không đến từ một đường giá nên tự tặng ~0,06 điểm cho LO đặt ở
   giá mở (đo ra −0,14 thay vì −0,20).

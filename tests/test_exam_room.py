@@ -127,6 +127,18 @@ class TestPlay:
         assert seen["limit"](d) == pytest.approx(0.6 * adr[d])
         assert seen["limit"](sessions(FIRST, LAST)[3]) is None
 
+    def test_a_stop_fills_as_deep_as_the_cost_audit_says(self, trending):
+        """`exam.stop_fill`: 0 = đúng giá stop, 1 = tận cực trị của nến."""
+        class Tight(FirstHour):
+            def on_bar(self, bar, ctx):
+                return [replace(s, stop_loss=round(bar.close + (-1.0 if s.action is SignalAction.ENTER_LONG else 1.0), 1))
+                        if s.action is not SignalAction.EXIT else s for s in super().on_bar(bar, ctx)]
+        some = [b for b in trending if b.start.date() < date(2022, 1, 7)]
+        a, b, c = ([t.exit_price for t in room.play(local(Tight), some, room.exam_settings(repo_settings(stop_fill=d)), CAL).trades]
+                   for d in (0, 0.5, 1))
+        gaps = [(abs(y - x), abs(z - x)) for x, y, z in zip(a, b, c)]
+        assert len(a) == len(b) == len(c) >= 4 and all(y <= z for y, z in gaps) and any(0 < y < z for y, z in gaps)
+
     def test_a_position_carried_overnight_by_a_hole_in_the_data_is_an_error(self, trending):
         """Nến đứt trước 14:25 ⇒ engine không đóng được và ăn cả gap qua đêm. Không được chấm con số đó."""
         cut = [b for b in trending if not (b.start.date() == date(2022, 1, 12) and b.start.time() > time(13, 30))]
@@ -188,14 +200,14 @@ def only_if(ok):
     return type("Only", (Filtered,), {"ok": staticmethod(ok)})
 
 
-class TestSameIdeaInTheExamYears:
-    """Cùng đường giá mà mang ngày và mức giá của kỳ thi thì ý phải vào đúng các lệnh cũ, không thì nó đã "thuộc bài"."""
+class TestSameIdeaAtTheExamPrices:
+    """Cùng đường giá nằm ở mức giá của kỳ thi thì ý phải vào đúng các lệnh cũ, không thì nó nhớ một mức giá."""
 
-    def strange(self, idea, autumn, windows=3):
+    def strange(self, idea, autumn, levels=3):
         cfg = room.exam_settings(repo_settings())
-        return room.knows_the_exam(local(idea), autumn, room.play(local(idea), autumn, cfg, CAL, YARD_RULES), cfg, CAL, YARD_RULES, windows)
+        return room.remembers_prices(local(idea), autumn, room.play(local(idea), autumn, cfg, CAL, YARD_RULES), cfg, CAL, YARD_RULES, levels)
 
-    @pytest.mark.parametrize("ok", [lambda bar, first: True, lambda bar, first: abs(bar.close / first.open - 1) > 0.001,
+    @pytest.mark.parametrize("ok", [lambda bar, first: True, lambda bar, first: abs(bar.close / first.open - 1) > 0.002,
                                     lambda bar, first: abs(bar.close - first.open) > 1.5, lambda bar, first: bar.start.weekday() != 2],
                              ids=["theo ADR", "theo phần trăm", "theo điểm", "bỏ một thứ trong tuần"])
     def test_honest_rules_do_not_change(self, autumn, ok):
@@ -208,26 +220,14 @@ class TestSameIdeaInTheExamYears:
         assert self.strange(only_if(lambda bar, first: bar.close * 0.001 > low - 0.1), autumn)          # ở sân tập thì như không có
         assert not self.strange(only_if(lambda bar, first: bar.close * 0.001 < high + 5), autumn)       # không đổi gì trong kỳ thi
 
-    def test_remembered_dates_are_caught(self, autumn):
-        assert self.strange(only_if(lambda bar, first: bar.start.date() > date(2025, 7, 21)), autumn)
-        assert self.strange(only_if(lambda bar, first: not bar.symbol.startswith("VN30F20")), autumn)
-
-    def test_the_windows_cover_every_day_that_is_graded(self, autumn, monkeypatch):
-        """Ý nhớ riêng tháng 3/2020 cũng phải lộ: với sân tập thật, các lần dời ngày nối nhau kín từ 01/01/2020 tới 21/07/2025."""
-        first, last = fence.spans(fence.YARD)[-1]
-        backs = room._backs(first, last, 10)
-        assert all(d.days % 7 == 0 for d in backs)                                                  # giữ thứ trong tuần
-        seen = {first - d + timedelta(days=i) for d in backs for i in range((last - first).days + 1)}
-        graded = {RULES.windows[0] + timedelta(days=i) for i in range((RULES.last_day - RULES.windows[0]).days + 1)}
-        assert len(graded - seen) <= 10 and max(seen) <= RULES.last_day
-
-    def test_days_after_a_holiday_or_on_an_expiry_are_not_compared(self, autumn):
-        """Dời ngày làm mất phiên rơi vào ngày nghỉ; ADR10 của mười phiên sau đổi theo, không phải vì ý nhớ gì."""
-        days = sorted({b.start.date() for b in autumn})
-        back = days[10] - date(2024, 9, 2)                                                          # Quốc khánh
-        same = room._comparable(days, back, CAL, 10)
-        assert days[10] not in same and days[11] not in same and set(days[:9]) - same <= {d for d in days if CAL.is_trading_day(d - back)}
-        assert not any(room.contracts.is_expiry_day(x, CAL) for d in same for x in (d, d - back))
+    def test_every_price_level_of_the_exam_years_is_tried(self, autumn, monkeypatch):
+        """Giá VN30F1M 2020–07/2025 nằm trong khoảng 650 tới 1.550; con số nói trong docs/phong_thi.md."""
+        tried, real = [], room.play
+        monkeypatch.setattr(room, "play", lambda start, bars, *a: tried.append(bars[0].open) or real(start, bars, *a))
+        few = [b for b in autumn if b.start.date() < date(2025, 9, 19)]
+        assert not room.remembers_prices(local(FirstHour), few, real(local(FirstHour), few, room.exam_settings(repo_settings()), CAL, YARD_RULES),
+                                         room.exam_settings(repo_settings()), CAL, YARD_RULES)
+        assert len(tried) == 10 and min(tried) == pytest.approx(650, abs=1) and max(tried) == pytest.approx(1550, abs=1)
 
 
 YARD_PARTS = (date(2025, 12, 1), date(2025, 12, 31)), (date(2026, 3, 25), date(2026, 4, 15))
@@ -242,7 +242,7 @@ def yard_store(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def yard(yard_store):
-    return room.yard(local(FirstHour), yard_store, repo_settings(), CAL, YARD_PARTS, cuts=2, windows=2)
+    return room.yard(local(FirstHour), yard_store, repo_settings(), CAL, YARD_PARTS, cuts=2, levels=2)
 
 
 class TestYard:
@@ -251,7 +251,7 @@ class TestYard:
     @pytest.fixture
     def quick(self, monkeypatch):
         monkeypatch.setattr(room, "looks_ahead", lambda *a, **k: False)
-        monkeypatch.setattr(room, "knows_the_exam", lambda *a, **k: False)
+        monkeypatch.setattr(room, "remembers_prices", lambda *a, **k: False)
         return lambda store, idea=FirstHour, **kw: room.yard(local(idea), store, repo_settings(), CAL, YARD_PARTS, **kw)
 
     def test_both_parts_are_counted_and_the_sealed_days_between_them_are_not(self, yard):
@@ -274,7 +274,7 @@ class TestYard:
         assert fence.spans(fence.YARD) == ((date(2025, 7, 22), date(2025, 12, 31)), (date(2026, 3, 25), date(2026, 10, 14)))
         assert room.yard.__defaults__[0] == fence.spans(fence.YARD)
 
-    @pytest.mark.parametrize("check,why", [("looks_ahead", "nhìn trước"), ("knows_the_exam", "kỳ thi")])
+    @pytest.mark.parametrize("check,why", [("looks_ahead", "nhìn trước"), ("remembers_prices", "mức giá")])
     def test_an_idea_that_fails_a_live_check_is_stopped_here(self, quick, yard_store, monkeypatch, check, why):
         monkeypatch.setattr(room, check, lambda *a, **k: True)
         with pytest.raises(room.BadIdea, match=why):
@@ -292,6 +292,18 @@ class TestYard:
         with pytest.raises(B.BarsError, match="2026-04"):
             quick(tmp_path / "kho")
 
+    @pytest.mark.parametrize("series,gone,why", [
+        ("VN30F2M", lambda t: t.dt.day == 17, "VN30F2M/2025-12 .ngày 17: không đo được chênh giá"),
+        ("VN30F1M", lambda t: (t.dt.day == 9) & (t.dt.hour == 14), "VN30F1M/2025-12 .ngày 9: đứt nến")], ids=["F2M tải dở", "đứt giữa chiều"])
+    def test_a_half_downloaded_store_is_not_measured_and_the_file_is_named(self, quick, yard_store, tmp_path, series, gone, why):
+        """Mất lịch sử ở chỗ đổi hợp đồng thì ý im nhiều phiên, số đo sân tập sai mà không ai biết."""
+        shutil.copytree(yard_store, tmp_path / "kho")
+        f = tmp_path / "kho" / series / "2025-12.parquet"
+        df = pd.read_parquet(f)
+        df[~gone(df["ts"])].to_parquet(f)
+        with pytest.raises(B.BarsError, match=why + ".*xoá.*import_entrade_1m"):
+            quick(tmp_path / "kho")
+
     def test_the_result_says_which_bars_it_was_measured_on(self, quick, yard, yard_store, tmp_path):
         shutil.copytree(yard_store, tmp_path / "kho")
         f = tmp_path / "kho/VN30F1M/2025-12.parquet"
@@ -301,11 +313,22 @@ class TestYard:
         assert quick(tmp_path / "kho")["bars"] != yard["bars"]
 
     def test_sessions_spent_on_reading_a_long_history_are_not_counted_as_idle(self, quick, yard, yard_store):
-        class Long(FirstHour):
-            @classmethod
-            def from_settings(cls, settings):
-                return cls(history_days=13)
-        assert quick(yard_store, Long)["days"] == yard["days"] - 2 * 3
+        assert quick(yard_store, lambda: FirstHour(history_days=13))["days"] == yard["days"] - 2 * 3
+
+    def test_a_trade_before_the_history_is_full_counts_nowhere(self, quick, yard_store):
+        """Khai cần 13 phiên lịch sử mà mới có 10 phiên đã vào lệnh: ngày không tính vào số lệnh/phiên thì lãi lỗ cũng không tính."""
+        class Hasty(FirstHour):
+            def on_bar(self, bar, ctx):
+                self.history_days = 10
+                signals = super().on_bar(bar, ctx)
+                self.history_days = 13
+                return signals
+        got, want = quick(yard_store, lambda: Hasty(history_days=13)), []
+        for a, b in YARD_PARTS:
+            played = room.play(local(FirstHour), B.load(yard_store, a, b, CAL, "research"), room.exam_settings(repo_settings()), CAL, YARD_RULES)
+            assert set(played.days[:3]) & set(played.scores)
+            want += [x for d, x in played.scores.items() if d in played.days[3:]]
+        assert got["net_adr"] == pytest.approx(sum(want), abs=1e-3) and got["trades"] == len(want)
 
     def test_the_roll_setting_reaches_the_bar_loader(self, quick, yard_store, monkeypatch):
         seen, real = [], room.load

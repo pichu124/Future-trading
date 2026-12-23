@@ -186,14 +186,14 @@ def _save(place: Place, idea: str, claim: Mapping, new: bool = False) -> None:
     f = place.state / f"{idea}.json"
     if not new:
         return write_json_atomic(claim, f)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with open(f, "x", encoding="utf-8") as h:                   # hai tiến trình cùng máy: đúng một tiến trình nhận được chỗ
-            json.dump(claim, h, ensure_ascii=False)
-            h.flush()
-            os.fsync(h.fileno())
+    draft = f.with_name(f"{secrets.token_hex(8)}.nhap")
+    try:                                                            # viết xong hẳn rồi mới đặt tên thật: mất điện thì có đủ hoặc không có
+        write_json_atomic(claim, draft)
+        (os.rename if os.name == "nt" else os.link)(draft, f)       # chỉ-tạo-mới: hai tiến trình cùng máy thì đúng một được chỗ
     except FileExistsError:
         raise Refused(f"tiến trình khác trên máy này vừa nhận ý {idea}") from None
+    finally:
+        draft.unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------------- API ----
@@ -236,21 +236,23 @@ def opened(place: Place, idea: str) -> Optional[dict]:
 def acquire(place: Place, idea: str, commit: str, note: Mapping, take_over: bool = False) -> str:
     """Khoá ý cho máy này rồi trả sha của khoá. `note` = {'content': hash hồ sơ đóng băng, 'python': bản Python, 'frame': khung giờ}.
 
-    `take_over`: máy này nhận tiếp một khoá đã có, chỉ khi nội dung y hệt (máy cũ hỏng hoặc mất thư mục state)."""
+    `take_over`: máy này nhận tiếp một khoá đã có, chỉ khi nội dung y hệt (máy cũ hỏng, mất thư mục state, hoặc đổi tên)."""
     if not valid_id(idea):
         raise Refused(f"mã ý phải từ 001 tới 024 (quỹ 24 ý), nhận {idea!r}")
     refs, name, note = _remote(place), f"exam/{idea}", dict(note)
     notes = _contents(place, refs)
     if bad := _problems(place, refs, notes):
         raise Tampered("; ".join(bad))
-    claim = _claim(place, idea)
-    if claim and not claim["held"] and (refs[name] != claim["sha"] if name in refs else (claim["commit"], claim["note"]) != (commit, note)):
+    claim, mine = _claim(place, idea), (place.host, commit, note)
+    if claim and not claim["held"] and (refs[name] != claim["sha"] if name in refs else
+                                        (claim["host"], claim["commit"], claim["note"]) != mine):
         (place.state / f"{idea}.json").unlink()                     # lần đẩy trước chưa tới GitHub; ý đã sửa, hoặc máy khác đã khoá
         claim = None
     if claim is None:
         if name in refs:
             if not take_over:
-                raise Refused(f"ý {idea} đã được mở ở nơi khác ({notes[name].get('host')}, {notes[name].get('time')})")
+                raise Refused(f"ý {idea} đã được mở ở nơi khác ({notes[name].get('host')}, {notes[name].get('time')}). Máy đó hỏng hẳn "
+                              "hoặc mất thư mục state thì gõ lại lệnh, thêm --take-over")
             claim = {"host": place.host, "sha": refs[name], "commit": notes[name]["commit"], "note": notes[name]["note"], "held": True}
         else:
             sha = _object(place, name, commit, "commit", {
@@ -258,10 +260,14 @@ def acquire(place: Place, idea: str, commit: str, note: Mapping, take_over: bool
                 "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "seen": refs})
             claim = {"host": place.host, "sha": sha, "commit": commit, "note": note, "held": False}
-    if claim["host"] != place.host:
-        raise Refused(f"ý {idea} do máy {claim['host']} nhận, không phải máy này ({place.host})")
     if claim["note"] != note or claim["commit"] != commit:
         raise Refused(f"nội dung ý {idea} khác bản đã khoá; ý đã khoá thì không sửa được nữa")
+    if claim["host"] != place.host:                                 # thư mục state chép từ máy khác, hoặc máy này đã đổi tên
+        if not take_over:
+            raise Refused(f"ý {idea} do máy {claim['host']} nhận, không phải máy này ({place.host}). Máy đó hỏng hẳn hoặc đã đổi tên "
+                          "thì gõ lại lệnh, thêm --take-over")
+        claim = {**claim, "host": place.host}
+        _save(place, idea, claim)
     if not (place.state / f"{idea}.json").exists():
         _save(place, idea, claim, new=True)
     if not claim["held"]:

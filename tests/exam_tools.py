@@ -18,7 +18,7 @@ YARD_PARTS = (date(2025, 7, 22), date(2025, 8, 8)), (date(2026, 9, 25), date(202
 
 def local(idea):
     """Cửa vào cho một lớp viết ngay trong test: chơi trong cùng tiến trình, mỗi lượt một đối tượng mới."""
-    return lambda settings: nullcontext(idea.from_settings(settings) if hasattr(idea, "from_settings") else idea())
+    return lambda: nullcontext(idea())
 
 
 def sessions(first: date, last: date) -> list[date]:
@@ -40,7 +40,7 @@ def small_tree(root: Path) -> Path:
     edit(rules, "first_day: date = date(2019, 10, 1)", f"first_day: date = {FIRST!r}".replace("datetime.", ""))
     edit(rules, "(1255, 756)", str(tuple(len(sessions(d, LAST)) for d in WINDOWS)))
     edit(rules, "2_000_000", "20_000")
-    edit(room, "cuts: int = 10, windows: int = 10", "cuts: int = 1, windows: int = 2")
+    edit(room, "cuts: int = 10, levels: int = 10", "cuts: int = 1, levels: int = 2")
     edit(room, "round(false_alarm(list(scores.values()), len(scores) / len(days), rules), 4)", "1.1")      # tám ngày thì không đo được
     edit(root / "backtest/fence.py", "(date(2025, 12, 31), YARD)", f"({YARD_PARTS[0][1]!r}, YARD)".replace("datetime.", ""))
     edit(root / "backtest/fence.py", "(date(2026, 3, 24), OOS_A)",

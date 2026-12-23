@@ -20,8 +20,11 @@ from backtest.exam.rules import Rules
 from core import contracts
 from core.calendar import TradingCalendar
 from core.models import Bar
+from core.settings import Settings
 
 SERIES = ("VN30F1M", "VN30F2M")
+CHECKED = "bars.json"            # trong thư mục state của máy: dấu "đã đối chiếu kho nến với bản kê"
+RELOAD = "Sửa: xoá các file đó rồi chạy lại scripts/import_entrade_1m.py cho chuỗi đó (tháng nào có file đọc được thì script bỏ qua)"
 _PRICES = ["open", "high", "low", "close"]
 
 
@@ -80,23 +83,39 @@ def load(store: Path, first: date, last: date, cal: TradingCalendar, purpose: st
     return sorted(out, key=lambda b: (b.start, b.symbol))
 
 
-def survey(store: Path, first: date, last: date, cal: TradingCalendar, roll_days: int) -> dict[str, int]:
-    """Đếm: phiên có nến của hợp đồng bot giao dịch, phiên thiếu, quãng thiếu dài nhất, số lần roll, số lần đo được chênh giá."""
+def survey(bars: Iterable[Bar], first: date, last: date, cal: TradingCalendar, settings: Settings) -> dict:
+    """Đếm trên nhãn giờ: phiên có nến của hợp đồng bot giao dịch, phiên thiếu, quãng thiếu dài nhất, số lần đổi hợp đồng, số lần đo
+    được chênh giá. `bad` = các chỗ tải dở: một chuỗi có nến mà không đo được chênh giá, phiên đứt trước giờ đóng vị thế. Kho tải đủ
+    thì `bad` rỗng (đo 23/12/2026 trên nhãn giờ của kho thật); quãng mà nguồn không có nến của cả hai chuỗi thì không phải tải dở."""
+    roll_days, close, atc = (settings.require(k) for k in ("contract.roll_days_before_expiry", "risk.flatten_time", "session.atc_start"))
     have: dict[tuple[date, str], set] = {}
-    for b in load(store, first, last, cal, "exam", roll_days):
+    for b in bars:
         have.setdefault((b.start.date(), b.symbol), set()).add(b.start)
-    n = {"sessions": 0, "missing": 0, "longest": 0, "rolls": 0, "measured": 0}
+    n: dict = {"sessions": 0, "missing": 0, "longest": 0, "rolls": 0, "measured": 0, "bad": []}
     run = 0
+
+    def bad(d: date, symbol: str, why: str) -> None:
+        n["bad"].append(f"{SERIES[symbol != contracts.front_month(d, cal)]}/{d:%Y-%m} (ngày {d.day}: {why})")
     for d in filter(cal.is_trading_day, _calendar_days(first, last)):
         now, after = (contracts.trading_contract(x, cal, roll_days) for x in (d, cal.next_trading_day(d)))
-        here = have.get((d, now), set())
+        here, there = have.get((d, now), set()), have.get((d, after), set())
         run = 0 if here else run + 1
         n["sessions" if here else "missing"] += 1
         n["longest"] = max(n["longest"], run)
-        if after != now:
+        if here and not any(close <= f"{t:%H:%M}" < atc for t in here):
+            bad(d, now, f"đứt nến trước giờ đóng vị thế {close}")
+        if after != now and d < last:                               # sau `last` không chơi nữa thì chênh giá cũng không ai cần
             n["rolls"] += 1
-            n["measured"] += bool(here & have.get((d, after), set()))       # cần ít nhất một phút chung, như core.continuous
+            n["measured"] += bool(here & there)                     # cần ít nhất một phút chung, như core.continuous
+            if (here or there) and not here & there:
+                bad(d, after if here else now, "không đo được chênh giá lúc đổi hợp đồng")
     return n
+
+
+def must_be_whole(found: Mapping) -> None:
+    """`found` = kết quả `survey`. Tải dở ⇒ `BarsError` nêu tên file và cách sửa."""
+    if bad := found["bad"]:
+        raise BarsError(f"kho nến tải dở: {'; '.join(bad[:5])}{' …' if len(bad) > 5 else ''}. {RELOAD}")
 
 
 # ------------------------------------------------------------------ ADR10 ----
@@ -168,4 +187,13 @@ def check_manifest(store: Path, want: Mapping) -> None:
         return
     a, b = got["months"], want["months"]
     diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
-    raise BarsError(f"Nến khác bản kê ở {len(diff)} tháng: {', '.join(diff[:8])}{' …' if len(diff) > 8 else ''}")
+    raise BarsError(f"Nến khác bản kê ở {len(diff)} tháng: {', '.join(diff[:8])}{' …' if len(diff) > 8 else ''}. {RELOAD}; vẫn khác thì "
+                    "chép kho từ máy đã lập bản kê")
+
+
+def stamp(store: Path, want: Mapping) -> str:
+    """Dấu của một kho đã đối chiếu xong với bản kê `want`: tên, cỡ, giờ ghi từng file, không mở file nào. `bars check` ghi lại dấu,
+    `run` so dấu TRƯỚC khi khoá: kho sai mà khoá rồi mới biết thì lượt thi bị treo."""
+    files = [(series, name, f.stat().st_size, f.stat().st_mtime_ns) for series in SERIES for name, f in _months(store, series).items()
+             if name <= want["last_day"][:7]]
+    return hashlib.sha256(repr((want["sha256"], files)).encode()).hexdigest()

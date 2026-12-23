@@ -2,6 +2,8 @@
 
 Danh sách TRẮNG: chỉ vài thư viện tính toán, `core.models`, `strategy.*`. Mục đích là chặn nhầm lẫn và đường tắt của AI
 viết code (đọc file, nhớ giá qua biến chung, thuộc lòng ngày hoặc mức giá lịch sử), không phải chống kẻ phá hoại.
+Mọi con số của luật nằm trong file của ý, không lấy từ config/settings.yaml: người duyệt thấy đủ, và phòng thi với bot live chạy
+cùng một bộ số.
 Nhận BYTE của file thì dòng khai bảng mã được hiểu y như lúc Python chạy file đó.
 """
 from __future__ import annotations
@@ -11,7 +13,7 @@ import hashlib
 import re
 from typing import Optional, Union
 
-MAX_NUMBERS = 60                 # nhiều hằng số hơn = bảng thuộc lòng, không phải một luật
+MAX_CONSTANTS = 60               # số và chữ trong mọi file của ý; nhiều hơn = bảng thuộc lòng, không phải một luật
 MAX_TEXT = 40                    # chữ dài hơn (ngoài chú thích, `reason=` và lời báo lỗi) cũng vậy
 _PRICE_LIKE = 300                # hằng số từ mức này trở lên giống mức giá VN30F, năm hoặc ngày viết liền
 
@@ -24,14 +26,13 @@ _IMPORTS: dict[str, Optional[frozenset[str]]] = {
     "statistics": frozenset({"fmean", "mean", "median", "pstdev", "pvariance", "quantiles", "stdev", "variance"}),
     "enum": frozenset({"Enum", "IntEnum"}), "collections": frozenset({"Counter", "OrderedDict", "defaultdict", "deque"}),
     "dataclasses": frozenset({"dataclass", "field"}), "datetime": frozenset({"date", "datetime", "time", "timedelta"}),
-    "core.models": frozenset({"Bar", "Signal", "SignalAction"}), "core.settings": frozenset({"Settings"}),
-    "core.calendar": frozenset({"TradingCalendar"}),
+    "core.models": frozenset({"Bar", "Signal", "SignalAction"}),
 }
 _NAMES = frozenset({"open", "exec", "eval", "compile", "__import__", "globals", "locals", "vars", "dir", "getattr", "setattr",
                     "delattr", "format", "input", "breakpoint", "print", "exit", "quit", "help", "hash", "id", "memoryview", "object"})
-_BY_TEXT = frozenset({"format", "format_map", "path"})           # đọc thuộc tính bằng chữ; Settings.path đưa ra pathlib.Path
+_BY_TEXT = frozenset({"format", "format_map"})                   # đọc thuộc tính bằng chữ
 _CLOCK = frozenset({"now", "today", "utcnow", "fromtimestamp"})
-_NAMING_A_DATE = frozenset({"year", "toordinal", "timestamp", "isoformat", "isocalendar", "strftime", "ctime", "timetuple",
+_NAMING_A_DATE = frozenset({"year", "month", "day", "toordinal", "timestamp", "isoformat", "isocalendar", "strftime", "ctime", "timetuple",
                             "utctimetuple", "min", "max"})
 _FRAMES = ("__", "f_", "gi_", "cr_", "ag_", "tb_", "co_")
 _IMMUTABLE_CALLS = frozenset({"time", "timedelta", "frozenset", "tuple"})
@@ -110,14 +111,14 @@ def _declared(tree: ast.Module) -> set[int]:
 
 def _check_attribute(n: ast.Attribute, declared: set[int], bad) -> None:
     owner = n.value.id if isinstance(n.value, ast.Name) else None
-    if n.attr.startswith(_FRAMES) or n.attr == "raw" or (n.attr.startswith("_") and owner not in ("self", "cls")):
-        bad(n, f"thuộc tính .{n.attr} chọc vào ruột Python hoặc cấu hình chung")
+    if n.attr.startswith(_FRAMES) or (n.attr.startswith("_") and owner not in ("self", "cls")):
+        bad(n, f"thuộc tính .{n.attr} chọc vào ruột Python")
     elif n.attr in _BY_TEXT:
         bad(n, f".{n.attr} với tới được thứ không nằm trong nến")
     elif n.attr in _CLOCK:
         bad(n, f".{n.attr} đọc đồng hồ máy")
-    elif n.attr in _NAMING_A_DATE:
-        bad(n, f".{n.attr} gọi tên được một ngày hoặc một năm cụ thể")
+    elif n.attr in _NAMING_A_DATE and owner not in ("self", "cls"):
+        bad(n, f".{n.attr}: ngày mà ý thấy là ngày giả, chỉ giờ, thứ và khoảng cách giữa các ngày là thật")
     if isinstance(n.value, ast.Attribute) and n.value.attr == "symbol":
         bad(n, "mổ xẻ mã hợp đồng để biết tháng năm")
     if isinstance(n.ctx, (ast.Store, ast.Del)) and owner != "self" and id(n) not in declared:
@@ -132,6 +133,20 @@ def _check_constant(n: ast.Constant, bad) -> None:
         bad(n, f"số {v} giống mức giá, năm hoặc ngày viết liền; viết theo ADR, giờ hoặc phút")
 
 
+def _explanations(tree: ast.AST) -> tuple[set[int], set[int]]:
+    """(nút nằm trong `reason=`, nút nằm trong lời báo lỗi): chữ cho người đọc, không phải dữ liệu."""
+    reasons = {id(x) for n in ast.walk(tree) if isinstance(n, ast.keyword) and n.arg == "reason" for x in ast.walk(n)}
+    return reasons, {id(x) for n in ast.walk(tree) if isinstance(n, ast.Raise) for x in ast.walk(n)}
+
+
+def constants(source: Union[str, bytes]) -> int:
+    """Số hằng số (số và chữ) của file, không kể chú thích, `reason=` và lời báo lỗi."""
+    tree = ast.parse(source)
+    skip = _docstrings(tree).union(*_explanations(tree))
+    return sum(isinstance(n, ast.Constant) and id(n) not in skip and isinstance(n.value, (int, float, str)) and not isinstance(n.value, bool)
+               for n in ast.walk(tree))
+
+
 def problems(source: Union[str, bytes]) -> list[str]:
     """Các lý do KHÔNG cho file này vào phòng thi; [] = sạch."""
     try:
@@ -141,10 +156,8 @@ def problems(source: Union[str, bytes]) -> list[str]:
     found: set[tuple[int, str]] = set()
     bad = lambda n, why: found.add((getattr(n, "lineno", 0), why))   # noqa: E731
     declared, docs = _declared(tree), _docstrings(tree)
-    in_reason = {id(x) for n in ast.walk(tree) if isinstance(n, ast.keyword) and n.arg == "reason" for x in ast.walk(n)}
-    in_raise = {id(x) for n in ast.walk(tree) if isinstance(n, ast.Raise) for x in ast.walk(n)}
+    in_reason, in_raise = _explanations(tree)
     _check_module_level(tree, bad)
-    numbers = 0
     for n in ast.walk(tree):
         _check_imports(n, bad)
         if isinstance(n, ast.Name) and (n.id in _NAMES or n.id.startswith("__")):
@@ -169,11 +182,12 @@ def problems(source: Union[str, bytes]) -> list[str]:
                 bad(n, "in ngày tháng ra chữ")
         elif isinstance(n, ast.Constant) and id(n) not in docs:
             _check_constant(n, bad)
-            numbers += isinstance(n.value, (int, float)) and not isinstance(n.value, bool)
             if isinstance(n.value, bytes) or (isinstance(n.value, str) and len(n.value) > MAX_TEXT and id(n) not in in_reason | in_raise):
                 bad(n, f"dữ liệu viết thành chữ (byte, hoặc dài hơn {MAX_TEXT} ký tự)")
         elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("date", "datetime") and n.args:
             bad(n, "dựng một ngày cụ thể")
+        if isinstance(n, ast.FunctionDef) and n.name == "from_settings":
+            bad(n, "from_settings: phòng thi không đưa cấu hình cho ý; viết số thẳng vào file của ý")
         if isinstance(n, (ast.FunctionDef, ast.Lambda)):
             if not all(map(_constant, [*n.args.defaults, *n.args.kw_defaults])):
                 bad(n, "tham số mặc định đổi được, dùng chung giữa các lần gọi")
@@ -183,11 +197,6 @@ def problems(source: Union[str, bytes]) -> list[str]:
                     bad(n, "decorator ngoài danh sách được phép")
         elif isinstance(n, (ast.AsyncFunctionDef, ast.Await)):
             bad(n, "async")
-    calendar = {n.attr: n.lineno for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr in ("month", "day")}
-    if len(calendar) == 2:
-        found.add((max(calendar.values()), "ghép .month với .day là gọi tên một ngày cụ thể; chỉ dùng một trong hai"))
-    if numbers > MAX_NUMBERS:
-        found.add((0, f"{numbers} hằng số trong một file (> {MAX_NUMBERS}): giống bảng thuộc lòng hơn là một luật"))
     return [f"dòng {line}: {why}" for line, why in sorted(found)]
 
 
@@ -270,7 +279,7 @@ class _Bare(ast.NodeTransformer):
         return self.generic_visit(n)
 
 
-_INTERFACE = frozenset({"self", "cls", "on_bar", "from_settings", "history_days", "__init__", "__post_init__"})
+_INTERFACE = frozenset({"self", "cls", "on_bar", "history_days", "__init__", "__post_init__"})
 
 
 def _dump(n) -> str:

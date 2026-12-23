@@ -3,13 +3,16 @@
     máy chấm → ý: [nến vừa đóng, vị thế, giá vốn, số nến hôm nay, lịch sử nếu vừa đổi]
     ý → máy chấm: [tín hiệu, …]; mỗi tín hiệu được dựng lại bằng kiểu gốc của Python sau khi soát từng trường
 
-Vì thế ý không sửa được giá, sổ lệnh, điểm số hay mã thoát của máy chấm, và không thấy nến chưa tới. Mỗi sáng ý được dựng lại từ
-đầu như bot live khởi động lại, và cả tiến trình bị thay sau `MAX_SESSIONS` phiên: thứ cũ hơn hôm nay chỉ có trong `ctx.history`,
-không đếm được đã qua bao nhiêu phiên. Trong tiến trình của ý, mọi lệnh mở file, chạy chương trình, lên mạng đều bị chặn. Đây là
-hàng rào chặn đường tắt, không phải nhà tù: người quyết tâm phá Python thì vẫn có cách, nên người dùng vẫn phải đọc và duyệt từng ý.
+Vì thế ý không sửa được giá, sổ lệnh, điểm số hay mã thoát của máy chấm, và không thấy nến chưa tới. Ngày nó thấy là ngày GIẢ: đã dời
+đi một số tuần, giữ nguyên giờ, thứ và khoảng cách giữa các ngày, nên thuộc lòng "16/11/2022 thì mua" là vô ích. Mỗi sáng ý được dựng
+lại từ đầu như bot live khởi động lại, và cả tiến trình bị thay sau `MAX_SESSIONS` phiên: thứ cũ hơn hôm nay chỉ có trong
+`ctx.history`, không đếm được đã qua bao nhiêu phiên. Trong tiến trình của ý, mọi lệnh mở file, chạy chương trình, lên mạng đều bị
+chặn. Đây là hàng rào chặn đường tắt, không phải nhà tù: người quyết tâm phá Python thì vẫn có cách, nên người dùng vẫn phải đọc và
+duyệt từng ý.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 import os
@@ -26,17 +29,18 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
 from core.models import Bar, Signal, SignalAction  # noqa: E402
-from core.settings import Settings  # noqa: E402
 from strategy.base import Strategy, StrategyContext, history_days  # noqa: E402
 
-Start = Callable[[Settings], ContextManager[Strategy]]      # mỗi lần gọi = một lượt chơi với bộ nhớ trắng
+Start = Callable[[], ContextManager[Strategy]]              # mỗi lần gọi = một lượt chơi với bộ nhớ trắng
 
 # mọi biến môi trường khác bị bỏ: không khoá API, không PYTHONPATH, không thư mục nhà
 KEPT_ENV = frozenset({"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "NUMBER_OF_PROCESSORS", "LD_LIBRARY_PATH", "PYTHONHASHSEED"})
 TICK = 1.0                       # nhịp đồng hồ canh, giây. Đếm nhịp chứ không đo giờ: máy ngủ tám tiếng chỉ tính một nhịp
-BAR_TICKS = 600                  # một nến mà ý tính quá mười phút = lặp vô tận
+BAR_TICKS = 120                  # một nến mà ý tính quá hai phút = lặp vô tận; phải bị cắt trước mốc công bố đầu tiên (`run._frame`)
 RUN_TICKS = 7200                 # tổng thời gian chờ ý trong một lượt; diễn tập chỉ được 30 phút
+SYMBOL = "VN30F"                 # tên hợp đồng duy nhất mà ý thấy: mã thật nói ra tháng và năm
 MAX_LINE = 10_000                # byte trả lời cho một nến
+MAX_SIGNALS = 5                  # tín hiệu cho một nến; ý thật thà trả một hai cái, còn vài trăm cái thì máy chấm hết bộ nhớ
 MAX_QTY, MAX_PRICE = 1000, 1e6   # rộng hơn mọi lệnh thật, đủ hẹp để máy chấm không tràn số
 MAX_HISTORY = 60                 # phòng thi chỉ có 66 phiên trước ngày chấm đầu tiên
 MAX_SESSIONS = 60                # biến của lớp hay của module cũng không nhớ được lâu hơn lịch sử mà ý được phép xin
@@ -72,29 +76,35 @@ def signal(row, bar: Bar) -> Signal:
     try:
         symbol, action, qty, stop, take, legs, breakeven = row
         legs = tuple((px, q) for px, q in legs)
-        fine = (symbol == bar.symbol and isinstance(action, str) and action in _ACTIONS and type(qty) is int and 1 <= qty <= MAX_QTY
+        fine = (symbol == SYMBOL and isinstance(action, str) and action in _ACTIONS and type(qty) is int and 1 <= qty <= MAX_QTY
                 and type(breakeven) is bool and all(v is None or _is_price(v) for v in (stop, take))
                 and all(_is_price(px) and type(q) is int for px, q in legs))
         if fine:
-            return Signal(_ACTIONS[action], bar.start + timedelta(seconds=bar.interval_s), symbol, stop, take, "", qty, legs, breakeven)
+            return Signal(_ACTIONS[action], bar.start + timedelta(seconds=bar.interval_s), bar.symbol, stop, take, "", qty, legs, breakeven)
     except (TypeError, ValueError):
         pass
     raise IdeaFault(f"tín hiệu không hợp lệ: {row!r}")
 
 
-def _row(b: Bar) -> list:
-    return [b.symbol, b.start.isoformat(), b.open, b.high, b.low, b.close, b.volume, b.interval_s, b.volume_reliable]
+def _shift(first: Bar) -> timedelta:
+    """Số tuần dời ngày của cả lượt chơi, tính từ nến đầu tiên: cùng kho nến thì chấm lại y như cũ, mà không mở kho thi thì không biết."""
+    return timedelta(weeks=600 + int(hashlib.sha256(repr(first).encode()).hexdigest(), 16) % 14_000)
+
+
+def _row(b: Bar, back: timedelta) -> list:
+    return [SYMBOL, (b.start - back).isoformat(), b.open, b.high, b.low, b.close, b.volume, b.interval_s, b.volume_reliable]
 
 
 class _Remote:
     """`Strategy` mà engine gọi; việc thật do tiến trình của ý làm."""
 
-    def __init__(self, root: Path, spec: str, settings: Settings):
+    def __init__(self, root: Path, spec: str):
         self._cmd = [sys.executable, "-s", "-P", "-B", "-X", "utf8", str(Path(root) / "backtest" / "exam" / "idea_process.py")]
         self._env = {"PYTHONHASHSEED": "0"} | {k: v for k, v in os.environ.items() if k.upper() in KEPT_ENV}
-        self._hello = {"spec": spec, "settings": settings.raw}
+        self._spec = spec
         self._p: Optional[subprocess.Popen] = None
         self._bars, self._waiting, self._stuck, self._closed = 0, False, False, threading.Event()
+        self._back: Optional[timedelta] = None
         threading.Thread(target=self._watch, daemon=True).start()
 
     def open(self) -> None:
@@ -104,11 +114,11 @@ class _Remote:
                                    creationflags=0x08000000 if os.name == "nt" else 0)       # Windows: không bật cửa sổ đen
         self._sessions, self._history = 0, None
         try:
-            hello = self._ask(self._hello)
-        except IdeaDied:
-            raise NotStarted("tiến trình của ý không chạy được") from None
+            hello = self._ask(self._spec)
         except IdeaFault as e:
-            raise NotStarted(f"ý không khởi động được: {e}") from None
+            if self._bars:                                          # tiến trình thay thế: ý đã thấy nến rồi
+                raise
+            raise NotStarted("tiến trình của ý không chạy được" if isinstance(e, IdeaDied) else f"ý không khởi động được: {e}") from None
         n = hello[0] if hello else None
         if type(n) is not int or not 0 <= n <= MAX_HISTORY:
             raise NotStarted(f"history_days phải là số nguyên từ 0 tới {MAX_HISTORY}")
@@ -116,13 +126,16 @@ class _Remote:
 
     def on_bar(self, bar: Bar, ctx: StrategyContext) -> list[Signal]:
         self._bars += 1
+        self._back = self._back or _shift(bar)
         if len(ctx.bars_today) == 1:
             if self._sessions >= MAX_SESSIONS:
                 self.open()
             self._sessions += 1
-        new = None if ctx.history is self._history else [_row(b) for b in ctx.history]
+        new = None if ctx.history is self._history else [_row(b, self._back) for b in ctx.history]
         self._history = ctx.history
-        reply = self._ask([_row(bar), ctx.position_qty, ctx.avg_price, len(ctx.bars_today), new])
+        reply = self._ask([_row(bar, self._back), ctx.position_qty, ctx.avg_price, len(ctx.bars_today), new])
+        if len(reply) > MAX_SIGNALS:
+            raise IdeaFault(f"ý trả {len(reply)} tín hiệu cho một nến, tối đa {MAX_SIGNALS}")
         return [signal(x, bar) for x in reply]
 
     def _ask(self, message) -> list:
@@ -177,9 +190,9 @@ class _Remote:
 
 
 @contextmanager
-def start(root: Path, spec: str, settings: Settings) -> Iterator[_Remote]:
+def start(root: Path, spec: str) -> Iterator[_Remote]:
     """Mở tiến trình của ý `spec` (`strategy.<file>:<Lớp>`) từ cây code `root`; ra khỏi `with` là nó bị giết."""
-    remote = _Remote(root, spec, settings)
+    remote = _Remote(root, spec)
     try:
         remote.open()
         yield remote
@@ -232,12 +245,9 @@ def _serve() -> None:
     try:
         hello = inp.readline()
         stop_reading = _seal()
-        module, _, cls = json.loads(hello)["spec"].partition(":")
+        module, _, cls = json.loads(hello).partition(":")
         idea = getattr(importlib.import_module(module), cls)
-
-        def build() -> Strategy:                                    # cấu hình cũng dựng lại: không gửi gì qua nó tới ngày mai được
-            return idea.from_settings(Settings(json.loads(hello)["settings"])) if hasattr(idea, "from_settings") else idea()
-        strategy = build()
+        strategy = idea()
         for name in [n for n in sys.modules if n.startswith("strategy.")]:
             linecache.getlines(sys.modules[name].__file__)          # để lời báo lỗi có dòng code: đọc trước khi khoá file
         days = history_days(strategy)
@@ -250,7 +260,7 @@ def _serve() -> None:
             if new is not None:
                 history = tuple(map(_bar, new))
             if count == 1:
-                strategy = build()
+                strategy = idea()
                 today.clear()
             today.append(_bar(row))
             say([[s.symbol, s.action.value, s.qty, s.stop_loss, s.take_profit, s.take_profits, s.breakeven_after_first_tp]
