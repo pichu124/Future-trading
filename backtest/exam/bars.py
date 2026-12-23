@@ -1,0 +1,136 @@
+"""Kho nến 1 phút Entrade (`data/ext/entrade_1m/<chuỗi>/YYYY-MM.parquet`) cho sân tập và phòng thi — cùng một đường đọc.
+
+- Chuỗi cuốn F1M/F2M đổi sang mã hợp đồng của từng ngày; F2M chỉ lấy ở ngày trước roll và ngày bot đã sang F2M.
+- Khối lượng luôn bị bỏ (chưa kiểm) ⇒ ý cần khối lượng không ra lệnh nào, ở sân tập cũng như phòng thi.
+- Thông báo lỗi chỉ nêu tên file, số dòng, tháng; không bao giờ nêu giá.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Iterable, Mapping, Optional
+
+import numpy as np
+import pandas as pd
+
+from backtest import fence
+from core import contracts
+from core.calendar import TradingCalendar
+from core.models import Bar
+
+SERIES = ("VN30F1M", "VN30F2M")
+_PRICES = ["open", "high", "low", "close"]
+
+
+class BarsError(RuntimeError):
+    """Kho nến thiếu, hỏng hoặc khác bản kê."""
+
+
+def _calendar_days(first: date, last: date) -> Iterable[date]:
+    return (first + timedelta(days=i) for i in range((last - first).days + 1))
+
+
+def _read_month(f: Path) -> pd.DataFrame:
+    """Một file tháng → ts giờ VN không múi, xếp tăng dần, giá là số hữu hạn."""
+    try:
+        df = pd.read_parquet(f, columns=["ts", *_PRICES])
+    except Exception:                                      # pyarrow ném đủ loại; nội dung lỗi có thể chứa dữ liệu
+        raise BarsError(f"{f.parent.name}/{f.stem}: không đọc được file") from None
+    if not len(df):
+        return df
+    if df["ts"].dt.tz is None:
+        raise BarsError(f"{f.parent.name}/{f.stem}: cột ts không có múi giờ")
+    df = df.assign(ts=df["ts"].dt.tz_convert("UTC+07:00").dt.tz_localize(None)).sort_values("ts", kind="stable")
+    px = df[_PRICES].to_numpy(dtype=float)
+    ok = np.isfinite(px).all() and (px > 0).all() and (px[:, 1] >= px.max(axis=1)).all() and (px[:, 2] <= px.min(axis=1)).all()
+    if not ok or df["ts"].duplicated().any():
+        raise BarsError(f"{f.parent.name}/{f.stem}: có giá không hợp lệ hoặc phút trùng")
+    return df.reset_index(drop=True)
+
+
+def _months(store: Path, series: str) -> dict[str, Path]:
+    return {f.stem: f for f in sorted((Path(store) / series).glob("????-??.parquet"))}
+
+
+def load(store: Path, first: date, last: date, cal: TradingCalendar, purpose: str, roll_days: int = 1) -> list[Bar]:
+    """Nến của các ngày [first, last], đủ để engine tự chọn hợp đồng và tự đo chênh roll. Hàng rào kiểm TRƯỚC khi mở file."""
+    fence.check(_calendar_days(first, last), purpose, "kho nến Entrade")
+    out: list[Bar] = []
+    for series in SERIES:
+        files = {m: f for m, f in _months(store, series).items() if f"{first:%Y-%m}" <= m <= f"{last:%Y-%m}"}
+        if not files:
+            raise BarsError(f"Không có file {series} nào từ {first:%Y-%m} tới {last:%Y-%m} trong {store}")
+        for f in files.values():
+            df = _read_month(f)
+            for day, rows in df.groupby(df["ts"].dt.date) if len(df) else ():
+                if not first <= day <= last:
+                    continue
+                if not cal.is_trading_day(day):
+                    raise BarsError(f"{series}: có nến ngày {day} mà lịch ghi là ngày nghỉ")
+                symbol = contracts.listed_contracts(day, cal)[series]
+                if series == "VN30F2M" and symbol not in (
+                        contracts.trading_contract(day, cal, roll_days),
+                        contracts.trading_contract(cal.next_trading_day(day), cal, roll_days)):
+                    continue
+                out += [Bar(symbol, ts.to_pydatetime(), o, h, lo, c, 0, 60, False)
+                        for ts, o, h, lo, c in rows[["ts", *_PRICES]].itertuples(index=False)]
+    return sorted(out, key=lambda b: (b.start, b.symbol))
+
+
+# ------------------------------------------------------------------ ADR10 ----
+
+def day_ranges(bars: Iterable[Bar], cal: TradingCalendar) -> dict[date, float]:
+    """{ngày: đỉnh − đáy} của hợp đồng tháng gần nhất."""
+    hi: dict[date, float] = {}
+    lo: dict[date, float] = {}
+    front: dict[date, str] = {}
+    for b in bars:
+        d = b.start.date()
+        if b.symbol == (front.get(d) or front.setdefault(d, contracts.front_month(d, cal))):
+            hi[d], lo[d] = max(hi.get(d, b.high), b.high), min(lo.get(d, b.low), b.low)
+    return {d: hi[d] - lo[d] for d in sorted(hi)}
+
+
+def adr_table(ranges: Mapping[date, float], cal: TradingCalendar, n: int = 10, slack: int = 3) -> dict[date, Optional[float]]:
+    """{ngày: TB biên độ `n` phiên liền trước}. Phiên cũ nhất cách quá `n + slack` phiên theo lịch (lỗ dữ liệu) ⇒ None."""
+    days, out = sorted(ranges), {}
+    for i, d in enumerate(days):
+        before = days[i - n:i] if i >= n else []
+        fresh = bool(before) and cal.trading_days_between(before[0], d) <= n + slack
+        mean = sum(ranges[x] for x in before) / n if fresh else 0.0
+        out[d] = mean if mean > 0 else None
+    return out
+
+
+# ------------------------------------------------------------------ bản kê ----
+
+def manifest(store: Path, last_day: date) -> dict:
+    """Hash nội dung (phút + giá, không phải byte parquet) từng tháng tới hết `last_day`. Chỉ số đếm và hash, không có giá."""
+    months: dict[str, dict] = {}
+    for series in SERIES:
+        for name, f in _months(store, series).items():
+            if name > f"{last_day:%Y-%m}":
+                continue
+            df = _read_month(f)
+            if len(df):
+                df = df[df["ts"].dt.date <= last_day]
+            if not len(df):
+                continue
+            minute = df["ts"].to_numpy(dtype="datetime64[m]").astype("<i8")
+            price = np.rint(df[_PRICES].to_numpy(dtype=float) * 1000).astype("<i8")
+            months[f"{series}/{name}"] = {"bars": len(df), "days": int(df["ts"].dt.date.nunique()),
+                                          "sha256": hashlib.sha256(np.column_stack([minute, price]).tobytes()).hexdigest()}
+    total = hashlib.sha256(json.dumps(months, sort_keys=True).encode()).hexdigest()
+    return {"last_day": last_day.isoformat(), "months": months, "sha256": total}
+
+
+def check_manifest(store: Path, want: Mapping) -> None:
+    """Nến trên đĩa đúng bản kê đã đăng ký, không thì `BarsError` nêu tên các tháng lệch."""
+    got = manifest(store, date.fromisoformat(want["last_day"]))
+    if got["sha256"] == want["sha256"]:
+        return
+    a, b = got["months"], want["months"]
+    diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+    raise BarsError(f"Nến khác bản kê ở {len(diff)} tháng: {', '.join(diff[:8])}{' …' if len(diff) > 8 else ''}")

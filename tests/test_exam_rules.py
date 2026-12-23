@@ -1,0 +1,172 @@
+"""Luật chấm của phòng thi (research/log.md 23/12/2026, luật 3). Chỉ số giả."""
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+from itertools import product
+
+import numpy as np
+import pytest
+
+from backtest.exam import rules as R
+from backtest.report import TradeRecord
+from backtest.validation import block_sign_flip_pvalue
+
+FAST = replace(R.RULES, flips=50_000)          # 2 triệu lần lật chỉ cần ở máy chấm thật; ví dụ dưới đây cách xa ngưỡng
+
+
+def _trade(day: date, gross: float, entry: float = 1300.0, exit_: float = 1300.0, qty: int = 1) -> TradeRecord:
+    ts = datetime(day.year, day.month, day.day, 9, 30)
+    return TradeRecord(symbol="VN30F2001", side="LONG", qty=qty, entry_ts=ts, entry_price=entry,
+                       exit_ts=ts + timedelta(hours=1), exit_price=exit_, exit_reason="exit", gross_points=gross,
+                       fees_vnd=0.0, pnl_vnd=0.0, pnl_points=0.0)
+
+
+def _weekdays(first: date, last: date) -> list[date]:
+    out, d = [], first
+    while d <= last:
+        if d.weekday() < 5:
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+class TestApprovedNumbers:
+    def test_numbers_are_the_ones_the_user_approved(self):
+        r = R.RULES
+        assert (r.old_trials, r.quota) == (15, 24)
+        assert r.idea_alpha == pytest.approx(0.1 / 39)
+        assert r.window_alpha == pytest.approx(0.00128, abs=5e-6)
+        assert r.windows == (date(2020, 1, 1), date(2022, 1, 1))
+        assert r.last_day == date(2025, 7, 21)
+        assert r.flips >= 200_000
+        assert r.block == 5
+        assert r.adr_days == 10
+        assert r.day_loss_adr == pytest.approx(0.6)
+
+    def test_rules_cannot_be_edited_in_place(self):
+        with pytest.raises(AttributeError):
+            R.RULES.quota = 99
+
+
+class TestNetPoints:
+    def test_cost_uses_the_price_of_that_time(self):
+        t = _trade(date(2020, 3, 2), gross=4.8, entry=1300.2, exit_=1305.0)
+        assert R.net_points(t) == pytest.approx(4.8 - 0.125 - 9.24e-5 * (1300.2 + 1305.0))
+
+    def test_two_contracts_pay_twice(self):
+        t = _trade(date(2020, 3, 2), gross=9.6, entry=1300.2, exit_=1305.0, qty=2)
+        assert R.net_points(t) == pytest.approx(9.6 - 2 * (0.125 + 9.24e-5 * (1300.2 + 1305.0)))
+
+    def test_same_gross_costs_more_when_price_is_higher(self):
+        cheap, dear = (_trade(date(2020, 3, 2), 1.0, p, p) for p in (800.0, 2000.0))
+        assert R.net_points(dear) < R.net_points(cheap)
+
+
+class TestDayScores:
+    D1, D2 = date(2020, 3, 2), date(2020, 3, 3)
+
+    def test_trades_of_one_day_are_summed_and_divided_by_adr_of_that_day(self):
+        trades = [_trade(self.D1, 5.0), _trade(self.D1, -2.0), _trade(self.D2, 1.0)]
+        got = R.day_scores(trades, {self.D1: 20.0, self.D2: 10.0})
+        cost = 0.125 + 9.24e-5 * 2600
+        assert got == pytest.approx({self.D1: (3.0 - 2 * cost) / 20.0, self.D2: (1.0 - cost) / 10.0})
+
+    def test_days_before_2020_are_not_scored(self):
+        assert R.day_scores([_trade(date(2019, 12, 31), 5.0)], {date(2019, 12, 31): 10.0}) == {}
+
+    def test_day_without_adr_is_not_scored(self):
+        assert R.day_scores([_trade(self.D1, 5.0)], {self.D1: None}) == {}
+        assert R.day_scores([_trade(self.D1, 5.0)], {}) == {}
+
+    def test_trade_after_the_exam_window_is_an_error_not_a_silent_drop(self):
+        d = date(2025, 7, 22)
+        with pytest.raises(ValueError):
+            R.day_scores([_trade(d, 5.0)], {d: 10.0})
+
+    def test_non_finite_number_is_an_error(self):
+        with pytest.raises(ValueError):
+            R.day_scores([_trade(self.D1, float("nan"))], {self.D1: 10.0})
+
+    def test_result_is_in_time_order_whatever_the_input_order(self):
+        adr = {self.D1: 10.0, self.D2: 10.0}
+        got = R.day_scores([_trade(self.D2, 1.0), _trade(self.D1, 2.0)], adr)
+        assert list(got) == [self.D1, self.D2]
+
+
+class TestFlipPvalue:
+    def test_matches_exact_enumeration(self):
+        x = np.array([3.0, 1.0, -0.5, 2.0, 0.7, -1.1, 0.4, 2.2, -0.3, 1.6])
+        sums = np.array([np.dot(s, np.abs(x)) for s in product((-1, 1), repeat=len(x))])
+        exact = np.mean(sums >= x.sum() - 1e-12)
+        got = R.flip_pvalue(x, flips=200_000, seed=1)
+        assert got == pytest.approx(exact, abs=4 * np.sqrt(exact * (1 - exact) / 200_000) + 1e-5)
+
+    def test_block_version_agrees_with_the_existing_helper(self):
+        rng = np.random.default_rng(3)
+        x = rng.normal(0.12, 1.0, 303)                       # số ngày KHÔNG chia hết cho 5
+        a = R.flip_pvalue(x, block=5, flips=100_000, seed=1)
+        b = block_sign_flip_pvalue(x, 5, 40_000, 2)
+        assert a == pytest.approx(b, abs=0.01)
+
+    def test_same_seed_same_number_different_seed_different_number(self):
+        x = np.random.default_rng(0).normal(0.1, 1.0, 400)
+        assert R.flip_pvalue(x, flips=20_000, seed=5) == R.flip_pvalue(x, flips=20_000, seed=5)
+        assert R.flip_pvalue(x, flips=20_000, seed=5) != R.flip_pvalue(x, flips=20_000, seed=6)
+
+    def test_p_is_never_zero(self):
+        assert R.flip_pvalue(np.ones(200), flips=1_000, seed=1) == pytest.approx(1 / 1_001)
+
+    def test_too_few_days_gives_no_p(self):
+        assert R.flip_pvalue(np.array([]), flips=100, seed=1) is None
+        assert R.flip_pvalue(np.array([1.0, 2.0]), flips=100, seed=1) is None
+        assert R.flip_pvalue(np.zeros(50), flips=100, seed=1) is None
+
+
+class TestVerdict:
+    DAYS = _weekdays(date(2020, 1, 1), date(2025, 7, 21))
+
+    def _scores(self, mean_by_year, sd=1.0, seed=0, ar=0.0):
+        rng = np.random.default_rng(seed)
+        e = rng.normal(0.0, sd, len(self.DAYS))
+        for i in range(1, len(e)):
+            e[i] += ar * e[i - 1]
+        return {d: float(mean_by_year(d.year) + v) for d, v in zip(self.DAYS, e)}
+
+    def test_no_edge_fails(self):
+        assert R.verdict(self._scores(lambda y: 0.0), FAST) == R.KHONG
+
+    def test_steady_edge_passes(self):
+        assert R.verdict(self._scores(lambda y: 0.2), FAST) == R.DAT
+
+    def test_edge_only_since_2022_passes_through_the_second_window(self):
+        s = self._scores(lambda y: 0.2 if y >= 2022 else -0.2)
+        assert R.window_pvalue(list(s.values()), FAST) > FAST.window_alpha      # cửa sổ 2020 một mình thì trượt
+        assert R.verdict(s, FAST) == R.DAT
+
+    def test_edge_that_died_in_2022_fails_even_when_the_long_window_is_significant(self):
+        s = self._scores(lambda y: 0.6 if y < 2022 else -0.02)
+        assert R.window_pvalue(list(s.values()), FAST) < FAST.window_alpha
+        assert sum(v for d, v in s.items() if d.year >= 2022) < 0
+        assert R.verdict(s, FAST) == R.KHONG
+
+    def test_nothing_traded_fails(self):
+        assert R.verdict({}, FAST) == R.KHONG
+
+    def test_order_of_the_mapping_does_not_matter(self):
+        s = self._scores(lambda y: 0.09)
+        back = dict(reversed(list(s.items())))
+        assert R.verdict(s, FAST) == R.verdict(back, FAST)
+
+    def test_dependent_days_use_the_larger_of_the_two_p_values(self):
+        """Luật 4 (03/12/2026): |ρ₁| > 2/√n ⇒ thêm lật dấu khối 5 ngày, lấy p lớn hơn."""
+        x = list(self._scores(lambda y: 0.13, seed=4, ar=0.45).values())
+        plain = R.flip_pvalue(x, flips=FAST.flips, seed=FAST.seed)
+        block = R.flip_pvalue(x, block=5, flips=FAST.flips, seed=FAST.seed)
+        assert block > plain                                                        # dữ liệu dựng đúng ý định
+        assert R.window_pvalue(x, FAST) == block
+
+    def test_independent_days_use_the_plain_p_value(self):
+        x = list(self._scores(lambda y: 0.05, seed=9).values())
+        plain = R.flip_pvalue(x, flips=FAST.flips, seed=FAST.seed)
+        block = R.flip_pvalue(x, block=5, flips=FAST.flips, seed=FAST.seed)
+        assert plain != block
+        assert R.window_pvalue(x, FAST) == plain

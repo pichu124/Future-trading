@@ -1,0 +1,272 @@
+"""Soát tĩnh file code của ý (AST, không import) + "bộ xương" để nhận ra ý cũ đổi tên hoặc đổi tham số.
+
+Danh sách TRẮNG: chỉ vài thư viện tính toán, `core.models`, `strategy.*`. Mục đích là chặn nhầm lẫn và đường tắt của AI
+viết code (đọc file, nhớ giá qua biến chung, thuộc lòng ngày hoặc mức giá lịch sử), không phải chống kẻ phá hoại.
+"""
+from __future__ import annotations
+
+import ast
+import hashlib
+import re
+from typing import Optional
+
+MAX_NUMBERS = 60                 # nhiều hằng số hơn = bảng thuộc lòng, không phải một luật
+_PRICE_LIKE = 300                # hằng số từ mức này trở lên giống mức giá VN30F, năm hoặc ngày viết liền
+
+_ANY = None
+_IMPORTS: dict[str, Optional[frozenset[str]]] = {
+    "__future__": frozenset({"annotations"}), "typing": _ANY, "math": _ANY, "statistics": _ANY, "bisect": _ANY,
+    "itertools": _ANY, "enum": _ANY, "collections": _ANY,
+    "dataclasses": frozenset({"dataclass", "field"}), "datetime": frozenset({"date", "datetime", "time", "timedelta"}),
+    "core.models": frozenset({"Bar", "Signal", "SignalAction"}), "core.settings": frozenset({"Settings"}),
+    "core.calendar": frozenset({"TradingCalendar"}),
+}
+_NAMES = frozenset({"open", "exec", "eval", "compile", "__import__", "globals", "locals", "vars", "dir", "getattr", "setattr",
+                    "delattr", "input", "breakpoint", "print", "exit", "quit", "help", "hash", "id", "memoryview", "object",
+                    "__builtins__"})
+_CLOCK = frozenset({"now", "today", "utcnow", "fromtimestamp"})
+_NAMING_A_DATE = frozenset({"year", "toordinal", "timestamp", "isoformat", "isocalendar", "strftime", "ctime", "timetuple",
+                            "utctimetuple", "min", "max"})
+_FRAMES = ("__", "f_", "gi_", "cr_", "ag_", "tb_", "co_")
+_IMMUTABLE_CALLS = frozenset({"time", "timedelta", "frozenset", "tuple"})
+_DECORATORS = frozenset({"dataclass", "property", "classmethod", "staticmethod"})
+_DATE_TEXT = re.compile(r"\d{4}-\d{2}|\d{1,2}/\d{1,2}/\d{4}|\d{4,}|VN30F\d|41I1")
+_DATE_FORMAT = re.compile(r"%[-#]?[YyGmdjxcDFUWVsB]")
+
+
+def _constant(n: Optional[ast.AST]) -> bool:
+    """Giá trị không đổi được và không chạy code nào của ý lúc import."""
+    if n is None or isinstance(n, (ast.Constant, ast.Name)):
+        return True
+    if isinstance(n, ast.Tuple):
+        return all(map(_constant, n.elts))
+    if isinstance(n, ast.UnaryOp):
+        return _constant(n.operand)
+    if isinstance(n, ast.BinOp):
+        return _constant(n.left) and _constant(n.right)
+    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in _IMMUTABLE_CALLS:
+        return all(map(_constant, n.args)) and all(_constant(k.value) for k in n.keywords)
+    return False
+
+
+def _docstrings(tree: ast.AST) -> set[int]:
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef)) and n.body:
+            first = n.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                out.add(id(first.value))
+    return out
+
+
+def _check_imports(n: ast.AST, bad) -> None:
+    if isinstance(n, ast.Import):
+        for a in n.names:
+            if _IMPORTS.get(a.name, frozenset()) is not _ANY:
+                bad(n, f"import {a.name} không nằm trong danh sách được phép")
+    elif isinstance(n, ast.ImportFrom):
+        module = n.module or ""
+        for a in n.names:
+            allowed = a.name != "*" and not n.level and (
+                module.startswith("strategy.") or
+                (module in _IMPORTS and (_IMPORTS[module] is _ANY or a.name in _IMPORTS[module])))
+            if not allowed:
+                bad(n, f"import {'.' * n.level}{module}.{a.name} không nằm trong danh sách được phép")
+
+
+def _check_module_level(tree: ast.Module, functions: set[str], bad) -> None:
+    for i, n in enumerate(tree.body):
+        if isinstance(n, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.ClassDef)):
+            continue
+        if i == 0 and isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant):
+            continue                                                    # docstring
+        if isinstance(n, (ast.Assign, ast.AnnAssign)):
+            if not _constant(n.value):
+                bad(n, "biến chung đổi được ở mức module (nhớ được dữ liệu từ lần chạy trước)")
+            continue
+        bad(n, "có lệnh chạy ngay lúc import")
+
+
+def _check_class(n: ast.ClassDef, bad) -> None:
+    for x in n.body:
+        v = x.value if isinstance(x, (ast.Assign, ast.AnnAssign)) else None
+        is_field = isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id == "field"
+        if v is not None and not is_field and not _constant(v):
+            bad(x, "thuộc tính đổi được ở cấp lớp, dùng chung giữa các lần chạy")
+
+
+def _check_attribute(n: ast.Attribute, functions: set[str], bad) -> None:
+    if n.attr.startswith(_FRAMES) or n.attr == "raw":
+        bad(n, f"thuộc tính .{n.attr} chọc vào ruột Python hoặc cấu hình chung")
+    elif n.attr in _CLOCK:
+        bad(n, f".{n.attr} đọc đồng hồ máy")
+    elif n.attr in _NAMING_A_DATE:
+        bad(n, f".{n.attr} gọi tên được một ngày hoặc một năm cụ thể")
+    if isinstance(n.value, ast.Attribute) and n.value.attr == "symbol":
+        bad(n, "mổ xẻ mã hợp đồng để biết tháng năm")
+    if isinstance(n.ctx, (ast.Store, ast.Del)):
+        owner = n.value.id if isinstance(n.value, ast.Name) else None
+        if owner != "self" and owner not in functions:
+            bad(n, f"sửa thuộc tính .{n.attr} của đối tượng không phải của mình")
+
+
+def _check_constant(n: ast.Constant, bad) -> None:
+    v = n.value
+    if isinstance(v, str) and _DATE_TEXT.search(v):
+        bad(n, f"chuỗi {v[:30]!r} giống ngày hoặc mã hợp đồng")
+    elif isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) >= _PRICE_LIKE:
+        bad(n, f"số {v} giống mức giá, năm hoặc ngày viết liền; viết theo ADR, giờ hoặc phút")
+
+
+def problems(source: str) -> list[str]:
+    """Các lý do KHÔNG cho file này vào phòng thi; [] = sạch."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        return [f"dòng {exc.lineno or 0}: không phải Python hợp lệ"]
+    found: set[tuple[int, str]] = set()
+    bad = lambda n, why: found.add((getattr(n, "lineno", 0), why))   # noqa: E731
+    functions = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
+    docs = _docstrings(tree)
+    in_reason = {id(x) for n in ast.walk(tree) if isinstance(n, ast.keyword) and n.arg == "reason" for x in ast.walk(n)}
+    _check_module_level(tree, functions, bad)
+    numbers = 0
+    for n in ast.walk(tree):
+        _check_imports(n, bad)
+        if isinstance(n, ast.Name) and n.id in _NAMES:
+            bad(n, f"dùng {n.id}")
+        elif isinstance(n, ast.Attribute):
+            _check_attribute(n, functions, bad)
+        elif isinstance(n, ast.Subscript) and isinstance(n.value, ast.Attribute) and n.value.attr == "symbol":
+            bad(n, "mổ xẻ mã hợp đồng để biết tháng năm")
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            bad(n, "global/nonlocal")
+        elif isinstance(n, ast.ClassDef):
+            _check_class(n, bad)
+        elif isinstance(n, ast.ExceptHandler):
+            kinds = n.type.elts if isinstance(n.type, ast.Tuple) else [n.type]
+            if any(k is None or getattr(k, "id", "") in ("Exception", "BaseException") for k in kinds):
+                bad(n, "nuốt mọi lỗi (except Exception)")
+        elif isinstance(n, ast.FormattedValue) and n.format_spec is not None and id(n) not in in_reason:
+            spec = "".join(str(getattr(v, "value", "")) for v in n.format_spec.values)
+            if _DATE_FORMAT.search(spec):
+                bad(n, "in ngày tháng ra chữ")
+        elif isinstance(n, ast.Constant) and id(n) not in docs:
+            _check_constant(n, bad)
+            numbers += isinstance(n.value, (int, float)) and not isinstance(n.value, bool)
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("date", "datetime") and n.args:
+            bad(n, "dựng một ngày cụ thể")
+        if isinstance(n, (ast.FunctionDef, ast.Lambda)):
+            if not all(map(_constant, [*n.args.defaults, *n.args.kw_defaults])):
+                bad(n, "tham số mặc định đổi được, dùng chung giữa các lần gọi")
+            for d in getattr(n, "decorator_list", []):
+                name = d.func if isinstance(d, ast.Call) else d
+                if not (isinstance(name, ast.Name) and name.id in _DECORATORS):
+                    bad(n, "decorator ngoài danh sách được phép")
+        elif isinstance(n, (ast.AsyncFunctionDef, ast.Await)):
+            bad(n, "async")
+    if numbers > MAX_NUMBERS:
+        found.add((0, f"{numbers} hằng số trong một file (> {MAX_NUMBERS}): giống bảng thuộc lòng hơn là một luật"))
+    return [f"dòng {line}: {why}" for line, why in sorted(found)]
+
+
+# ------------------------------------------------------------------ bộ xương ----
+
+class _Bare(ast.NodeTransformer):
+    """Bỏ mọi thứ không phải luật: tên tự đặt, hằng số, chữ, chú thích kiểu, `reason=`."""
+
+    def __init__(self, tree: ast.Module):
+        self.alias = {a.asname or a.name: f"{n.module}.{a.name}" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                      for a in n.names}
+        names, fields = [], []
+        for n in ast.walk(tree):
+            if isinstance(n, (ast.FunctionDef, ast.ClassDef)):
+                names.append(n.name)
+                fields.append(n.name)
+            elif isinstance(n, ast.arg):
+                names.append(n.arg)
+            elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+                names.append(n.id)
+            elif isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store):
+                fields.append(n.attr)
+            if isinstance(n, ast.ClassDef):
+                fields += [x.target.id for x in n.body if isinstance(x, ast.AnnAssign) and isinstance(x.target, ast.Name)]
+        self.names, self.fields = set(names) - _INTERFACE, set(fields) - _INTERFACE
+        self.seen: dict[str, str] = {}
+
+    def _rename(self, name: str) -> str:
+        return self.seen.setdefault(name, f"v{len(self.seen)}")
+
+    def visit_Name(self, n):
+        n.id = self.alias.get(n.id) or (self._rename(n.id) if n.id in self.names else n.id)
+        return n
+
+    def visit_arg(self, n):
+        n.arg, n.annotation = (self._rename(n.arg) if n.arg in self.names else n.arg), None
+        return n
+
+    def visit_Attribute(self, n):
+        self.generic_visit(n)
+        if n.attr in self.fields:
+            n.attr = self._rename(n.attr)
+        return n
+
+    def visit_keyword(self, n):
+        if n.arg in self.fields:
+            n.arg = self._rename(n.arg)
+        return self.generic_visit(n)
+
+    def visit_FunctionDef(self, n):
+        n.returns = None
+        if n.name in self.names:
+            n.name = self._rename(n.name)
+        return self.generic_visit(n)
+
+    def visit_ClassDef(self, n):
+        n.name = self._rename(n.name)
+        return self.generic_visit(n)
+
+    def visit_AnnAssign(self, n):
+        n.annotation = ast.Constant(0)
+        return self.generic_visit(n)
+
+    def visit_Constant(self, n):
+        return ast.Constant(n.value if n.value is None else 0)
+
+    def visit_JoinedStr(self, n):
+        return ast.Constant(0)
+
+    def visit_Call(self, n):
+        n.keywords = [k for k in n.keywords if k.arg != "reason"]
+        return self.generic_visit(n)
+
+    def visit_Compare(self, n):
+        flip = {ast.Gt: ast.Lt, ast.GtE: ast.LtE}
+        if len(n.ops) == 1 and type(n.ops[0]) in flip:
+            n.left, n.comparators, n.ops = n.comparators[0], [n.left], [flip[type(n.ops[0])]()]
+        return self.generic_visit(n)
+
+
+_INTERFACE = frozenset({"self", "cls", "on_bar", "from_settings", "history_days", "__init__", "__post_init__"})
+
+
+def _dump(n) -> str:
+    """Như `ast.dump` nhưng giống nhau ở mọi phiên bản Python (bỏ trường rỗng, `ctx`, `type_params`…)."""
+    if isinstance(n, ast.AST):
+        parts = [f"{f}={_dump(v)}" for f, v in sorted(ast.iter_fields(n))
+                 if v not in (None, []) and f not in ("ctx", "kind", "type_comment", "type_params")]
+        return f"({type(n).__name__} {' '.join(parts)})"
+    return "[" + ",".join(map(_dump, n)) + "]" if isinstance(n, list) else repr(n)
+
+
+def skeleton(source: str) -> str:
+    """SHA-256 của luật sau khi bỏ tên, số, chữ và chú thích."""
+    tree = ast.parse(source)
+    docs = _docstrings(tree)
+    for n in ast.walk(tree):
+        body = getattr(n, "body", None)
+        if isinstance(body, list) and body and isinstance(body[0], ast.Expr) and id(body[0].value) in docs:
+            n.body = body[1:]
+    bare = _Bare(tree)
+    tree.body = [n for n in tree.body if not isinstance(n, (ast.Import, ast.ImportFrom))]
+    return hashlib.sha256(_dump(bare.visit(tree)).encode()).hexdigest()
