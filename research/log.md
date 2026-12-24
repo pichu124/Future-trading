@@ -680,6 +680,28 @@ KHÔNG phải một lần thử (không thêm dòng bảng, `n_trials` giữ 12)
   hiệu). Một chiến lược 1 HĐ cần lợi thế thô (trước mọi chi phí) ≳ 0,6–0,7 điểm/lượt. Đối chiếu (không đổi kết luận cũ):
   lợi thế thô lớn nhất từng đo được là ~0,6 điểm/lượt của ORB (+0,2 sau giả định khớp 0,4) — vẫn dưới chi phí thật; #11 0,27; #10 0,10.
 
+### Kiểm toán chi phí lần 2 — luật dùng kết quả (24/12/2026, viết TRƯỚC khi chạy trên bất kỳ phiên nào sau 27/11)
+
+Không phải một lần thử (`n_trials` giữ 15): không có tín hiệu, không tính lãi lỗ. Mục đích duy nhất là điền hai ô `exam.fill_cost` và `exam.stop_fill` trước ý thi đầu
+tiên. Bốn luật ngày 28/11 giữ nguyên. Lệnh: `python -m backtest.cost_audit` (mặc định từ 28/11/2026 tới hôm nay).
+
+- **Dữ liệu:** recorder feed DNSE, hợp đồng bot giao dịch, phiên từ 28/11/2026. Bỏ ngày đáo hạn (đề xuất 30/11; bot không giao dịch ngày đó). Bỏ phiên có chưa tới một nửa
+  số thời điểm quyết định theo lịch (recorder chạy thiếu). Có phiên trước 28/11, hay còn dưới 10 phiên ⇒ không kết luận, hai ô để trống.
+- **`exam.fill_cost`:** cận trên của lệnh thị trường mỗi chiều = trung bình + 2 sai số chuẩn theo ngày. Cận trên ≤ 0,1 điểm ⇒ `measured`; không thì `assumed`.
+- **`exam.stop_fill`:** mô hình nến cho stop khớp ở giá stop, trừ 0,1 điểm trượt, trừ thêm d × quãng từ giá stop tới cực trị của nến 1 phút đó. Đo d như sau.
+  - Cứ 5 phút một lần trong cửa sổ được vào lệnh, CẢ HAI chiều, stop cách giá khớp gần nhất 2,5 và 7,5 điểm (khoảng 0,1 và 0,3 biên độ ngày hiện nay), theo dõi 60 phút và
+    không quá giờ đóng hết vị thế. Giờ và khoảng cách cố định nên không có tín hiệu nào.
+  - Stop kích hoạt ở lần khớp đầu tiên chạm giá stop; khớp ở giá mua (bán) tốt nhất lúc lệnh tới sàn, sau `paper.latency_ms`. Lần khớp đó mở đầu nến phút của nó thì bỏ:
+    mô hình nến cho khớp quanh giá mở, không dùng d.
+  - d = tổng (giá stop − 0,1 − giá khớp) chia tổng (giá stop − cực trị nến), lấy dấu theo chiều vị thế. Sai số chuẩn: bỏ lần lượt từng ngày (jackknife).
+  - Ô điền = d + 2 sai số chuẩn, làm tròn LÊN bội của 0,05, kẹp trong khoảng 0 tới 1.
+- **Chạy một lần:** lần chạy đầu tiên có kết luận là lần dùng. Không chờ thêm phiên rồi chạy lại để được con số đẹp hơn.
+- **Vì sao kích hoạt theo giá khớp, không theo giá mua/bán tốt nhất:** thử trên sổ lệnh giả có spread 1/2/3 bước như kiểm toán lần 1 và 4–5 lần khớp mỗi giây, 2.400
+  phiên mỗi kiểu thị trường (đều, dồn cục, nhảy giá, giá chạy 6 giây). Sự thật (chênh giữa giá thoát của bot và của mô hình nến) là −0,21 / −0,20 / −0,01 / −0,14. Kích hoạt
+  theo giá khớp ra −0,19 / −0,17 / +0,02 / −0,11, tức hơi cao hơn sự thật, phía an toàn. Kích hoạt theo giá mua/bán ra thấp hơn sự thật 0,04–0,07.
+- **Độ chính xác:** với 16 phiên sai số chuẩn khoảng 0,01–0,04, có nhảy giá thì khoảng 0,11. Lấy từng nhóm 10 hoặc 16 phiên giả thì ô điền cao hơn hoặc bằng sự thật ở 100 %
+  số nhóm; riêng kiểu nhảy giá là 80 %, các nhóm còn lại điền 0 trong khi sự thật là 0,01.
+
 ### Chuẩn bị công cụ cho #12 (30/11/2026 — TRƯỚC khi chạy #12 trên bất kỳ dữ liệu thật nào)
 
 Không đổi gì trong bản đăng ký #12 (công thức, kỳ 30, chiều −1, ngưỡng 0,10, cửa sổ IS/OOS, `n_trials` 12).

@@ -282,17 +282,82 @@ def test_load_day_dedupes_parts_and_filters_symbol_and_source(tmp_path):
     assert load_day(tmp_path / "2026-01-01", SYM, "dnse").empty
 
 
-def test_cli_runs_over_recorded_days(tmp_path, capsys):
+def full_day(day, seed=0, until="14:30:00"):
+    """Một phiên giả đủ giờ: bước ngẫu nhiên, spread luôn 1 bước, mỗi 2 giây một báo giá rồi một lần khớp."""
+    rng = np.random.default_rng(seed)
+    t0 = pd.Timestamp(day)
+    sec = np.concatenate([np.arange(9 * 3600, 11.5 * 3600, 2), np.arange(13 * 3600, 14.5 * 3600, 2)])
+    sec = sec[sec < pd.Timedelta(until).total_seconds()]
+    bid = (18000 + np.cumsum(rng.integers(-2, 3, len(sec)))) / 10
+    quote = pd.DataFrame({"ts": t0 + pd.to_timedelta(sec, unit="s"), "bid": bid, "ask": (bid + 0.1).round(1), "bid_qty": 3.0, "ask_qty": 3.0})
+    trade = quote.assign(ts=quote["ts"] + pd.Timedelta(seconds=1), last=np.where(rng.random(len(sec)) < 0.5, quote["bid"], quote["ask"]),
+                         last_qty=1.0)
+    df = pd.concat([quote.assign(last=np.nan, last_qty=np.nan), trade]).sort_values("ts", kind="stable").reset_index(drop=True)
+    df["source"], df["session"], df["rx_seq"], df["recv_ts"], df["total_volume"], df["seq"] = "dnse", "s1", np.arange(len(df)), df["ts"], None, None
+    return df
+
+
+def record(root, days, **kw):
     from core.clock import FakeClock, MarketClock
     from core.settings import load_settings
     mc = MarketClock.from_settings(load_settings(), clock=FakeClock(datetime(2000, 1, 3)))
-    days = [date(2026, 6, 1), date(2026, 6, 2)]
-    for d in days:
-        rows = [dict(r, ts=datetime.combine(d, r["ts"].time())) for r in day_rows()]
-        write_day(tmp_path, d, frame(rows, symbol=mc.trading_contract(d)))
+    for i, d in enumerate(days):
+        write_day(root, d, full_day(d, i, **kw).assign(symbol=mc.trading_contract(d)))
+
+
+def test_cli_runs_over_recorded_days(tmp_path, capsys):
+    record(tmp_path, [date(2026, 6, 1), date(2026, 6, 2)])
     code = main(["--raw", str(tmp_path), "--from", "2026-06-01", "--to", "2026-06-05", "--timeouts", "10", "30"])
     out = capsys.readouterr().out
     assert code == 0 and "2 ngày" in out and "lệnh thị trường" in out
+
+
+SESSIONS = [date(2026, 11, 30), *(date(2026, 12, d) for d in (1, 2, 3, 4, 7, 8, 9, 10, 11))]
+
+
+class TestExamVerdict:
+    """Hai dòng cuối nói đúng con số phải điền vào `exam:` của settings.yaml (luật 24/12/2026)."""
+
+    def test_default_range_is_every_session_since_28_11(self, tmp_path, capsys, monkeypatch):
+        record(tmp_path, [date(2026, 11, 27), *SESSIONS])
+        monkeypatch.setattr("backtest.cost_audit._today", lambda: date(2026, 12, 11))
+        assert main(["--raw", str(tmp_path)]) == 0
+        out = capsys.readouterr().out
+        assert "2026-11-27" not in out and "10 ngày (2026-11-30 → 2026-12-11)" in out
+        assert "  fill_cost: measured\n" in out and "  stop_fill: 0.0\n" in out
+
+    def test_expiry_day_is_left_out(self, tmp_path, capsys):
+        record(tmp_path, [*SESSIONS[1:], date(2026, 12, 17)])                        # 17/12/2026: thứ Năm tuần thứ ba
+        assert main(["--raw", str(tmp_path), "--to", "2026-12-17"]) == 0
+        out = capsys.readouterr().out
+        assert "2026-12-17: bỏ — ngày đáo hạn" in out and "9 ngày (2026-12-01 → 2026-12-11)" in out
+        assert "mới có 9 phiên" in out and "fill_cost:" not in out and "stop_fill:" not in out
+
+    def test_session_recorded_for_less_than_half_is_left_out(self, tmp_path, capsys):
+        record(tmp_path, SESSIONS[:2])
+        record(tmp_path, [date(2026, 12, 2)], until="10:59:00")                      # 210 trên 418 quyết định: đủ một nửa
+        record(tmp_path, [date(2026, 12, 3)], until="10:58:00")                      # 208
+        assert main(["--raw", str(tmp_path), "--to", "2026-12-11"]) == 0
+        out = capsys.readouterr().out
+        assert "2026-12-03 VN30F2612: bỏ — recorder thiếu, chỉ có 208/418 quyết định" in out and "3 ngày (2026-11-30 → 2026-12-02)" in out
+
+    def test_old_sessions_give_no_verdict(self, tmp_path, capsys):
+        record(tmp_path, [date(2026, 11, 27), *SESSIONS])
+        assert main(["--raw", str(tmp_path), "--from", "2026-11-27", "--to", "2026-12-11"]) == 0
+        out = capsys.readouterr().out
+        assert "có phiên trước 2026-11-28 (2026-11-27)" in out and "fill_cost:" not in out
+
+    def test_stops_are_watched_up_to_the_flatten_time_of_the_settings(self, tmp_path, monkeypatch):
+        import backtest.stop_audit as SA
+        seen, real = [], SA.stop_events
+        monkeypatch.setattr(SA, "stop_events", lambda b, segs, cfg, flatten: seen.append(flatten) or real(b, segs, cfg, flatten))
+        record(tmp_path, SESSIONS[:1])
+        assert main(["--raw", str(tmp_path), "--to", "2026-12-11"]) == 0 and seen == [time(14, 25)]
+
+    def test_only_left_out_sessions(self, tmp_path, capsys):
+        record(tmp_path, [date(2026, 12, 17)])
+        assert main(["--raw", str(tmp_path), "--to", "2026-12-18"]) == 2
+        assert "❌ không có phiên nào dùng được" in capsys.readouterr().out
 
 
 def test_cli_reports_no_data(tmp_path, capsys):

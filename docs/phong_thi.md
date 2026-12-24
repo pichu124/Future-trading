@@ -61,7 +61,14 @@ python -m backtest.exam bars manifest
 python -m backtest.exam bars check
 ```
 
-6. Hai ô `exam.fill_cost` và `exam.stop_fill` trong `config/settings.yaml` phải được điền **sau kiểm toán chi phí lần 2**, trước ý đầu tiên. Còn trống thì
+6. Hai ô `exam.fill_cost` và `exam.stop_fill` trong `config/settings.yaml` phải được điền **sau kiểm toán chi phí lần 2**, trước ý đầu tiên. Lệnh kiểm toán chạy trên
+   laptop, nơi có tick recorder đã ghi. Nó đọc mọi phiên từ 28/11/2026 tới hôm nay, rồi in đúng hai dòng phải điền, hoặc nói vì sao chưa điền được:
+
+```bash
+python -m backtest.cost_audit
+```
+
+   Lần chạy đầu tiên ra được hai dòng là lần dùng. Gửi cả kết quả cho AI ghi vào `research/log.md` trước, rồi mới sửa `config/settings.yaml`. Còn trống thì
    `register` từ chối chạy. Điền rồi thì giữ nguyên cho mọi ý: hai ô này hoặc các con số của luật chấm mà khác lúc ý cũ được khoá thì máy từ chối ý mới. Đổi chỗ
    khác của máy chấm (code, giới hạn rủi ro trong cấu hình) thì máy không từ chối, nhưng nói rõ đã đổi gì và ghi vào hồ sơ để bạn biết trước khi duyệt.
 

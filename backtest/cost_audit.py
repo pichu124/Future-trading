@@ -1,7 +1,7 @@
 """Kiểm toán chi phí khớp lệnh từ dữ liệu recorder — đo phần "trượt giá + spread" mà backtest đang GIẢ ĐỊNH.
 
-    python -m backtest.cost_audit --from 2026-11-10 --to 2026-11-27
-    python -m backtest.cost_audit --raw D:\\Future-trading\\data\\raw --from 2026-11-10 --to 2026-11-27 --timeouts 10 30 60
+    python -m backtest.cost_audit                                         (từ 28/11/2026 tới hôm nay: kiểm toán lần 2)
+    python -m backtest.cost_audit --raw D:\\Future-trading\\data\\raw --from 2026-11-28 --to 2026-12-31 --timeouts 10 30 60
 
 Backtest tính mỗi chiều: trượt `backtest.slippage_ticks` + nửa spread giả (làm tròn lên 1 bước) = 0,2 điểm với settings
 hiện tại; cộng phí + thuế hai chiều ⇒ 0,87 điểm mỗi lượt. Phí là cố định; phần 0,4 điểm khớp lệnh chưa từng được đo.
@@ -15,6 +15,9 @@ liên tục, chỉ HĐ bot giao dịch ngày đó, một nguồn feed:
     trước ⇒ bi quan). Khớp khi có giao dịch XUYÊN giá, hoặc tổng khối lượng giao dịch ĐÚNG giá vượt quá hàng chờ phía
     trước. Hết T giây chưa khớp ⇒ đuổi bằng lệnh thị trường (tới sàn sau thêm một độ trễ). Thiếu hụt so với mid lúc t.
 - Giao dịch thật: nửa spread hiệu dụng |giá khớp − mid|, tỉ lệ khớp ở giá bán / giá mua.
+- Stop khớp ở đâu trong nến 1 phút (`backtest/stop_audit.py`), và hai ô `exam.fill_cost`, `exam.stop_fill` phải điền gì.
+
+Bỏ ngày đáo hạn (bot không giao dịch ngày đó) và phiên có chưa tới một nửa số thời điểm quyết định (recorder chạy thiếu).
 
 Giới hạn: quyết định lấy ở đầu phút, KHÔNG gắn với tín hiệu nào. Tín hiệu theo đà (giá hay chạy tiếp theo chiều lệnh) làm
 lệnh giới hạn ít khớp hơn và phải đuổi đắt hơn ⇒ con số ở đây là CẬN DƯỚI chi phí của lệnh giới hạn cho loại tín hiệu đó.
@@ -391,21 +394,28 @@ def render(s: dict) -> str:
 
 
 # ----------------------------------------------------------------------- CLI ----
+def _today() -> date:
+    return date.today()
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     from brokers.paper import PaperConfig
     from core.calendar import TradingCalendar
     from core.clock import FakeClock, MarketClock, SessionSchedule
+    from core.contracts import is_expiry_day
     from core.settings import MissingSetting, load_settings
     from backtest.signal_study import tradable_window
+    from backtest.stop_audit import FRESH_FROM, exam_text, exam_values, stop_events
 
     ap = argparse.ArgumentParser(description="Kiểm toán chi phí khớp lệnh từ dữ liệu recorder")
     ap.add_argument("--raw", help="thư mục data/raw (mặc định: paths.data_dir/raw)")
-    ap.add_argument("--from", dest="date_from", type=date.fromisoformat, required=True)
-    ap.add_argument("--to", dest="date_to", type=date.fromisoformat, required=True)
+    ap.add_argument("--from", dest="date_from", type=date.fromisoformat, default=FRESH_FROM)
+    ap.add_argument("--to", dest="date_to", type=date.fromisoformat, default=None, help="mặc định hôm nay")
     ap.add_argument("--source", help="nguồn feed (mặc định feeds.primary hoặc dnse)")
     ap.add_argument("--timeouts", type=int, nargs="+", default=[10, 30, 60], help="giây chờ lệnh giới hạn")
     ap.add_argument("--latency-ms", type=float, default=None, help="mặc định paper.latency_ms")
     args = ap.parse_args(argv)
+    args.date_to = args.date_to or _today()
     try:
         fence.check(pd.date_range(args.date_from, args.date_to).date, "cost", "--from/--to")
         s = load_settings()
@@ -418,7 +428,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         half = 0 if spread_ticks <= 0 else max(1, -(-spread_ticks // 2))
         assumed_side = (paper.slippage_ticks + half) * tick
         fees_rt = 2 * paper.fee_vnd_per_contract / mult
-        entry_from, entry_until, _ = tradable_window(s)
+        entry_from, entry_until, flatten = tradable_window(s)
         latency = (args.latency_ms if args.latency_ms is not None else paper.latency_ms) / 1000.0
         cfg = AuditConfig(tick_size=tick, latency_s=latency, timeouts=tuple(sorted(set(args.timeouts))),
                           entry_from=entry_from, entry_until=entry_until)
@@ -432,23 +442,31 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     d = args.date_from
     while d <= args.date_to:
         day_dir = raw / d.isoformat()
-        if cal.is_trading_day(d) and day_dir.is_dir():
+        if cal.is_trading_day(d) and day_dir.is_dir() and is_expiry_day(d, cal):
+            print(f"{d}: bỏ — ngày đáo hạn (bot không giao dịch)")
+        elif cal.is_trading_day(d) and day_dir.is_dir():
             sym = mclock.trading_contract(d)
             df = load_day(day_dir, sym, source, purpose="cost")
             if not df.empty:
                 segs = [(datetime.combine(d, sched.continuous_am_start), datetime.combine(d, sched.lunch_start)),
                         (datetime.combine(d, sched.continuous_pm_start), datetime.combine(d, sched.atc_start))]
-                r = audit_day(DayBook.from_frame(df, tick), d, segs, cfg)
-                results.append(r)
+                book, planned = DayBook.from_frame(df, tick), 2 * len(decision_times(d, segs, cfg))
+                r = audit_day(book, d, segs, cfg)
+                if 2 * r["n_decisions"] < planned:
+                    print(f"{d} {sym}: bỏ — recorder thiếu, chỉ có {r['n_decisions']}/{planned} quyết định")
+                    d += timedelta(days=1)
+                    continue
+                results.append({**r, "stops": stop_events(book, segs, cfg, flatten)})
                 lim = " ".join(f"{T}s {_vn(r['limit'][T]['mean'], 3)} ({_vn(100 * (r['limit'][T]['fill_rate'] or 0), 0)}%)"
                                for T in cfg.timeouts)
                 print(f"{d} {sym}: {len(df)} tick, {r['n_decisions']} quyết định; thị trường {_vn(r['market']['mean'], 3)}; "
                       f"giới hạn {lim}")
         d += timedelta(days=1)
     if not results:
-        print(f"❌ không có dữ liệu recorder nào ({source}) trong {raw} từ {args.date_from} tới {args.date_to}")
+        print(f"❌ không có phiên nào dùng được ({source}) trong {raw} từ {args.date_from} tới {args.date_to}")
         return 2
     print(render(summarize(results, fees_rt, assumed_side)))
+    print("\n" + exam_text(exam_values(results)))
     return 0
 
 

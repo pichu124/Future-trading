@@ -69,7 +69,8 @@ backtest:
   # (cả mua lẫn bán chịu nửa spread; N = 0 ⇒ bid = ask = giá). Đo lại spread thật khi có dữ liệu recorder.
   synthetic_spread_ticks: 1
 
-# Phòng thi (CLAUDE.md mục 6b): hai lựa chọn chốt SAU kiểm toán chi phí lần 2, TRƯỚC ý thi đầu tiên. null ⇒ phòng thi từ chối chạy.
+# Phòng thi (CLAUDE.md mục 6b): hai lựa chọn chốt SAU kiểm toán chi phí lần 2 (`python -m backtest.cost_audit` in ra đúng hai dòng này),
+# TRƯỚC ý thi đầu tiên. null ⇒ phòng thi từ chối chạy.
 exam:
   # measured: cận trên kiểm toán ≤ 0,1 điểm/chiều ⇒ spread giả 0 + trượt 1 bước, ý phải có ≥ 0,56 lệnh/phiên;
   # assumed: không đạt ⇒ giữ spread giả 1 + trượt 1 bước, ý phải có ≥ 0,87 lệnh/phiên.
