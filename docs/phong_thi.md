@@ -111,7 +111,8 @@ python -m backtest.exam register 001 --strategy strategy.ten_file:TenLop --title
 
 Hai câu cuối phải trả lời thật, vì máy không tự biết: nguồn của ý đã dùng dữ liệu Việt Nam 2018–2025 chưa (`--vn-data`), và lý do của ý có phải chỉ đúng từ 2023
 không (`--since-2023`). Trả lời `yes` ở một câu thì ý không vào phòng thi mà đi thẳng bước chạy thử trên phiên mới: chấm nó trên chính dữ liệu đã sinh ra nó thì
-chữ ĐẠT không còn nghĩa gì. Ý loại này vẫn trừ một lượt trong quỹ 24 ý, và AI phải tự ghi dòng lần thử vào `research/log.md`.
+chữ ĐẠT không còn nghĩa gì. Ý loại này vẫn đăng ký, vẫn cần bạn duyệt và vẫn trừ một lượt trong quỹ 24 ý như mọi ý; khác ở chỗ không có lệnh `run`, và ở bước chạy thử
+nó phải đạt mức chặt hơn 39 lần (`docs/chay_thu.md`).
 
 Đưa hai file máy vừa ghi lên GitHub: `research/exam/ideas/001.json` và `research/exam/yard_log.jsonl`. Sổ sau có một dòng cho mỗi lần đo ở sân tập, nên ý bị từ chối
 cũng phải commit nó; bỏ quên thì `git switch` lần sau có thể bị chặn.
@@ -137,7 +138,7 @@ git push
 | `yard.net_adr` | **tổng** lãi ròng cả sân tập, tính bằng số lần biên độ ngày trung bình |
 | `yard.per_day` | số lệnh mỗi phiên |
 | `yard.busy` | tỉ lệ phiên có lệnh; dưới 0,28 thì máy từ chối, dưới khoảng 0,35 thì ý tốt cũng dễ KHÔNG chỉ vì thiếu ngày có lệnh |
-| `yard.false_alarm` | kiểu lãi lỗ này được ĐẠT oan nhiều gấp mấy lần mức định; máy nhận tới 1,5 |
+| `yard.false_alarm` | kiểu lãi lỗ này được ĐẠT oan nhiều gấp mấy lần mức định; máy nhận tới 1,5. Ý không vào phòng thi thì xem `yard.false_alarm_new`: đo theo ba lần nhìn của bước chạy thử |
 | `measured` | luật này đã đo ở sân tập mấy lần, kể cả dưới tên, số ý hay tham số khác; càng nhiều lần thì con số trên càng ít giá trị |
 | `tried` | tính tới lúc đăng ký, sân tập đã đo tất cả bao nhiêu lần, bao nhiêu luật, bao nhiêu kiểu. Chọn ra ý đẹp nhất trong rất nhiều ý thì số đẹp cũng chẳng nói gì |
 | `off_template` | để trống là ý chạy qua khuôn vào/ra chung mà bạn đã duyệt (`docs/san_tap.md`). Có chữ thì ý tự viết cách vào, ra hoặc stop: phải đọc cả phần đó |
@@ -168,8 +169,8 @@ rồi in một chữ. Chấm xong sớm máy vẫn đợi đủ khung giờ nó 
 đừng xem tiến trình hay mức dùng CPU. Cả lượt thường 15–20 phút, máy chậm thì lâu hơn.
 
 **Sau khi có chữ.**
-- **ĐẠT** chưa phải là được bỏ tiền thật. Bạn mở báo cáo xem một mình và chỉ nói với AI đúng một câu "ý 001 ĐẠT". Tiếp theo là chạy thử trên phiên mới, rồi
-  paper, rồi bạn quyết định.
+- **ĐẠT** chưa phải là được bỏ tiền thật. Bạn mở báo cáo xem một mình và chỉ nói với AI đúng một câu "ý 001 ĐẠT". Tiếp theo là chạy thử trên phiên mới
+  (`docs/chay_thu.md`, phiên AI lo mỗi thứ Bảy), rồi paper, rồi bạn quyết định.
 - **KHÔNG** thì bỏ ý đó. Không hỏi vì sao trượt, không sửa rồi thi lại.
 
 Xem trạng thái mọi ý và kiểm khoá còn nguyên:
@@ -200,7 +201,7 @@ máy sẽ nói rõ với người duyệt. Các điều dưới đây áp dụng
 - **Thư viện:** `math`, `bisect`, `itertools`, `strategy/`, và vài tên của `typing`, `statistics`, `enum`, `collections`, `dataclasses`, `datetime`, `core.models`. Không có
   numpy hay pandas. Import thứ khác thì lời từ chối nói rõ được lấy gì. Mọi import nằm ở đầu file.
 - **Ý này không import file của ý khác**, và `strategy/__init__.py` để trống: máy coi hai ý như vậy là cùng một luật nên chỉ một ý được thi. Hàm nào cần dùng lại thì
-  chép sang.
+  chép sang. Hai ý chỉ khác nhau ở tên hàm gọi từ `strategy/signals.py` cũng bị coi là cùng một luật: chép hàm đó vào file của ý.
 - Ngưỡng viết theo ADR, giờ hoặc phút, không theo mức giá.
 
 ## Khi có trục trặc

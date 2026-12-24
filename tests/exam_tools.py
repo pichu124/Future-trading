@@ -51,7 +51,7 @@ def small_tree(root: Path) -> Path:
     edit(rules, "(1255, 756)", str(tuple(len(sessions(d, LAST)) for d in WINDOWS)))
     edit(rules, "2_000_000", "20_000")
     edit(room, "cuts: int = 10, levels: int = 10", "cuts: int = 1, levels: int = 2")
-    edit(room, "round(false_alarm(list(scores.values()), len(scores) / len(days), rules), 4)", "1.1")      # tám ngày thì không đo được
+    edit(room, "round(false_alarm(list(scores.values()), len(scores) / len(days), rules, new), 4)", "1.1")      # tám ngày thì không đo được
     edit(root / "backtest/fence.py", "(date(2025, 12, 31), YARD)", f"({YARD_PARTS[0][1]!r}, YARD)".replace("datetime.", ""))
     edit(root / "backtest/fence.py", "(date(2026, 3, 24), OOS_A)",
          f"({YARD_PARTS[1][0] - timedelta(days=1)!r}, OOS_A)".replace("datetime.", ""))

@@ -218,7 +218,8 @@ class TestRefusedBeforeMeasuring:
 
 
 class TestTheBook:
-    FAKE = {"days": 235, "trades": 188, "per_day": 0.8, "busy": 0.7, "net_adr": 3.0, "false_alarm": 1.0, "bars": "ab", "entries": ["2026-04-01 L"]}
+    FAKE = {"days": 235, "trades": 188, "per_day": 0.8, "busy": 0.7, "net_adr": 3.0, "false_alarm": 1.0, "false_alarm_new": 1.0, "bars": "ab",
+            "entries": ["2026-04-01 L"]}
 
     def test_an_interrupted_batch_keeps_what_was_measured(self, root, go, monkeypatch, capsys):
         def measure(tree, spec, store, *how, **k):
@@ -295,6 +296,13 @@ class TestTheBook:
         unsettle(root, "fill_cost: measured", "assumed")
         assert go(root / FOLDER / "gio_dau.py") == 0
         assert "0.87 lệnh/phiên" in (out := capsys.readouterr().out) and "0/1 ý đủ điều kiện" in out
+
+    def test_an_idea_that_could_only_go_to_the_exam_is_told_so(self, root, go, monkeypatch, capsys):
+        """«Thắng nhỏ, hiếm khi thua to» đánh lừa ba lần nhìn ngắn dễ hơn một kỳ thi dài, nên ý không vào phòng thi bị `register` đo chặt hơn."""
+        monkeypatch.setattr(R, "measure", lambda *a, **k: {**self.FAKE, "false_alarm": 1.2, "false_alarm_new": 2.66})
+        assert go(root / FOLDER / "gio_dau.py") == 0
+        line = next(ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("gio_dau "))
+        assert "đủ điều kiện đăng ký để thi" in line and "không vào phòng thi" in line and "2.66" in line
 
     def test_a_second_batch_runs_while_the_book_is_not_committed(self, root, go, monkeypatch, capsys):
         monkeypatch.setattr(R, "measure", lambda *a, **k: dict(self.FAKE))

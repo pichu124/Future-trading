@@ -54,3 +54,11 @@ class TestExamYears:
         moved = {contracts.contract_name(y, m): contracts.expiry_date(y, m, cal) for y in range(2018, 2026) for m in range(1, 13)
                  if contracts.expiry_date(y, m, cal) != contracts.third_thursday(y, m)}
         assert moved == {"VN30F2404": date(2024, 4, 17)}                 # Giỗ Tổ 18/04/2024
+
+
+def test_a_year_is_known_only_when_its_holidays_are_filled_in():
+    """Thiếu Tết, Giỗ Tổ hay ngày nghỉ bù thì số phiên và ngày đáo hạn đều sai mà không có gì báo. Ngày cuối tuần khai thừa không tính."""
+    eight = [date(2030, 1, d) for d in (1, 2, 3, 4, 7, 8, 9, 10)]
+    assert not TradingCalendar.from_dates([*eight, date(2030, 1, 5), date(2031, 1, 1)]).known(2030)
+    assert TradingCalendar.from_dates([*eight, date(2030, 1, 11)]).known(2030)
+    assert TradingCalendar.default().known(2026)

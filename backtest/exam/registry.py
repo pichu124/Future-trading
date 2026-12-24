@@ -18,7 +18,7 @@ from collections import Counter
 from dataclasses import asdict
 from datetime import date, datetime
 from pathlib import Path
-from typing import Iterable, Mapping, Optional
+from typing import Iterable, Mapping, Optional, Sequence
 
 import yaml
 
@@ -27,6 +27,7 @@ from backtest.exam.rules import DAT, RULES, Rules
 from utils.atomic_io import write_json_atomic, write_text_atomic
 
 IDEAS, MANIFEST, LOG = "research/exam/ideas", "research/exam/bars_manifest.json", "research/log.md"
+ARCHIVE, FORWARD = "claude/ssi-bar-archive", "forward"         # nhánh lưu nến SSI; thư mục sổ chạy thử trên nhánh đó (`ledger.py`)
 _COPY = "yard_log.jsonl"                              # bản của sổ sân tập ở thư mục state, git không đụng tới
 YARD_LOG = "research/exam/yard_log.jsonl"          # sổ riêng của sân tập: mỗi lần `register` hay `try` đo là một dòng, kể cả bị từ chối
 # mọi thư mục mà đường chấm import, cộng cấu hình và lịch nghỉ
@@ -38,7 +39,7 @@ MAX_FALSE_ALARM = 1.5
 ALIKE = 0.8                                        # trùng từng này lệnh ở sân tập với một ý đã khoá thì phải nói cho người duyệt
 YEARS = 2
 _TEXTS = ("title", "kind", "reason", "source")
-# research/log.md 23/12/2026, luật 2: "có" ở một câu ⇒ ý không vào phòng thi mà đi thẳng bước chạy thử trên phiên mới
+# research/log.md 23/12/2026, luật 2: "có" ở một câu ⇒ ý không vào phòng thi mà đi thẳng bước chạy thử trên phiên mới (`skips_exam`)
 QUESTIONS = {"vn_data": "nguồn của ý đã dùng dữ liệu Việt Nam 2018–2025", "since_2023": "lý do của ý chỉ đúng từ 2023"}
 _RULER = ("backtest", "contract", "risk", "session")            # khối cấu hình làm đổi cách chấm (phí và paper thì `room.exam_settings` ghim)
 _ROW = re.compile(r"^\|\s*\d{4}-\d{2}-\d{2}")               # một dòng lần thử, đếm như `robustness.count_logged_trials`
@@ -200,9 +201,13 @@ def ready(root: Path, idea: str, spec: str) -> str:
     return commit
 
 
+def trees(root: Path, commit: str) -> dict[str, str]:
+    """Dấu của từng thư mục code và cấu hình ở `commit`."""
+    return {d: _git(root, "rev-parse", f"{commit}:{d}").strip() for d in CODE_DIRS}
+
+
 def _frozen(root: Path, commit: str) -> dict:
-    return {"commit": commit, "trees": {d: _git(root, "rev-parse", f"{commit}:{d}").strip() for d in CODE_DIRS},
-            "bars": _bars_hash(root), "rules": _rules_hash()}
+    return {"commit": commit, "trees": trees(root, commit), "bars": _bars_hash(root), "rules": _rules_hash()}
 
 
 # --------------------------------------------------------------------- sổ ----
@@ -254,8 +259,9 @@ def marks(x: Mapping) -> list[str]:
     return [h, f"{h} duyệt {x['approval']['at']}"] if x["approval"] else [h]
 
 
-def yard_problems(yard: Mapping, min_per_day: float) -> list[str]:
-    """Vì sao số đo sân tập này chưa đủ để đăng ký; [] = đủ."""
+def yard_problems(yard: Mapping, min_per_day: float, skips: object = "") -> list[str]:
+    """Vì sao số đo sân tập này chưa đủ để đăng ký; [] = đủ. `skips` (`skips_exam`): ý sẽ gặp ba lần nhìn của bước chạy thử thay vì phòng thi, nên kiểu
+    lãi lỗ đo theo phép thử đó: ít phiên hơn nên dễ bị "thắng nhỏ, hiếm khi thua to" đánh lừa hơn nhiều."""
     def ok(v, test) -> bool:
         return isinstance(v, (int, float)) and math.isfinite(v) and test(v)
     out = []
@@ -265,8 +271,8 @@ def yard_problems(yard: Mapping, min_per_day: float) -> list[str]:
         out.append(f"phải có ít nhất {min_per_day:g} lệnh/phiên ở sân tập")
     if not ok(yard.get("busy"), lambda v: v >= RULES.busy_percent / 100):
         out.append(f"phải có lệnh ở ít nhất {RULES.busy_percent} % số phiên ở sân tập; kỳ thi cũng đòi chừng đó")
-    if not ok(yard.get("false_alarm"), lambda v: v <= MAX_FALSE_ALARM):
-        out.append(f"kiểu lãi lỗ làm báo động giả quá {MAX_FALSE_ALARM:g} lần mức định")
+    if not ok(yard.get("false_alarm_new" if skips else "false_alarm"), lambda v: v <= MAX_FALSE_ALARM):
+        out.append(f"kiểu lãi lỗ làm báo động giả{' ở bước chạy thử' if skips else ''} quá {MAX_FALSE_ALARM:g} lần mức định")
     return out
 
 
@@ -304,23 +310,28 @@ def _yard_lines(root: Path) -> list[str]:
     return _lines(_read(root, YARD_LOG)) if (Path(root) / YARD_LOG).is_file() else []
 
 
-def gather(place: lock.Place) -> None:
-    """Sổ sân tập là một cuốn, lần đo nằm ở nhánh nào cũng vậy: chép vào file ở đây mọi dòng mà máy này biết và file chưa có, tức là dòng ở
-    nhánh chưa gộp, dòng đã commit rồi bị xoá, dòng vừa ghi thì `git checkout` hay `git stash` cuốn mất."""
-    root, copy, f = place.root, Path(place.state) / _COPY, Path(place.root) / YARD_LOG
+def strays(place: lock.Place) -> list[str]:
+    """Các lần đo mà máy này biết nhưng sổ ở đây chưa có: dòng ở nhánh chưa gộp, dòng đã commit rồi bị xoá, dòng vừa ghi thì `git checkout` hay
+    `git stash` cuốn mất. Gọi sau khi tải mọi nhánh về (`run.branches`)."""
+    root, copy = place.root, Path(place.state) / _COPY
     commits = dict.fromkeys(_git(root, "for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes").split())
     there = [at(root, c, YARD_LOG).decode("utf-8", "replace") for c in commits if names(root, c, YARD_LOG)]
     there += [copy.read_text(encoding="utf-8", errors="replace")] if copy.is_file() else []
     here = {*_yard_lines(root)}
-    new = [ln for ln in dict.fromkeys(ln for text in there for ln in _lines(text)) if ln not in here]
+    return [ln for ln in dict.fromkeys(ln for text in there for ln in _lines(text)) if ln not in here]
+
+
+def gather(place: lock.Place) -> None:
+    """Sổ sân tập là một cuốn, lần đo nằm ở nhánh nào cũng vậy: chép `strays` vào sổ ở đây."""
+    new, f = strays(place), Path(place.root) / YARD_LOG
     if new or f.exists():                                          # không có gì mới cũng mở thử: sổ hỏng thì biết ngay, chứ không sau vài phút đo
         _append(f, new)
 
 
-def _measured(root: Path) -> list[dict]:
-    """Mọi lần đo trong sổ. Dòng cụt cũng là một lần đo, chỉ không biết của ý nào."""
+def _measured(root: Path, more: Sequence[str] = ()) -> list[dict]:
+    """Mọi lần đo trong sổ, thêm các dòng `more`. Dòng cụt cũng là một lần đo, chỉ không biết của ý nào."""
     out = []
-    for line in _yard_lines(root):
+    for line in (*_yard_lines(root), *more):
         try:
             x = json.loads(line)
         except ValueError:
@@ -339,23 +350,23 @@ def times_measured(root: Path, idea: str, spec: str, rule: str = "") -> int:
     return _tries(x for x in _measured(root) if x["idea"] == idea or spec in (x["strategy"], x.get("spec")) or (rule != "" and x.get("rule") == rule))
 
 
-def yard_totals(root: Path) -> dict[str, int]:
-    """Đã đo bao nhiêu lần, bao nhiêu luật (bỏ tên và số), bao nhiêu kiểu: càng thử nhiều thì số đẹp ở sân tập càng dễ là may."""
-    rows = _measured(root)
+def yard_totals(root: Path, month: str = "", more: Sequence[str] = ()) -> dict[str, int]:
+    """Đã đo bao nhiêu lần, bao nhiêu luật (bỏ tên và số), bao nhiêu kiểu: càng thử nhiều thì số đẹp ở sân tập càng dễ là may. `month`: chỉ một tháng,
+    dạng 2027-01; `more`: các dòng chưa có trong sổ ở đây (`strays`)."""
+    rows = [x for x in _measured(root, more) if str(x.get("date", "")).startswith(month)]
     return {"times": _tries(rows), "rules": len({x.get("rule") or x["strategy"] for x in rows}),
             "kinds": len({str(x["kind"]).strip(" .").casefold() for x in rows if x.get("kind")})}
 
 
-def must_skip(text: Mapping[str, str]) -> list[str]:
-    """Vì sao ý này không được vào phòng thi, theo hai câu trả lời của người đăng ký; [] = được vào."""
-    out = []
-    for k, what in QUESTIONS.items():
-        if text.get(k) == "yes":
-            out.append(f"{what}: ý loại này không vào phòng thi, đi thẳng bước chạy thử trên phiên mới. Nó vẫn trừ vào quỹ, nên AI ghi một "
-                       f"dòng lần thử vào bảng ở đầu {LOG}")
-        elif text.get(k) != "no":
-            out.append(f"{what}? Trả lời --{k.replace('_', '-')} yes hoặc no")
-    return out
+def unanswered(text: Mapping[str, str]) -> list[str]:
+    """Câu nào trong hai câu hỏi chưa có câu trả lời."""
+    return [f"{what}? Trả lời --{k.replace('_', '-')} yes hoặc no" for k, what in QUESTIONS.items() if text.get(k) not in ("yes", "no")]
+
+
+def skips_exam(x: Mapping) -> str:
+    """Vì sao ý `x` không vào phòng thi mà đi thẳng bước chạy thử trên phiên mới (luật 2, 23/12/2026); "" = ý phải thi."""
+    answers = x.get("answers") or {}
+    return "; ".join(what for k, what in QUESTIONS.items() if answers.get(k) == "yes")
 
 
 def register(root: Path, idea: str, spec: str, text: Mapping[str, str], yard: Mapping, min_per_day: float, now: datetime,
@@ -367,7 +378,7 @@ def register(root: Path, idea: str, spec: str, text: Mapping[str, str], yard: Ma
     f = _file(root, idea)
     clean = {k: " ".join(str(text.get(k) or "").split()) for k in _TEXTS}
     bad = [f"thiếu {k}" for k, v in clean.items() if not v]
-    bad += must_skip(text) + code_problems(root, spec, commit) + yard_problems(yard, min_per_day)
+    bad += unanswered(text) + code_problems(root, spec, commit) + yard_problems(yard, min_per_day, skips_exam({"answers": text}))
     if bad:
         raise NotAllowed("; ".join(bad))
     x = {"id": idea, **clean, "answers": {k: text[k] for k in QUESTIONS}, "strategy": spec, "min_per_day": min_per_day,
@@ -424,10 +435,13 @@ def approve(root: Path, idea: str, words: str, now: datetime, rules: Rules = RUL
     lines = [ln for ln in _read(root, LOG).splitlines() if _marker(idea) not in ln]
     rows = [i for i, ln in enumerate(lines) if _ROW.match(ln)]
     title = x["title"].replace("|", "/")
+    how = f"nến 1 phút Entrade 2020 → 21/07/2025, một lần thi | — | p < {rules.window_alpha:.5f} mỗi cửa sổ | người dùng đã duyệt; kết quả ở " \
+          f"tag `exam-result/{idea}`"
+    if skips_exam(x):
+        how = f"không thi, chạy thử thẳng trên phiên mới | — | p < {rules.idea_alpha / len(rules.looks):.5f} ở một trong {len(rules.looks)} lần " \
+              f"nhìn, sau {' / '.join(map(str, rules.looks))} phiên | người dùng đã duyệt; sổ ở `{FORWARD}/{idea}.jsonl` trên nhánh `{ARCHIVE}`"
     lines.insert(rows[-1] + 1, f"| {now.date()} {_marker(idea)}{title} (`{x['strategy']}`) — cấu hình #{len(rows) + 1} | "
-                               f"đóng băng trong `{IDEAS}/{idea}.json` | nến 1 phút Entrade 2020 → 21/07/2025, một lần thi | "
-                               f"— | p < {rules.window_alpha:.5f} mỗi cửa sổ | người dùng đã duyệt; kết quả ở tag "
-                               f"`exam-result/{idea}` |")
+                               f"đóng băng trong `{IDEAS}/{idea}.json` | {how} |")
     write_text_atomic("\n".join(lines) + "\n", Path(root) / LOG)
     write_json_atomic({**x, "approval": {"at": now.isoformat(timespec="seconds"), "words": words.strip(), "of": content_hash(x)}}, _file(root, idea))
 
@@ -440,6 +454,8 @@ def obstacles(root: Path, idea: str, rules: Rules = RULES) -> list[str]:
     if x is None:
         return [f"ý {idea} chưa đăng ký"]
     out = _dirty(root)
+    if why := skips_exam(x):
+        out.append(f"ý {idea} không vào phòng thi ({why}): nó đi thẳng bước chạy thử, python -m backtest.exam forward (docs/chay_thu.md)")
     if x.get("id") != idea:
         out.append(f"file {idea}.json ghi mã {x.get('id')!r}")
     if not x.get("approval"):
@@ -530,6 +546,11 @@ def _rows(root: Path, commit: str) -> list[str]:
     return [ln for ln in _git(root, "show", f"{commit}:{LOG}").splitlines() if _ROW.match(ln)]
 
 
+def has_row(root: Path, commit: str, idea: str) -> bool:
+    """research/log.md ở `commit` có dòng lần thử của ý, tức là ý đã trừ một lượt trong quỹ."""
+    return any(_marker(idea) in ln for ln in _rows(root, commit))
+
+
 def _config(root: Path, commit: str) -> dict:
     return yaml.safe_load(_bytes(root, "show", f"{commit}:config/settings.yaml"))
 
@@ -547,8 +568,8 @@ def conflicts(root: Path, spec: str, locks: Mapping[str, Mapping], words: Mappin
             out.append(f"{LOG} có ít lần thử hơn lúc khoá ý {idea}")
         if as_locked(root, idea, x)["frozen"]["rules"] != _rules_hash() or any(exam.get(k) != was.get(k) for k in ("fill_cost", "stop_fill")):
             out.append(f"luật chấm, exam.fill_cost hoặc exam.stop_fill khác lúc khoá ý {idea}: thước đo không được đổi giữa chừng")
-    return out + [f"{spec} là cùng một luật với ý {i} đã thi (đổi tên, đổi số, bọc thêm vỏ hoặc import file của ý đó); mỗi luật thi một "
-                  "lần. Khác thật thì viết phần khác đó vào file chính của ý" for i in twins(root, spec, "HEAD", locks, words)]
+    return out + [f"{spec} là cùng một luật với ý {i} đã thi hoặc đã chạy thử (đổi tên, đổi số, bọc thêm vỏ hoặc import file của ý đó); mỗi luật "
+                  "một lần. Khác thật thì viết phần khác đó vào file chính của ý" for i in twins(root, spec, "HEAD", locks, words)]
 
 
 def ruler_changes(root: Path, locks: Mapping[str, Mapping]) -> list[str]:

@@ -28,7 +28,7 @@ _ID = re.compile(r"0(0[1-9]|1[0-9]|2[0-4])", re.ASCII)              # quỹ 24 �
 # biến lái git sang kho khác; giữ các biến đăng nhập và proxy
 _STEERING = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
              "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX"}
-_HOPELESS = re.compile(r"\b40[13]\b|could not read|Authentication failed")   # bị từ chối quyền ⇒ đẩy lại vô ích
+HOPELESS = re.compile(r"\b40[13]\b|could not read|Authentication failed")   # bị từ chối quyền ⇒ đẩy lại vô ích
 
 
 class Refused(RuntimeError):
@@ -109,6 +109,31 @@ def must(place: Place, *args: str, data: bytes = b"", timeout: float = 60.0) -> 
     return out
 
 
+def blobs(place: Place, shas: Sequence[str]) -> list[bytes]:
+    """Nội dung các file trong kho git, đúng từng byte, theo thứ tự hỏi."""
+    data, at, out = must(place, "cat-file", "--batch", data="".join(f"{sha}\n" for sha in shas).encode()), 0, []
+    for _ in shas:
+        start = data.index(b"\n", at) + 1
+        at = start + int(data[at:start].split()[2])
+        out.append(data[start:at])
+        at += 1
+    return out
+
+
+def history(place: Place, refs: Sequence[str], path: str) -> list[tuple[str, str, str, str]]:
+    """[(commit, giờ commit, file, dấu nội dung)] của mọi lần một file dưới `path` được thêm, sửa hay xoá (dấu toàn số 0), cũ trước mới sau.
+    `--full-history`: không có thì git bỏ qua cả một nhánh đã gộp khi nó thấy nhánh đó không đổi gì ở kết quả cuối."""
+    log = must(place, "log", "--full-history", "--date-order", "--reverse", "--raw", "--no-abbrev", "--no-renames", "--format=%H %cI", *refs, "--", path)
+    out, at = [], ("", "")
+    for line in filter(None, log.decode("utf-8").splitlines()):
+        if line.startswith(":"):
+            meta, file = line.split("\t", 1)
+            out.append((*at, file, meta.split()[3]))
+        else:
+            at = tuple(line.split(" ", 1))
+    return out
+
+
 def _remote(place: Place) -> dict[str, str]:
     """{'exam/001': sha, 'exam-result/001': sha} trên máy chủ. Lỗi mạng ⇒ `Unsure`, không bao giờ coi là "chưa có"."""
     err = ""
@@ -166,7 +191,7 @@ def _create(place: Place, name: str, sha: str) -> None:
             return
         if there is not None:
             raise Refused(f"{name} đã được mở ở nơi khác (tag {there[:10]})")
-        if _HOPELESS.search(said):
+        if HOPELESS.search(said):
             break
         if i < place.tries - 1:
             place.wait(2.0 ** (i + 1))

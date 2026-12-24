@@ -7,11 +7,12 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Iterable, Mapping, Optional
+from typing import Collection, Iterable, Mapping, Optional
 
 import numpy as np
 import pandas as pd
@@ -47,6 +48,11 @@ def _broken(f: Path, why: str) -> BarsError:
     return BarsError(f"{f.parent.name}/{f.stem}: {why}. {reload(f.parents[1])}")
 
 
+def _prices_ok(df: pd.DataFrame) -> bool:
+    px = df[_PRICES].to_numpy(dtype=float)
+    return bool(np.isfinite(px).all() and (px > 0).all() and (px[:, 1] >= px.max(axis=1)).all() and (px[:, 2] <= px.min(axis=1)).all())
+
+
 def _calendar_days(first: date, last: date) -> Iterable[date]:
     return (first + timedelta(days=i) for i in range((last - first).days + 1))
 
@@ -62,9 +68,7 @@ def _read_month(f: Path) -> pd.DataFrame:
     if df["ts"].dt.tz is None:
         raise _broken(f, "cột ts không có múi giờ")
     df = df.assign(ts=df["ts"].dt.tz_convert("UTC+07:00").dt.tz_localize(None)).sort_values("ts", kind="stable")
-    px = df[_PRICES].to_numpy(dtype=float)
-    ok = np.isfinite(px).all() and (px > 0).all() and (px[:, 1] >= px.max(axis=1)).all() and (px[:, 2] <= px.min(axis=1)).all()
-    if not ok or df["ts"].duplicated().any():
+    if not _prices_ok(df) or df["ts"].duplicated().any():
         raise _broken(f, "có giá không hợp lệ hoặc phút trùng")
     if {f"{t:%Y-%m}" for t in df["ts"].iloc[[0, -1]]} != {f.stem}:
         raise _broken(f, "có nến của tháng khác")
@@ -101,6 +105,19 @@ def load(store: Path, first: date, last: date, cal: TradingCalendar, purpose: st
     return sorted(out, key=lambda b: (b.start, b.symbol))
 
 
+def archived(data: bytes, symbol: str, day: date) -> Optional[list[Bar]]:
+    """Nến một phiên của một hợp đồng, từ nội dung một file của kho SSI (`scripts/import_ssi_intraday.py`). File hỏng, rỗng, hay có nến của phiên
+    khác, hợp đồng khác ⇒ None."""
+    try:
+        df = pd.read_parquet(io.BytesIO(data), columns=["symbol", "start", "interval_s", *_PRICES])
+        good = len(df) and (df["symbol"] == symbol).all() and (df["interval_s"] == 60).all() and (df["start"].dt.date == day).all() \
+            and not df["start"].duplicated().any() and _prices_ok(df)
+    except Exception:                                      # pyarrow ném đủ loại
+        return None
+    return [Bar(symbol, ts.to_pydatetime(), *map(float, px), 0, 60, False)
+            for ts, *px in df[["start", *_PRICES]].itertuples(index=False)] if good else None
+
+
 def _longest_hole(starts: Iterable[datetime], settings: Settings) -> int:
     """Số phút giao dịch liền nhau không có nến nào, dài nhất từ đầu phiên liên tục tới nến cuối. Nghỉ trưa không tính."""
     am, lunch, pm, atc = (int(v[:2]) * 60 + int(v[3:]) for v in (settings.require(f"session.{k}") for k in (
@@ -109,12 +126,20 @@ def _longest_hole(starts: Iterable[datetime], settings: Settings) -> int:
     return max(b - a for a, b in zip(marks, marks[1:]))
 
 
+def cut_short(starts: Collection[datetime], settings: Settings) -> str:
+    """Vì sao nến của một phiên không đủ để chơi hết phiên đó; "" = đủ."""
+    close, atc = settings.require("risk.flatten_time"), settings.require("session.atc_start")
+    if not any(close <= f"{t:%H:%M}" < atc for t in starts):
+        return f"đứt nến trước giờ đóng vị thế {close}"
+    return "có lỗ từ một tiếng trở lên" if _longest_hole(starts, settings) >= MAX_HOLE else ""
+
+
 def survey(bars: Iterable[Bar], first: date, last: date, cal: TradingCalendar, settings: Settings) -> dict:
     """Đếm trên nhãn giờ: phiên có nến của hợp đồng bot giao dịch, phiên thiếu, quãng thiếu dài nhất, số lần đổi hợp đồng, số lần đo
     được chênh giá. `bad` = các chỗ tải dở: một chuỗi có nến mà không đo được chênh giá, phiên thủng giữa chừng hoặc đứt trước giờ
     đóng vị thế. Kho tải đủ thì `bad` rỗng (đo 23/12/2026 trên nhãn giờ của kho thật); quãng mà nguồn không có nến của cả hai chuỗi
     thì không phải tải dở."""
-    roll_days, close, atc = (settings.require(k) for k in ("contract.roll_days_before_expiry", "risk.flatten_time", "session.atc_start"))
+    roll_days = settings.require("contract.roll_days_before_expiry")
     have: dict[tuple[date, str], set] = {}
     for b in bars:
         have.setdefault((b.start.date(), b.symbol), set()).add(b.start)
@@ -129,10 +154,8 @@ def survey(bars: Iterable[Bar], first: date, last: date, cal: TradingCalendar, s
         run = 0 if here else run + 1
         n["sessions" if here else "missing"] += 1
         n["longest"] = max(n["longest"], run)
-        if here and not any(close <= f"{t:%H:%M}" < atc for t in here):
-            bad(d, now, f"đứt nến trước giờ đóng vị thế {close}")
-        elif here and _longest_hole(here, settings) >= MAX_HOLE:
-            bad(d, now, "có lỗ từ một tiếng trở lên")
+        if here and (why := cut_short(here, settings)):
+            bad(d, now, why)
         if after != now and d < last:                               # sau `last` không chơi nữa thì chênh giá cũng không ai cần
             n["rolls"] += 1
             n["measured"] += bool(here & there)                     # cần ít nhất một phút chung, như core.continuous

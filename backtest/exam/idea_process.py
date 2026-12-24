@@ -25,7 +25,7 @@ import subprocess
 import sys
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Callable, ContextManager, Iterator, Optional
@@ -116,6 +116,8 @@ class _Remote:
         self._bars, self._waiting, self._stuck, self._closed = 0, False, False, threading.Event()
         self._back: Optional[timedelta] = None
         self._skip = False
+        self.today: Optional[date] = None                           # phiên đang hỏi: ý hỏng thì biết hỏng ở phiên nào
+        self.skipped: list[date] = []                               # phiên chưa đủ lịch sử nên không hỏi
         threading.Thread(target=self._watch, daemon=True).start()
 
     def open(self) -> None:
@@ -136,7 +138,7 @@ class _Remote:
         self.history_days = n
 
     def on_bar(self, bar: Bar, ctx: StrategyContext) -> list[Signal]:
-        self._bars += 1
+        self._bars, self.today = self._bars + 1, bar.start.date()
         if self._back is None:
             self._back, self._sessions = _hidden(bar)
         if len(ctx.bars_today) == 1:
@@ -144,6 +146,7 @@ class _Remote:
                 self.open()
             self._sessions += 1
             self._skip = len({b.start.date() for b in ctx.history}) < self.history_days
+            self.skipped += [self.today] * self._skip
         if self._skip:
             return []
         new = None if ctx.history is self._history else [_row(b, self._back) for b in ctx.history]

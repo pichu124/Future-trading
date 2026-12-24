@@ -140,10 +140,10 @@ OOS-A (01/01 → 24/03/2026) vẫn niêm phong. Cửa sổ 15/10/2026 → 31/03/
 
 | Bước | Ai làm | Luật cứng | Trong repo |
 |---|---|---|---|
-| 1. Nghĩ và thử ý tưởng | AI, từ tài liệu và sân tập, khoảng 10 ý/tháng | Mỗi ý có lý do kinh tế và nguồn, ghi rõ thuộc kiểu nào; mọi lần thử được ghi sổ; không sửa lại ý đã trượt phòng thi | Quét arXiv thứ Bảy, engine: có. Chạy hàng loạt + sổ: chưa |
+| 1. Nghĩ và thử ý tưởng | AI, từ tài liệu và sân tập, khoảng 10 ý/tháng | Mỗi ý có lý do kinh tế và nguồn, ghi rõ thuộc kiểu nào; mọi lần thử được ghi sổ; không sửa lại ý đã trượt phòng thi | **Đã xây 24/12/2026** (`docs/san_tap.md`, `docs/vong_thang.md`) |
 | 2. Đăng ký | AI viết, **bạn duyệt**, tối đa ~1 ý/tháng | Lãi ròng ở sân tập > 0; ≥ 0,56 lệnh/phiên; kiểu lãi lỗ không làm báo động giả quá 1,5 lần mức định (`backtest.power.simulated_power`, lợi thế 0); đóng băng code + tham số; trừ vào quỹ 24 | Sổ máy đọc được: chưa |
 | 3. Thi | Máy | Luật ĐẠT ở §4, α = 0,1/39 mỗi ý; khoá bằng một tag trên GitHub, đẩy lên trước khi đọc dữ liệu, nên lần hai hay máy thứ hai đều bị từ chối; AI chỉ biết ĐẠT hay KHÔNG | Chưa có |
-| 4. Chạy thử trên phiên mới | Máy | Phát lại phiên thật sau giờ, không có đường đặt lệnh; nhìn lãi lỗ đúng sau 120 / 240 / 480 phiên, mỗi lần α = 0,1/3 | Engine: đủ dùng. Lệnh chạy và sổ: chưa |
+| 4. Chạy thử trên phiên mới | Máy | Phát lại phiên thật sau giờ, không có đường đặt lệnh; nhìn lãi lỗ đúng sau 120 / 240 / 480 phiên, mỗi lần α = 0,1/3 | **Đã xây 24/12/2026** (hướng dẫn: `docs/chay_thu.md`) |
 | 5. Paper rồi 1 hợp đồng | **Bạn quyết** | CLAUDE.md §7, luật 5 trong `research/log.md` | Có |
 | 6. Theo dõi, tắt | Máy tự tắt, **bạn mở lại** | CUSUM và trần sụt giảm. Mở lại cần bạn đồng ý và một lượt chạy thử mới trên phiên mới, mỗi ý tối đa một lần; không thi lại | Chưa có |
 
@@ -214,8 +214,8 @@ trong hay ngoài thị trường theo chế độ biến động, khung ngày. N
 | 0 | Kiểm toán chi phí lần 2 trên laptop. Luật đã chốt 28/11, cần ≥ 10 phiên sau 27/11 (tới 22/12 đã qua 16 phiên, không kể đáo hạn); sửa nhỏ để bỏ ngày đáo hạn như đã đề xuất 30/11. Chỉ dùng phí 0,66 và mức 0,56 lệnh/phiên nếu cận trên ≤ 0,1 điểm/chiều; không thì giữ phí 0,87 điểm và đòi ≥ 0,87 lệnh/phiên (hai số trùng nhau là ngẫu nhiên) | Ngay, không cần đổi luật |
 | 1 | **Phòng thi.** Ghi luật đã duyệt vào CLAUDE.md và `research/log.md` trước. Rồi sổ đăng ký máy đọc được, hàng rào ngày, khoá mở một lần, chấm theo luật ĐẠT ở §4, thuế theo giá, lịch nghỉ 2018–2024, chênh roll. Test trên dữ liệu giả, chưa chạy ý nào | **Đã xây 23/12/2026** (hướng dẫn: `docs/phong_thi.md`) |
 | 2 | **Sân tập:** khuôn vào/ra chung, chạy hàng loạt, tự loại các cửa sổ để dành, ghi mọi lần thử vào file riêng (không ghi vào `research/log.md`, vì bộ đếm `n_trials` đếm dòng ở đó). Chạy thử máy bằng tín hiệu ngẫu nhiên | **Đã xây 24/12/2026** (hướng dẫn: `docs/san_tap.md`); còn chờ bạn duyệt khuôn |
-| 3 | Vòng tháng: AI đề xuất, bạn duyệt, máy chấm, một tin Telegram | Sau bước 2 |
-| 4 | Chạy thử trên phiên mới, mỗi tuần một lần sau khi lưu nến SSI thứ Bảy | Khi có ý đầu tiên ĐẠT |
+| 3 | Vòng tháng: AI đề xuất, bạn duyệt, máy chấm, một tin Telegram | **Đã xây 24/12/2026** (hướng dẫn: `docs/vong_thang.md`); vòng đầu tiên chờ bước 0 và lời duyệt khuôn |
+| 4 | Chạy thử trên phiên mới, mỗi tuần một lần sau khi lưu nến SSI thứ Bảy | **Đã xây 24/12/2026** (`docs/chay_thu.md`); bắt đầu chạy khi có ý đầu tiên ĐẠT |
 | 5 | CUSUM, trần sụt giảm qua nhiều ngày. Đây là luật rủi ro mới, cần thêm vào CLAUDE.md §5 và sẽ hỏi bạn lúc đó | Trước khi paper |
 
 - **Test bắt buộc của bước 1:** hai máy cùng mở một ý thì đúng một máy được chấm; đẩy tag lỗi thì không đọc nến; đổi tên, đổi tham số, ý thứ 25 hay cây git bẩn

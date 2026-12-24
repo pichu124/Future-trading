@@ -228,6 +228,38 @@ class TestFalseAlarm:
     def test_cut_losses_and_long_wins_are_fine(self):
         assert R.false_alarm(_shape(15, 3), 0.56, sets=60_000) < 0.7
 
+    def test_the_forward_run_is_much_easier_to_fool_with_rare_big_losses(self):
+        """Ý bỏ qua phòng thi: ba lần nhìn sau 120 / 240 / 480 phiên, lần đầu thường chưa gặp lần thua to nào. Chốt lời bằng nửa stop thì phòng thi
+        còn chịu được, bước chạy thử thì không."""
+        x = _shape(1, 2, n=4_000)
+        assert R.false_alarm(x, 0.5, sets=60_000) < 1.5 < R.false_alarm(x, 0.5, new=True, sets=60_000)
+        assert R.false_alarm(_shape(0.7, 14, n=4_000), 0.28, new=True, sets=20_000) > 50
+
+    def test_the_shape_of_the_common_template_is_fine_in_both(self):
+        """Khuôn chung: stop 0,4 ADR, ra theo giờ, không chốt lời."""
+        path = np.cumsum(np.random.default_rng(4).standard_normal((4_000, 90)) / 1.6 / np.sqrt(240), axis=1)
+        hit = path <= -0.4
+        x = np.where(hit.any(axis=1), -0.4, path[:, -1])
+        assert R.false_alarm(x, 0.5, sets=60_000) < 1 and R.false_alarm(x, 0.5, new=True, sets=60_000) < 1
+
+    def test_the_forward_rate_is_the_rate_of_three_real_looks(self):
+        """So với việc chấm thật từng bộ giả: lật dấu ở ba mốc, vượt α/39/3 ở mốc nào cũng tính."""
+        x, share, sets = _shape(1, 5, n=4_000), 0.5, 3_000
+        rng, hits = np.random.default_rng(6), 0
+        v = x - x.mean()
+        for _ in range(sets):
+            y = v[rng.integers(0, len(v), size=round(480 * share))]
+            hits += any(R.flip_pvalue(y[:round(n * share)], 1, 20_000) < R.RULES.idea_alpha / 3 for n in R.RULES.looks)
+        real = hits / sets / R.RULES.idea_alpha
+        assert R.false_alarm(x, share, new=True, sets=100_000) == pytest.approx(real, rel=0.4) and real > 4
+
+    def test_each_forward_look_gets_a_third_of_the_level_and_nothing_else_is_asked(self):
+        """Mỗi lần nhìn 0,1/39/3; điều kiện «tổng lãi từ 2022 dương» là của phòng thi. Lần nhìn đầu sau có mười phiên thì tổng lúc đó âm hay dương gần
+        như ngẫu nhiên: đòi nó dương là mất một phần ba số lần lọt."""
+        x = np.random.default_rng(2).standard_normal(4_000)
+        assert 0.7 < R.false_alarm(x, 1.0, new=True) < 1.05
+        assert 0.4 < R.false_alarm(x, 1.0, replace(R.RULES, looks=(10, 440, 480)), new=True) < 0.6
+
     def test_only_the_shape_counts_not_the_yard_profit_or_the_unit(self):
         x = _shape(5, 10, n=300)
         assert R.false_alarm(x, 0.8, sets=20_000) == pytest.approx(R.false_alarm(7 * x + 3, 0.8, sets=20_000))

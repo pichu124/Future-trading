@@ -27,7 +27,8 @@ from tests.test_template import IDEA as TEMPLATE_IDEA
 NOW = datetime(2027, 2, 1, 9)
 TODAY = NOW.date()
 SMALL = replace(RULES, first_day=FIRST, windows=WINDOWS, sessions=tuple(len(sessions(d, LAST)) for d in WINDOWS))
-YARD = {"days": 230, "trades": 184, "per_day": 0.8, "busy": 0.7, "net_adr": 3.2, "false_alarm": 1.1, "bars": "ab", "entries": ["2026-04-01 L"]}
+YARD = {"days": 230, "trades": 184, "per_day": 0.8, "busy": 0.7, "net_adr": 3.2, "false_alarm": 1.1, "false_alarm_new": 1.1, "bars": "ab",
+        "entries": ["2026-04-01 L"]}
 TEXT = {"title": "Ý mẫu", "kind": "mẫu", "reason": "để test", "source": "không có", "vn_data": "no", "since_2023": "no"}
 NOTE = {"python": R.PYTHON, "frame": 600}
 LOG = "# Nhật ký\n\n| Ngày | Chiến lược |\n|---|---|\n" + "".join(f"| 2026-11-{i + 1:02d} | cũ |\n" for i in range(RULES.old_trials))
@@ -426,7 +427,7 @@ class TestANumberIsUsedOnce:
         (done.place.root / registry.IDEAS / "001.json").unlink()
         commit(done.place.root)
         assert TestCommandLine().go(done, "list") == 0
-        assert re.search(rf"001  {DAT}", capfd.readouterr().out)
+        assert re.search(rf"^001  Ý mẫu \(nhánh main\): {DAT}$", capfd.readouterr().out, re.M)
 
     def test_a_tag_made_by_hand_stops_everything_and_is_named(self, w, capfd):
         git(w.bare, "tag", "exam/006", "main")
@@ -1053,7 +1054,9 @@ class TestCommandLine:
         commit(w.place.root)
         assert self.go(w, "register", "006", "--strategy", "strategy.y_moi:FirstHour", *asked()) == 1
         assert "002.json" in capfd.readouterr().err
-        assert self.go(w, "list") == 1 and "002.json" in capfd.readouterr().err
+        assert self.go(w, "list") == 1
+        text = capfd.readouterr().out
+        assert "002.json" in text and re.search("001.*đã duyệt", text)                     # các ý lành vẫn hiện ra
 
     def test_a_strategy_file_of_another_idea_that_does_not_parse(self, w, monkeypatch, capfd):
         """AI commit bản sửa dở của ý 002 rồi đăng ký ý 006: không phải lỗi của ý 006, mà ý 002 thì tự nó bị chặn."""
@@ -1173,12 +1176,7 @@ class TestCommandLine:
         assert x["alike"]["002"] == 1.0 and any(re.search(r"100 ?%.*ý 002", ln) for ln in told)
         assert x["ruler"] == ["config/settings.yaml: risk.max_consecutive_losses 2 → 3"] and any("max_consecutive_losses 2 → 3" in ln for ln in told)
 
-    @pytest.mark.parametrize("question", ["vn_data", "since_2023"])
-    def test_an_idea_for_the_forward_step_is_turned_away_before_the_slow_yard_run(self, w, monkeypatch, capfd, question):
+    def test_the_two_questions_have_no_default_answer(self, w, monkeypatch, capfd):
         monkeypatch.setattr(R, "measure", lambda *a, **k: pytest.fail("đã chạy sân tập"))
-        args = asked(**{question: "yes"})
-        assert self.go(w, "register", "006", "--strategy", "strategy.y_moi:FirstHour", *args) == 1
-        err = capfd.readouterr().err
-        assert "phiên mới" in err and "một dòng lần thử" in err      # vẫn trừ vào quỹ, mà máy không tự ghi
-        with pytest.raises(SystemExit):                             # hai câu hỏi không có câu trả lời mặc định
-            self.go(w, "register", "006", "--strategy", "strategy.y_moi:FirstHour", *args[:-2])
+        with pytest.raises(SystemExit):
+            self.go(w, "register", "006", "--strategy", "strategy.y_moi:FirstHour", *asked()[:-2])

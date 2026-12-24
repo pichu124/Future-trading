@@ -182,9 +182,11 @@ def table(todo: Sequence[Try], got: Mapping[str, Mapping], min_per_day: float, k
         if "refused" in r:
             out.append(f"{stem:<{wide}} {r['refused']}")
             continue
-        bad, like = registry.yard_problems(r, min_per_day), known.get(x.note["rule"])
+        bad, like, good = registry.yard_problems(r, min_per_day), known.get(x.note["rule"]), "đủ điều kiện đăng ký"
+        if registry.yard_problems(r, min_per_day, "không thi"):    # báo động giả ở ba lần nhìn của bước chạy thử, ý không thi mới bị đo theo số này
+            good += f" để thi (ý không vào phòng thi thì chưa: báo động giả ở bước chạy thử {r['false_alarm_new']:.2f}, quá {registry.MAX_FALSE_ALARM:g})"
         out.append(f"{stem:<{wide}} {r['per_day']:>10.2f}  {r['busy']:>13.0%}  {r['net_adr']:>+14.1f}  {r['false_alarm']:>12.2f}  "
-                   + ("; ".join(bad) or "đủ điều kiện đăng ký" + (f", nhưng cùng một luật với ý {like} trong sổ" if like else "")))
+                   + ("; ".join(bad) or good + (f", nhưng cùng một luật với ý {like} trong sổ" if like else "")))
     return out
 
 

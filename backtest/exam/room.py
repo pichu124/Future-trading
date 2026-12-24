@@ -75,6 +75,7 @@ class Played:
     signal_times: list[datetime]                            # lúc ý ra tín hiệu (khác HOLD)
     refused: list[Rejected]                                 # lệnh bị risk_manager từ chối
     history_days: int                                       # số phiên lịch sử ý cần
+    skipped: tuple[date, ...] = ()                          # phiên mà ý chưa được hỏi vì chưa đủ lịch sử
 
     def fingerprint(self) -> str:
         rows = [(t.symbol, t.side, t.qty, t.entry_ts, t.entry_price, t.exit_ts, t.exit_price) for t in self.trades]
@@ -90,13 +91,13 @@ def play(start: Start, bars: Sequence[Bar], settings: Settings, cal: TradingCale
     with start() as strategy:
         res = BacktestEngine(settings, strategy, calendar=cal, daily_loss_points=day_loss,
                              stop_depth=float(settings.require("exam.stop_fill"))).run_bars(bars)
-        needs = history_days(strategy)
+        needs, skipped = history_days(strategy), tuple(getattr(strategy, "skipped", ()))
     overnight = [t.entry_ts.date() for t in res.trades if t.entry_ts.date() != t.exit_ts.date()]
     overnight += [t.entry_ts.date() for t in res.open_trades]
     if overnight:
         raise BarsError(f"{overnight[0]}: nến đứt trước giờ đóng vị thế, không chấm được")
     return Played(res.trades, [d for d, x in adr.items() if x is not None], day_scores(res.trades, adr, rules),
-                  [ts for ts, s in res.signals if s.action is not SignalAction.HOLD], res.rejections, needs)
+                  [ts for ts, s in res.signals if s.action is not SignalAction.HOLD], res.rejections, needs, skipped)
 
 
 def looks_ahead(make: Callable[[Sequence[Bar]], ContextManager[Strategy]], bars: Sequence[Bar], played: Played, settings: Settings,
@@ -190,5 +191,6 @@ def yard(start: Start, store: Path, settings: Settings, cal: TradingCalendar,
                       "theo ADR), hoặc dựa vào ngày tháng")
     return {"days": len(days), "trades": len(entries), "per_day": round(len(entries) / len(days), 4), "busy": round(len(scores) / len(days), 4),
             "net_adr": round(sum(scores.values()), 4),
-            "false_alarm": round(false_alarm(list(scores.values()), len(scores) / len(days), rules), 4),
+            **{k: round(false_alarm(list(scores.values()), len(scores) / len(days), rules, new), 4)
+               for k, new in (("false_alarm", False), ("false_alarm_new", True))},
             "bars": seen.hexdigest()[:16], "entries": entries}

@@ -1,4 +1,5 @@
 """Kho nến của phòng thi: đổi mã F1M/F2M, ADR10 từng ngày, bản kê hash. Chỉ nến giả."""
+import io
 import os
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
@@ -176,6 +177,39 @@ class TestAdr:
         got = B.load(store, EXPIRY, EXPIRY, CAL, purpose="exam")
         f1 = [b for b in got if b.symbol == "VN30F2112"]
         assert B.day_ranges(got, CAL) == {EXPIRY: pytest.approx(max(b.high for b in f1) - min(b.low for b in f1))}
+
+
+class TestArchived:
+    """Một file nến của kho SSI. Bản đầu tiên là bản duy nhất được đọc, nên phải biết ngay là dùng được hay không."""
+    DAY = date(2027, 4, 26)
+
+    def table(self):
+        at = [datetime.combine(self.DAY, time(9)) + timedelta(minutes=i) for i in range(3)]
+        return pd.DataFrame({"symbol": "VN30F2705", "start": at, "open": 10.0, "high": 12.0, "low": 9.0, "close": 11.0, "volume": 5, "interval_s": 60,
+                             "volume_reliable": False, "source": "ssi"})
+
+    def read(self, df):
+        out = io.BytesIO()
+        df.to_parquet(out)
+        return B.archived(out.getvalue(), "VN30F2705", self.DAY)
+
+    def test_a_good_file(self):
+        got = self.read(self.table())
+        assert [(b.symbol, b.start, b.open, b.high, b.low, b.close, b.volume, b.interval_s) for b in got] == [
+            ("VN30F2705", datetime(2027, 4, 26, 9, i), 10.0, 12.0, 9.0, 11.0, 0, 60) for i in range(3)]
+
+    @pytest.mark.parametrize("change", [
+        {"symbol": ["VN30F2705", "VN30F2705", "VN30F2706"]}, {"interval_s": [60, 60, 300]}, {"interval_s": 300},
+        {"start": [datetime(2027, 4, 26, 9), datetime(2027, 4, 26, 9, 1), datetime(2027, 4, 27, 9, 2)]},
+        {"start": [datetime(2027, 4, 26, 9), datetime(2027, 4, 26, 9, 1), datetime(2027, 4, 26, 9, 1)]},
+        {"high": 10.5}, {"low": 10.5}, {"open": 0.0, "low": 0.0}, {"close": [11.0, 11.0, float("nan")]},
+    ])
+    def test_a_file_with_anything_strange_is_not_used(self, change):
+        assert self.read(self.table().assign(**change)) is None
+
+    def test_an_empty_or_torn_file_is_not_used(self):
+        assert self.read(self.table().head(0)) is None and self.read(self.table().drop(columns="low")) is None
+        assert B.archived(b"PAR1", "VN30F2705", self.DAY) is None and B.archived(b"", "VN30F2705", self.DAY) is None
 
 
 class TestManifest:

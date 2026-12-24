@@ -1336,3 +1336,30 @@ Khác:
 - #15 đã đóng, hàng rào ngày không có mục đích cho nó ⇒ không chạy lại được trên nhánh này.
 - **Chưa quyết, hỏi người dùng khi tới lúc:** (a) chấm nhận định sáng (đăng ký 16/11/2026, phiên thứ 60 khoảng 22/02/2027) cần nhãn của các phiên trong khoảng
   15/10/2026 → 31/03/2027, mà luật trên chỉ cho #12, P1 và kiểm toán chi phí đọc; (b) ý ĐẠT trước 31/03/2027 có được chạy thử trên các phiên đó không.
+
+**Làm rõ khi viết bước chạy thử trên phiên mới** (24/12/2026, trước ý đầu tiên; không đổi con số nào đã duyệt, không phải lần thử, `n_trials` giữ 15). Code:
+`backtest/exam/forward.py`, `backtest/exam/ledger.py`; hướng dẫn: `docs/chay_thu.md`.
+
+- **Hai loại ý bỏ qua phòng thi** nay đăng ký được: câu "“có” ⇒ máy từ chối đăng ký" ở phần trên hết hiệu lực. Ý loại này vẫn đo ở sân tập, vẫn cần người dùng duyệt, vẫn thêm
+  một dòng lần thử và trừ một lượt trong quỹ; khác ở chỗ `run` từ chối nó và nó đi thẳng bước chạy thử.
+- **Báo động giả của ý loại này** đo bằng chính phép thử mà nó sẽ gặp (ba lần nhìn, mỗi lần 0,1/39/3), không bằng phép thử của phòng thi; ngưỡng vẫn 1,5 lần mức định. Vì sao: ba
+  lần nhìn có ít phiên hơn nên dễ bị kiểu "thắng nhỏ, hiếm khi thua to" đánh lừa hơn nhiều. Mô phỏng ý không lợi thế có lệnh ở 28–100 % số phiên: chốt lời bằng nửa stop được xác
+  nhận oan 1,9–2,7 lần mức định (phòng thi 0,9–1,3), chốt lời 0,7 / stop 14 là 20–98 lần (phòng thi 4–11), khuôn chung (có stop, ra theo giờ, không chốt lời) 0,5–0,6 lần.
+- **Đếm phiên nào:** chỉ phiên ý đã được hỏi, kể cả phiên 0 lệnh và ngày đáo hạn. Phiên thiếu nến, phiên chưa đủ lịch sử mà ý khai là cần, và phiên không tính được ADR10 (vừa
+  thiếu nến từ 4 phiên liền trở lên) thì ghi riêng, không đếm vào 120 / 240 / 480.
+- **Sổ ở đâu:** `forward/<mã>.jsonl` trên nhánh `claude/ssi-bar-archive`, cạnh kho nến; máy tự ghi thẳng lên GitHub, chỉ nối thêm. Bản nào lên đó trước là bản đúng: sửa, xoá hay
+  chèn dòng về sau thì lần chạy kế tiếp thấy, dừng ý đó và nêu cách trả bản đúng về. Dòng đầu kéo theo commit chứa code đã khoá, nên nhánh code bị xoá thì code đó vẫn còn.
+- **Bắt đầu từ đâu:** phiên giao dịch đầu tiên sau hôm ghi dòng đầu và sau phiên mới nhất đã lưu. Trước đó code đã khoá phải nằm trên GitHub (tag của phòng thi, hoặc lời duyệt với
+  ý không vào phòng thi).
+- **Có dòng đầu rồi** thì số, luật và lượt trong quỹ của ý coi như đã dùng, y như ý đã khoá để thi: không đăng ký, duyệt hay thi lại số đó hoặc luật đó được nữa. Riêng ý bỏ qua phòng
+  thi mà CODE HỎNG thì luật đó được đăng ký lại bằng số mới, mất thêm một lượt, vì chưa ai biết nó lãi hay lỗ.
+- **Các phiên 15/10/2026 → 31/03/2027:** câu (b) ngay trên đây chưa quyết, và dòng đầu đã ghi thì không dời được, nên máy không quyết thay: ý vào bước này trước ngày 31/03/2027 thì
+  máy chưa ghi gì mà bảo hỏi người dùng. Không cho, hoặc chưa trả lời ⇒ đếm từ 01/04/2027, các phiên kia cũng không dùng để nạp lịch sử, nên mươi phiên đầu ghi "chưa đủ lịch sử".
+- **Nến** là bản đầu tiên của mỗi file được lưu sau khi phiên đó xong (từ 15:00) ở nhánh `claude/ssi-bar-archive`. Phiên mà hợp đồng đang giao dịch hoặc hợp đồng tháng gần nhất thiếu
+  file, đứt nến trước 14:25, hay có lỗ từ 60 phút giao dịch ⇒ "thiếu dữ liệu".
+- **Mỗi lần nhìn** tính p trên mọi NGÀY có lệnh từ phiên đầu tới lần nhìn đó, cùng phép lật dấu như phòng thi (các ngày dính nhau thì thêm lật khối 5 ngày). Đạt một lần là
+  XÁC NHẬN và đóng sổ; hết ba lần không đạt là KHÔNG XÁC NHẬN. Hai điều kiện thêm của phòng thi (tổng từ 2022 dương, 28 % số phiên có lệnh) không áp dụng ở đây.
+- **Luật nào:** α, ba mốc nhìn, máy chấm, phí và cấu hình đều theo commit đã khoá, kể cả khi bản mới nhất đã đổi. Chỉ lịch nghỉ lấy bản mới nhất, và chỉ cho các phiên chưa ghi:
+  phiên đã ghi thì chính sổ nói ngày nào là phiên. Năm nào chưa khai đủ ngày nghỉ (dưới 9 ngày thường) thì chưa ghi dòng nào của năm đó.
+- **Code của ý báo lỗi khi gặp giá thật** ⇒ đóng sổ ("CODE HỎNG"), không sửa rồi chạy tiếp.
+- **Được nói gì:** ở ba lần nhìn thì in và lưu p, tổng lãi ròng và số lệnh. Giữa các lần đó chỉ có số phiên, số lệnh và lỗi dữ liệu; tiến trình chấm cũng không đưa lãi lỗ ra ngoài.

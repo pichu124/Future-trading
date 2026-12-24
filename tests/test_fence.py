@@ -50,6 +50,13 @@ class TestWhoMayRead:
             with pytest.raises(F.SealedDates):
                 F.check([date(2027, 4, 1)], purpose)
 
+    def test_the_forward_run_reads_new_sessions_only(self):
+        """15/10/2026 → 31/03/2027 chỉ cho #12, P1 và kiểm toán chi phí; người dùng chưa quyết ý ĐẠT có được chạy thử trên đó không."""
+        F.check([date(2027, 4, 1)], "forward")
+        for day in (EXAM, YARD_1[0], OOS_A[0], YARD_2[1], RESERVED[0], RESERVED[1]):
+            with pytest.raises(F.SealedDates):
+                F.check([day], "forward")
+
     @pytest.mark.parametrize("purpose", ["#12", "P1", "cost"])
     def test_registered_uses_read_the_reserved_window_and_the_yard_before_it(self, purpose):
         F.check([YARD_2[1], RESERVED[0], RESERVED[1]], purpose)

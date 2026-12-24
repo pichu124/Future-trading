@@ -12,7 +12,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        part: ["test_exam_run", "test_exam and not test_exam_run", "not test_exam"]      # phòng thi chiếm phần lớn thời gian, nhất là trên Windows
+        part:                          # phòng thi chiếm phần lớn thời gian; Windows chậm gấp 4-6 lần nên phải chia nhỏ
+          - test_exam_run
+          - test_exam_forward and (TestMissingBars or TestNobodyRewritesTheLedger or TestEveryWeek or TestTheLooks)
+          - test_exam_forward and not (TestMissingBars or TestNobodyRewritesTheLedger or TestEveryWeek or TestTheLooks)
+          - test_exam_room or test_exam_practice or test_exam_month
+          - test_exam and not (test_exam_run or test_exam_forward or test_exam_room or test_exam_practice or test_exam_month)
+          - not test_exam
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

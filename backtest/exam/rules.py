@@ -37,6 +37,7 @@ class Rules:
     flips: int = 2_000_000                    # luật: ≥ 200.000; nhiều hơn để seed không đổi kết quả sát ngưỡng
     seed: int = 20261223
     block: int = 5
+    looks: tuple[int, ...] = (120, 240, 480)  # chạy thử trên phiên mới: nhìn lãi lỗ sau từng này phiên ĐÃ CHƠI, chia đều α cho các lần
 
     @property
     def idea_alpha(self) -> float:
@@ -138,28 +139,29 @@ def _fast_pvalue(total: np.ndarray, sq: np.ndarray, fourth: np.ndarray) -> np.nd
     return out
 
 
-def false_alarm(x: Sequence[float], share: float, rules: Rules = RULES, sets: int = 200_000, seed: int = 42,
+def false_alarm(x: Sequence[float], share: float, rules: Rules = RULES, new: bool = False, sets: int = 200_000, seed: int = 42,
                 chunk: int = 4_000) -> float:
     """Ý KHÔNG có lợi thế nhưng lãi lỗ có kiểu như `x` lọt luật ĐẠT gấp mấy lần mức định α. Không đo được ⇒ inf.
 
     `x`: điểm từng ngày có lệnh ở sân tập; `share`: tỉ lệ phiên có lệnh. Mỗi bộ giả bốc lại các ngày của `x` đã trừ trung bình,
     đủ số ngày của hai cửa sổ thi. Cùng ý với `backtest.power.simulated_power` lợi thế 0 mà luật nêu; hàm đó chỉ lặp 400 lần nên
-    không đo được mức 0,26 %.
+    không đo được mức 0,26 %. `new`: đo cho ý bỏ qua phòng thi, tức xác suất được xác nhận oan ở một trong ba lần nhìn của bước chạy thử.
     """
     v = np.asarray(x, dtype=float)
     if len(v) < 3 or not np.isfinite(v).all() or v.std() == 0:
         return math.inf
     v = ((v - v.mean()) / v.std()).astype(np.float32)
-    ends = [round(n * share) for n in rules.sessions] + [0]
+    spans = sorted(rules.looks if new else rules.sessions)       # cửa sổ thi: đoạn gần nhất trước, rồi nối thêm các ngày cũ hơn
+    ends = [0] + [round(n * share) for n in spans]
     rng, hits = np.random.default_rng(seed), 0
     for done in range(0, sets, chunk):
-        sums, passed = np.zeros((3, min(chunk, sets - done))), False
-        for k in reversed(range(len(rules.sessions))):    # cửa sổ ngắn (gần nhất) trước, rồi nối thêm các ngày cũ hơn
-            y = v[rng.integers(0, len(v), size=(sums.shape[1], ends[k] - ends[k + 1]))]
+        sums, passed, may = np.zeros((3, min(chunk, sets - done))), False, True
+        for k, n in enumerate(ends[1:]):
+            y = v[rng.integers(0, len(v), size=(sums.shape[1], n - ends[k]))]
             sq = y * y
             sums += [part.sum(axis=1, dtype=float) for part in (y, sq, sq * sq)]
-            if k == len(rules.sessions) - 1:
-                recent_ok = sums[0] > 0
-            passed = passed | (_fast_pvalue(*sums) < rules.window_alpha)
-        hits += int(np.count_nonzero(passed & recent_ok))
+            if k == 0 and not new:
+                may = sums[0] > 0                         # điều kiện (2): tổng từ 2022 dương
+            passed = passed | (_fast_pvalue(*sums) < rules.idea_alpha / len(spans))
+        hits += int(np.count_nonzero(passed & may))
     return hits / sets / rules.idea_alpha

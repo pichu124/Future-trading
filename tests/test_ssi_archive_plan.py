@@ -29,3 +29,14 @@ def test_cli_prints_one_call_per_line(capsys, cal, monkeypatch):
     assert main(["--to", "2026-11-13"]) == 0
     assert capsys.readouterr().out.splitlines() == ["VN30 1w 13/11/2026", "41I1GB000 1w 13/11/2026",
                                                     "41I1GC000 1w 13/11/2026"]
+
+
+def test_a_year_whose_code_is_not_verified_is_pointed_out(capsys, cal, monkeypatch):
+    """Chữ cái của năm 2028 mới là suy đoán. SSI trả về rỗng cho mã đó thì phải nghi mã sai trước khi ghi là thiếu nến."""
+    from scripts import ssi_archive_plan as mod
+    monkeypatch.setattr(mod.TradingCalendar, "default", classmethod(lambda cls: cal))
+    assert main(["--to", "2027-11-12"]) == 0
+    assert capsys.readouterr().err == ""
+    assert main(["--to", "2027-11-26"]) == 0
+    out, err = capsys.readouterr()
+    assert len(out.splitlines()) == 3 and out.splitlines()[-1].split()[0] in err and "VN30F2801" in err and "chưa xác minh" in err

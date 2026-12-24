@@ -17,10 +17,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core import contracts  # noqa: E402
-from core.calendar import TradingCalendar  # noqa: E402
+from core.calendar import MIN_HOLIDAYS, TradingCalendar  # noqa: E402
 from core.settings import load_holidays  # noqa: E402
-
-MIN_HOLIDAYS = 9   # Tết DL + ~5 ngày Tết + Giỗ Tổ + 30/4 + 1/5 + 2/9 (+ bù) — dưới mức này gần như chắc thiếu
 
 
 def check_year(year: int, holidays: dict[date, str]) -> list[str]:

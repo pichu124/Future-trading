@@ -102,7 +102,7 @@ nữa. Đo xong thì mỗi ý một dòng:
 | lệnh/phiên | số lệnh trung bình một phiên | ít nhất 0,56; là 0,87 nếu kiểm toán chi phí ra `assumed` |
 | phiên có lệnh | phần trăm số phiên có lệnh | ít nhất 28 %; nên từ 35 % vì kỳ thi cũng đòi 28 % |
 | lãi ròng (ADR) | tổng lãi lỗ sau phí, tính bằng số lần ADR10 | dương |
-| báo động giả | kiểu lãi lỗ của ý làm phép chấm dễ dãi hơn mấy lần | không quá 1,5 |
+| báo động giả | kiểu lãi lỗ của ý làm phép chấm dễ dãi hơn mấy lần | không quá 1,5; ý không vào phòng thi thì đo theo ba lần nhìn của bước chạy thử, dòng của ý nói riêng khi vướng số đó |
 
 Bảng xếp theo thứ tự đưa vào, không xếp theo lãi. Xong thì commit sổ `yard_log.jsonl` rồi đẩy lên, kể cả khi ý nào cũng hỏng: mỗi lần đo, máy tự gom vào sổ các dòng nằm ở
 mọi nhánh khác mà nó thấy, nên nhánh không gộp thì số lần thử vẫn đủ, miễn là đã đẩy lên GitHub.

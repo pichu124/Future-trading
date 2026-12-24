@@ -32,6 +32,7 @@ READERS: dict[str, frozenset[str]] = {
     "#12": frozenset({YARD, RESERVED}),        # sân tập chỉ để làm lịch sử ADR10 trước 15/10/2026
     "P1": frozenset({YARD, RESERVED}),
     "cost": frozenset({YARD, RESERVED, NEW}),  # chi phí khớp, không đo lãi lỗ
+    "forward": frozenset({NEW}),               # chạy thử ý đã ĐẠT. RESERVED: người dùng chưa quyết (research/log.md 23/12/2026)
     "ops": frozenset({EXAM, YARD, OOS_A, RESERVED, NEW}),   # chạy bot, tải và kiểm file — không phải nghiên cứu
 }
 

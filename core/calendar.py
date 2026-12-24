@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Iterable
 
+MIN_HOLIDAYS = 9   # Tết DL + ~5 ngày Tết + Giỗ Tổ + 30/4 + 1/5 + 2/9 (+ bù): dưới mức này gần như chắc còn thiếu
+
 
 @dataclass(frozen=True)
 class TradingCalendar:
@@ -22,6 +24,10 @@ class TradingCalendar:
     def default(cls) -> "TradingCalendar":
         from core.settings import load_holidays
         return cls(frozenset(load_holidays()))
+
+    def known(self, year: int) -> bool:
+        """Lịch nghỉ của năm này trông đã khai đủ chưa (năm sau thì thường tới cuối năm trước sở mới công bố)."""
+        return sum(d.year == year and d.weekday() < 5 for d in self.holidays) >= MIN_HOLIDAYS
 
     def is_trading_day(self, d: date) -> bool:
         return d.weekday() < 5 and d not in self.holidays

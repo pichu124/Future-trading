@@ -20,7 +20,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Mapping, Optional
 
-from backtest.exam import bars, lock, registry, room
+from backtest.exam import bars, ledger, lock, registry, room
 from backtest.exam.child import BAD_BARS, BROKEN, FAILED, PASSED
 from backtest.exam.idea_process import KEPT_ENV
 from backtest.exam.registry import NotAllowed
@@ -56,10 +56,18 @@ def _text(place: lock.Place, *args: str) -> str:
 
 
 def branches(place: lock.Place) -> dict[str, str]:
-    """{nhánh đang có trên GitHub: ref vừa tải về}. `--prune`: máy này còn nhớ nhánh đã xoá thì nhánh mới trùng một phần tên không tải về được."""
-    lock.must(place, "fetch", "-q", "--prune", "--no-tags", place.remote, f"+refs/heads/*:refs/remotes/{place.remote}/*", timeout=600)
+    """{nhánh đang có trên GitHub: ref vừa tải về}. `--prune`: máy này còn nhớ nhánh đã xoá thì nhánh mới trùng một phần tên không tải về được.
+    Bản chép cụt (phiên cloud chỉ tải vài chục commit) thì tải nốt lịch sử: bản đầu tiên của sổ và của file nến nằm ở đó."""
+    whole = ["--unshallow"] * (_text(place, "rev-parse", "--is-shallow-repository") == "true")
+    lock.must(place, "fetch", "-q", "--prune", "--no-tags", *whole, place.remote, f"+refs/heads/*:refs/remotes/{place.remote}/*", timeout=600)
     names = [ln.split("\trefs/heads/", 1)[1] for ln in _text(place, "ls-remote", "--heads", place.remote).splitlines()]
     return {n: f"refs/remotes/{place.remote}/{n}" for n in names}
+
+
+def registered(place: lock.Place, there: Mapping[str, str]) -> set[str]:
+    """Các số có hồ sơ, ở đây hay ở bất kỳ nhánh nào trên GitHub."""
+    found = {Path(n).stem for ref in there.values() for n in registry.names(place.root, ref, registry.IDEAS)}
+    return {i for i in found | {f.stem for f in (place.root / registry.IDEAS).glob("0??.json")} if lock.valid_id(i)}
 
 
 def versions(place: lock.Place, there: Mapping[str, str], idea: str) -> tuple[dict[str, dict], dict[str, dict]]:
@@ -124,14 +132,18 @@ def preflight(place: lock.Place, idea: str, store: Path, today: date) -> tuple[s
             f"đang không đứng ở nhánh nào, nên git switch -c thi-{idea} rồi git push -u {place.remote} thi-{idea}"))
     if x["min_per_day"] != room.min_per_day(load_settings(root / "config" / "settings.yaml")):
         bad.append("số lệnh/phiên tối thiểu trong hồ sơ khác luật")
-    want, locks, words = registry.bars_manifest(root), lock.locked(place), lock.results(place)
+    want, locks, words, books = registry.bars_manifest(root), lock.locked(place), lock.results(place), ledger.books(place, there)
+    if idea in books:
+        bad.append(f"số {idea} đã có sổ chạy thử trên phiên mới: ý khác thì đăng ký bằng số chưa dùng")
     bad += [f"bản kê nến: {p}" for p in bars.too_short(want, RULES, TradingCalendar.default())]
     if gone := bars.absent(store, want):
         bad.append(f"kho nến {store} thiếu {len(gone)} file: {', '.join(gone[:5])}")
     elif read_json(place.state / bars.CHECKED, {}).get("stamp") != bars.stamp(store, want):
         bad.append(f"kho nến {store} chưa đối chiếu với bản kê trên máy này, hoặc đã đổi từ lần đối chiếu trước: chạy "
                    "python -m backtest.exam bars check rồi gõ lại")
-    bad += registry.conflicts(root, x["strategy"], locks, words) + registry.entangled(root, idea, x["strategy"], locks, words)
+    begun, told = ledger.taken(books)
+    everyone = {**begun, **locks}, {**told, **words}
+    bad += registry.conflicts(root, x["strategy"], *everyone) + registry.entangled(root, idea, x["strategy"], *everyone)
     if registry.time_is_up(locks, words, today):
         bad.append(registry.OVER)
     if bad:
@@ -144,14 +156,10 @@ def export(place: lock.Place, commit: str, dest: Path) -> None:
     rows = [row.split("\t", 1) for row in
             lock.must(place, "ls-tree", "-r", "-z", commit, "--", *registry.CODE_DIRS, "research/exam").decode("utf-8").split("\0") if row]
     files = [(meta.split()[2], name) for meta, name in rows if not name.endswith(".pyc")]      # Python chạy .pyc thay mã nguồn đã duyệt
-    data, at = lock.must(place, "cat-file", "--batch", data="".join(f"{sha}\n" for sha, _ in files).encode()), 0
-    for _, name in files:
-        start = data.index(b"\n", at) + 1
-        at = start + int(data[at:start].split()[2])
+    for (_, name), data in zip(files, lock.blobs(place, [sha for sha, _ in files])):
         out = dest / name
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(data[start:at])
-        at += 1
+        out.write_bytes(data)
 
 
 def child(tree: Path, mode: str, *args, hash_seed: int = 0, timeout: Optional[float] = None,

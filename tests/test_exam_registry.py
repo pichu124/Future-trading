@@ -27,7 +27,7 @@ HELPER = "def half(x):\n    return x / 2\n"
 LOG = ("# Nhật ký\n\n| Ngày | Chiến lược | Ghi chú |\n|---|---|---|\n"
        + "".join(f"| 2026-11-{i + 1:02d} | cũ #{i + 1} | trượt |\n" for i in range(RULES.old_trials))
        + "\n## Mục sau\n\n| 2004–11/2026 | không phải lần thử |\n")
-YARD = {"days": 230, "trades": 184, "per_day": 0.8, "busy": 0.7, "net_adr": 3.2, "false_alarm": 1.1, "bars": "ab",
+YARD = {"days": 230, "trades": 184, "per_day": 0.8, "busy": 0.7, "net_adr": 3.2, "false_alarm": 1.1, "false_alarm_new": 1.1, "bars": "ab",
         "entries": [f"2026-04-{d:02d} L" for d in range(1, 11)]}
 SPEC = "strategy.first_hour:FirstHour"
 TEXT = {"title": "Đà giờ đầu", "kind": "đà trong ngày", "reason": "Lệnh tổ chức chia nhỏ cả ngày", "source": "arXiv 0000.00000",
@@ -96,13 +96,24 @@ class TestRegister:
     @pytest.mark.parametrize("question", ["vn_data", "since_2023"])
     def test_two_kinds_of_ideas_do_not_belong_in_the_exam(self, root, question):
         """Luật 2: nguồn đã dùng dữ liệu Việt Nam 2018–2025 thì phòng thi chỉ soi lại dữ liệu cũ; lý do chỉ đúng từ 2023 thì các năm
-        trước là nhiễu. Cả hai đi thẳng bước chạy thử."""
-        with pytest.raises(G.NotAllowed, match="phiên mới"):
-            _registered(root, text={**TEXT, question: "yes"})
+        trước là nhiễu. Cả hai vẫn đăng ký và trừ vào quỹ, nhưng đi thẳng bước chạy thử."""
         with pytest.raises(G.NotAllowed, match="yes hoặc no"):
             _registered(root, text={**TEXT, question: ""})
-        _registered(root)
-        assert G.load(root, "001")["answers"] == {"vn_data": "no", "since_2023": "no"}
+        _approved(root, text={**TEXT, question: "yes"})
+        assert G.skips_exam(G.load(root, "001")) == G.QUESTIONS[question] and G.trials_used(root) == 1
+        assert any("không vào phòng thi" in why for why in G.obstacles(root, "001"))
+        _approved(root, "002")
+        assert G.skips_exam(G.load(root, "002")) == "" and not any("không vào phòng thi" in why for why in G.obstacles(root, "002"))
+        assert G.load(root, "002")["answers"] == {"vn_data": "no", "since_2023": "no"}
+
+    def test_an_idea_that_skips_the_exam_is_measured_against_the_test_it_will_face(self, root):
+        """Kiểu lãi lỗ không được làm báo động giả quá 1,5 lần mức định của chính phép thử mà ý sẽ gặp."""
+        for text, bad in ((TEXT, "false_alarm"), ({**TEXT, "vn_data": "yes"}, "false_alarm_new")):
+            for value in (1.51, None):
+                with pytest.raises(G.NotAllowed, match="báo động giả"):
+                    _registered(root, text=text, yard={**YARD, bad: value})
+        _registered(root, text={**TEXT, "vn_data": "yes"}, yard={**YARD, "false_alarm": 9.0})
+        _registered(root, "002", yard={**YARD, "false_alarm_new": 9.0})
 
     @pytest.mark.parametrize("change,why", [({"net_adr": 0.0}, "sân tập"), ({"net_adr": -1.0}, "sân tập"),
                                             ({"per_day": 0.55}, "0.56"), ({"false_alarm": 1.51}, "báo động giả"),

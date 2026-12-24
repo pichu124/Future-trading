@@ -324,7 +324,7 @@ class TestYard:
         total = sum(sum(room.play(local(FirstHour), B.load(yard_store, a, b, CAL, "research"), room.exam_settings(repo_settings()), CAL,
                                   YARD_RULES).scores.values()) for a, b in YARD_PARTS)
         assert yard["net_adr"] == pytest.approx(total, abs=1e-3) and yard["net_adr"] > 0
-        assert 0 < yard["false_alarm"] < 5
+        assert 0 < yard["false_alarm"] < 5 and 0 <= yard["false_alarm_new"] < 5 and yard["false_alarm"] != yard["false_alarm_new"]
 
     def test_the_default_is_the_yard_of_the_fence(self):
         assert fence.spans(fence.YARD) == ((date(2025, 7, 22), date(2025, 12, 31)), (date(2026, 3, 25), date(2026, 10, 14)))

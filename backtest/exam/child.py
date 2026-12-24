@@ -3,16 +3,21 @@
     yard <strategy.file:Lớp> <kho nến> [quick]   đo ở sân tập: 0 và một dòng JSON, hoặc 1 và lý do; quick = bỏ hai phép soi chậm
     rehearse <mã>                        diễn tập trên kho nến GIẢ: in số lệnh và vân tay kết quả, hoặc lỗi đầy đủ
     score <mã> <kho nến> <file báo cáo>  nến thật: không in gì; chỉ kho nến hỏng hoặc máy chấm hỏng mới có một dòng, không có giá
+    forward <file việc> <thư mục báo cáo>  chạy thử trên phiên mới: một dòng JSON, lãi lỗ chỉ có ở đúng các mốc nhìn
 
 Ở đây chỉ có code của máy chấm; code của ý chạy trong một tiến trình khác (`idea_process.py`).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import sys
 import traceback
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Optional, TypeVar
 
@@ -49,27 +54,46 @@ def _grade(idea: str, store: Path, want: Optional[dict]):
     return x, played, verdict(played.scores)
 
 
-def _write_report(x: dict, played, path: Path) -> None:
-    """Báo cáo đủ mục 6 CLAUDE.md cho ý ĐẠT, để ngoài repo, chỉ người dùng mở."""
+def _page(path: Path, title: str, trades: list, notes: list[str], ours: str, split: Optional[date], n_trials: int) -> None:
+    """Báo cáo đủ mục 6 CLAUDE.md, để ngoài repo, chỉ người dùng mở. `ours`: chữ của lần chấm này, khác các chữ trong bảng ở chỗ nào."""
     from backtest.engine import BacktestResult
-    from backtest.exam.rules import RULES, window_pvalue
     from backtest.report import build_report, write_html
-    notes = ["KHÔNG dán vào phiên AI trước khi chạy thử xong (CLAUDE.md mục 6b)."]
+    notes = ["KHÔNG dán vào phiên AI trước khi chạy thử xong (CLAUDE.md mục 6b).", *notes,
+             "Các bảng dưới tính theo VNĐ từng lệnh, không chia ADR10, nên p-value khác số dùng để chấm ở trên. Dòng 'Đạt: CÓ/KHÔNG' trong "
+             f"từng bảng là phép kiểm riêng của bảng đó, {ours}"]
+    write_html(build_report(BacktestResult(trades, [], [], [], [], [], [], notes, [], {}, {}), split, n_trials, title), path)
+
+
+def _write_report(x: dict, played, path: Path) -> None:
+    from backtest.exam.rules import RULES, window_pvalue
+    notes = []
     for first, need in zip(RULES.windows, RULES.busy_days):
         scores = [s for d, s in played.scores.items() if d >= first]
         notes.append(f"Chấm từ {first:%d/%m/%Y}: {len(scores)} ngày có lệnh (cần ít nhất {need}), tổng {sum(scores):+.2f} lần ADR10, "
                      f"p = {window_pvalue(scores)} (cần < {RULES.window_alpha:.5f}).")
-    notes.append("Các bảng dưới tính theo VNĐ từng lệnh, không chia ADR10, nên p-value khác số dùng để chấm ở trên. Dòng 'Đạt: CÓ/KHÔNG' trong "
-                 "từng bảng là phép kiểm riêng của bảng đó, không phải chữ của phòng thi: ý này đã ĐẠT.")
-    trades = [t for t in played.trades if t.entry_ts.date() in played.scores]
-    result = BacktestResult(trades, [], [], [], [], [], [], notes, [], {}, {})
-    write_html(build_report(result, RULES.windows[-1], RULES.old_trials + RULES.quota, f"Phòng thi ý {x['id']}: {x['title']}"), path)
+    _page(path, f"Phòng thi ý {x['id']}: {x['title']}", [t for t in played.trades if t.entry_ts.date() in played.scores], notes,
+          "không phải chữ của phòng thi: ý này đã ĐẠT.", RULES.windows[-1], RULES.old_trials + RULES.quota)
+
+
+def _broken(e: BaseException, tell: Callable[[str], None], fake: bool = False) -> int:
+    """Kể một lỗi không phải là chữ ĐẠT hay KHÔNG, rồi trả mã thoát. Trên nến giả thì kể hết."""
+    from backtest.exam.bars import BarsError
+    from backtest.exam.idea_process import IdeaDied, IdeaFault, NotStarted
+    if isinstance(e, (BarsError, NotStarted)) or fake and isinstance(e, IdeaFault):      # NotStarted: chưa nến nào được gửi cho ý
+        tell(str(e))
+    elif isinstance(e, IdeaDied):
+        tell("tiến trình của ý chết ở hai chỗ khác nhau trong hai lượt chơi: máy thiếu bộ nhớ, hoặc code của ý lúc chạy được lúc không (đọc lại "
+             "nó trước khi đăng ký lại)")
+    else:
+        ours = [f for f in traceback.extract_tb(e.__traceback__) if Path(f.filename).is_relative_to(ROOT)]
+        where = f"{Path(ours[-1].filename).relative_to(ROOT).as_posix()}:{ours[-1].lineno}" if ours else "child.py"
+        tell(traceback.format_exc() if fake else f"máy chấm hỏng: {type(e).__name__} ở {where}")
+    return BAD_BARS if isinstance(e, BarsError) else BROKEN
 
 
 def grade(idea: str, store: Path, want: Optional[dict], report: Path, fake: bool, tell: Callable[[str], None]) -> int:
     """Diễn tập (`fake`) và chấm thật chạy CHUNG hàm này: hỏng ở đâu thì hỏng lúc diễn tập, trước khi khoá."""
-    from backtest.exam.bars import BarsError
-    from backtest.exam.idea_process import IdeaDied, IdeaFault, NotStarted
+    from backtest.exam.idea_process import IdeaDied, IdeaFault
     from backtest.exam.rules import DAT
     try:
         x, played, word = _grade(idea, store, want)
@@ -78,26 +102,72 @@ def grade(idea: str, store: Path, want: Optional[dict], report: Path, fake: bool
         if fake:
             tell(json.dumps({"trades": len(played.trades), "fingerprint": played.fingerprint()}))
         return PASSED if word == DAT else FAILED
-    except BarsError as e:
-        tell(str(e))
-        return BAD_BARS
-    except NotStarted as e:                                # chưa nến nào được gửi cho ý ⇒ kể hết được
-        tell(str(e))
-        return BROKEN
-    except IdeaDied as e:
-        tell(str(e) if fake else "tiến trình của ý chết ở hai chỗ khác nhau trong hai lượt chơi: máy thiếu bộ nhớ, hoặc code của ý lúc "
-                                 "chạy được lúc không (đọc lại nó trước khi đăng ký lại)")
-        return BROKEN
-    except IdeaFault as e:                                 # code của ý hỏng trên nến thật: ý trượt, không được sửa rồi thi lại
-        if not fake:
-            return FAILED
-        tell(str(e))
-        return BROKEN
     except BaseException as e:
-        ours = [f for f in traceback.extract_tb(e.__traceback__) if Path(f.filename).is_relative_to(ROOT)]
-        where = f"{Path(ours[-1].filename).relative_to(ROOT).as_posix()}:{ours[-1].lineno}" if ours else "child.py"
-        tell(traceback.format_exc() if fake else f"máy chấm hỏng: {type(e).__name__} ở {where}")
-        return BROKEN
+        if isinstance(e, IdeaFault) and not isinstance(e, IdeaDied) and not fake:
+            return FAILED                                  # code của ý hỏng trên nến thật: ý trượt, không được sửa rồi thi lại
+        return _broken(e, tell, fake)
+
+
+def _mark(trades: list) -> str:
+    """Dấu của các lệnh một phiên, để tuần sau tính lại mà so."""
+    rows = [(t.symbol, t.side, t.qty, t.entry_ts, t.entry_price, t.exit_ts, t.exit_price) for t in trades]
+    return hashlib.sha256(repr(rows).encode()).hexdigest()[:16]
+
+
+def _forward(job: dict, out: Path) -> dict:
+    """Chơi các phiên trong `job`. Code của ý hỏng ở phiên nào thì chơi lại tới hết phiên trước đó, và nói phiên hỏng."""
+    from backtest.exam import idea_process, registry, room
+    from backtest.exam.rules import RULES, window_pvalue
+    from core.calendar import TradingCalendar
+    from core.models import Bar
+    from core.settings import load_settings
+    x, first, fault = registry.load(ROOT, job["idea"]), date.fromisoformat(job["start"]), None
+    bars = [Bar(symbol, datetime.fromisoformat(at), *px, 0, 60, False) for symbol, at, *px in job["bars"]]
+    cfg, cal, opened = room.exam_settings(load_settings()), TradingCalendar.default(), []
+    rules = replace(RULES, windows=(first,) * len(RULES.windows), last_day=bars[-1].start.date() if bars else first)
+
+    @contextmanager
+    def start():
+        with idea_process.start(ROOT, x["strategy"]) as remote:
+            opened[:] = [remote]
+            yield remote
+    while True:
+        try:
+            played = _twice(lambda: room.play(start, bars, cfg, cal, rules))
+            break
+        except idea_process.IdeaFault as e:
+            if isinstance(e, idea_process.IdeaDied):
+                raise
+            fault = opened[0].today
+            bars = [b for b in bars if b.start.date() < fault]
+    trades: dict[date, list] = {}
+    for t in played.trades:
+        trades.setdefault(t.entry_ts.date(), []).append(t)
+    ready = [d for d in played.days if d >= first and d not in played.skipped]
+    seen = []
+    alone = registry.skips_exam(x)                         # không qua phòng thi ⇒ chưa chịu phép chia cho 39 lần thử
+    alpha = (rules.idea_alpha if alone else rules.alpha) / len(rules.looks)
+    for n in rules.looks:
+        if len(ready) < n:
+            break
+        part = {d: s for d, s in played.scores.items() if d <= ready[n - 1]}
+        p, net, mine = window_pvalue([*part.values()], rules), round(sum(part.values()), 4), [t for d in part for t in trades[d]]
+        seen.append({"after": n, "day": str(ready[n - 1]), "p": p, "net_adr": net, "trades": len(mine)})
+        _page(Path(out) / f"{n}.html", f"Chạy thử ý {x['id']}: {x['title']}, sau {n} phiên", mine, [
+            f"Phiên mới từ {first:%d/%m/%Y} tới {ready[n - 1]:%d/%m/%Y}: {n} phiên đã chơi, {len(part)} ngày có lệnh, tổng {net:+.2f} lần ADR10, "
+            f"p = {p} (cần < {alpha:.5f})."], "không phải chữ của lần nhìn này.", None, rules.old_trials + rules.quota if alone else 1)
+    return {"history": played.history_days, "alpha": alpha, "looks": rules.looks, "seen": seen, "fault": fault and str(fault),
+            "days": [{"day": str(d), "ready": d in ready, "trades": len(trades.get(d, [])), "hash": _mark(trades.get(d, []))}
+                     for d in sorted({b.start.date() for b in bars}) if d >= first]}
+
+
+def forward(job: str, out: str, tell: Callable[[str], None]) -> int:
+    """Chạy thử trên phiên mới (`forward.py` giao việc). Phiên này lãi hay lỗ thì chỉ ra khỏi đây ở đúng các mốc nhìn."""
+    try:
+        tell(json.dumps(_forward(json.loads(Path(job).read_text(encoding="utf-8")), Path(out))))
+        return 0
+    except BaseException as e:
+        return _broken(e, tell)
 
 
 def rehearse(idea: str, tell: Callable[[str], None]) -> int:
@@ -153,8 +223,9 @@ if __name__ == "__main__":
         else:
             _no_crash_dump()
             tell = _mute()
-            code = rehearse(*args, tell) if mode == "rehearse" else grade(args[0], Path(args[1]), None, Path(args[2]), False, tell)
+            code = (rehearse(*args, tell) if mode == "rehearse" else forward(*args, tell) if mode == "forward" else
+                    grade(args[0], Path(args[1]), None, Path(args[2]), False, tell))
     except BaseException as e:
-        tell(type(e).__name__ if mode == "score" else traceback.format_exc())
+        tell(type(e).__name__ if mode in ("score", "forward") else traceback.format_exc())
     sys.stdout.flush(), sys.stderr.flush()
     os._exit(code)                                         # bỏ atexit: mã thoát đúng là `code`
