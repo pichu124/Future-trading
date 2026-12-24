@@ -83,7 +83,9 @@ Entrade có nến 1 phút VN30F1M từ 08/2018 (`scripts/import_entrade_1m.py`).
 **Luật ĐẠT**, chốt trước ý đầu tiên. Lấy lãi ròng từng lệnh (phí theo giá lúc đó) chia cho biên độ ngày (ADR10), rồi
 
 1. vượt ngưỡng trên **một trong hai cửa sổ** khai trước, 2020 → 21/07/2025 (1.255 phiên) hoặc 2022 → 21/07/2025 (756 phiên), mỗi cửa sổ nửa mức α; **và**
-2. tổng lãi ròng từ 2022 phải dương.
+2. tổng lãi ròng từ 2022 phải dương; **và**
+3. (thêm 24/12/2026, người dùng duyệt) có lệnh ở ít nhất 28 % số phiên của cả hai cửa sổ. Không có điều này thì ý thắng nhỏ thua to mà vào lệnh thưa lọt nhờ chưa kịp
+   gặp lần thua: có lệnh ở 4 % số phiên thì 24 % số ý như vậy ĐẠT oan.
 
 2018–2019 không dùng để chấm: biên độ chỉ 8–12 điểm, phí ăn 4–6 %, quá khác hiện nay. Đoạn này chỉ để soi thêm một ý đã đạt.
 

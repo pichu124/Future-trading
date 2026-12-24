@@ -27,7 +27,7 @@ HELPER = "def half(x):\n    return x / 2\n"
 LOG = ("# Nhật ký\n\n| Ngày | Chiến lược | Ghi chú |\n|---|---|---|\n"
        + "".join(f"| 2026-11-{i + 1:02d} | cũ #{i + 1} | trượt |\n" for i in range(RULES.old_trials))
        + "\n## Mục sau\n\n| 2004–11/2026 | không phải lần thử |\n")
-YARD = {"days": 230, "trades": 184, "per_day": 0.8, "net_adr": 3.2, "false_alarm": 1.1, "bars": "ab",
+YARD = {"days": 230, "trades": 184, "per_day": 0.8, "busy": 0.7, "net_adr": 3.2, "false_alarm": 1.1, "bars": "ab",
         "entries": [f"2026-04-{d:02d} L" for d in range(1, 11)]}
 SPEC = "strategy.first_hour:FirstHour"
 TEXT = {"title": "Đà giờ đầu", "kind": "đà trong ngày", "reason": "Lệnh tổ chức chia nhỏ cả ngày", "source": "arXiv 0000.00000",
@@ -106,11 +106,16 @@ class TestRegister:
 
     @pytest.mark.parametrize("change,why", [({"net_adr": 0.0}, "sân tập"), ({"net_adr": -1.0}, "sân tập"),
                                             ({"per_day": 0.55}, "0.56"), ({"false_alarm": 1.51}, "báo động giả"),
+                                            ({"busy": 0.2799}, "28 % số phiên"), ({"busy": None}, "28 % số phiên"),
                                             ({"false_alarm": None}, "báo động giả"), ({"net_adr": float("nan")}, "sân tập")])
     def test_yard_conditions(self, root, change, why):
         with pytest.raises(G.NotAllowed, match=why):
             _registered(root, yard={**YARD, **change})
         assert not (root / G.IDEAS).exists()
+
+    def test_an_idea_right_at_the_minimum_share_of_days_may_register(self, root):
+        _registered(root, yard={**YARD, "busy": 0.28})
+        assert G.load(root, "001")["yard"]["busy"] == 0.28
 
     def test_the_stricter_frequency_applies_when_costs_are_still_assumed(self, root):
         with pytest.raises(G.NotAllowed, match="0.87"):

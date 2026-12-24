@@ -25,7 +25,7 @@ from tests.exam_tools import FIRST, IDEA, LAST, REPO, WINDOWS, edit, exam_store,
 NOW = datetime(2027, 2, 1, 9)
 TODAY = NOW.date()
 SMALL = replace(RULES, first_day=FIRST, windows=WINDOWS, sessions=tuple(len(sessions(d, LAST)) for d in WINDOWS))
-YARD = {"days": 230, "trades": 184, "per_day": 0.8, "net_adr": 3.2, "false_alarm": 1.1, "bars": "ab", "entries": ["2026-04-01 L"]}
+YARD = {"days": 230, "trades": 184, "per_day": 0.8, "busy": 0.7, "net_adr": 3.2, "false_alarm": 1.1, "bars": "ab", "entries": ["2026-04-01 L"]}
 TEXT = {"title": "Ý mẫu", "kind": "mẫu", "reason": "để test", "source": "không có", "vn_data": "no", "since_2023": "no"}
 NOTE = {"python": R.PYTHON, "frame": 600}
 LOG = "# Nhật ký\n\n| Ngày | Chiến lược |\n|---|---|\n" + "".join(f"| 2026-11-{i + 1:02d} | cũ |\n" for i in range(RULES.old_trials))

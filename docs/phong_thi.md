@@ -2,7 +2,8 @@
 
 Luật đã duyệt: CLAUDE.md mục 6b; con số đầy đủ ở `research/log.md`, mục 23/12/2026. Code: `backtest/exam/` và `backtest/fence.py`.
 
-Ý nào thi xong cũng chỉ nhận một chữ, **ĐẠT** hoặc **KHÔNG**. Nến phòng thi (Entrade 1 phút, tới hết 21/07/2025) chỉ được mở sau khi khoá của ý
+Ý nào thi xong cũng chỉ nhận một chữ, **ĐẠT** hoặc **KHÔNG**. ĐẠT cần đủ ba điều: lãi ròng khó có thể là may rủi (p < 0,00128) tính từ 2020 hoặc từ 2022, lãi
+ròng từ 2022 dương, và có lệnh ở ít nhất 28 % số phiên. Nến phòng thi (Entrade 1 phút, tới hết 21/07/2025) chỉ được mở sau khi khoá của ý
 đã nằm trên GitHub, nên không máy nào thi lại được ý đó.
 
 ## Ai làm gì
@@ -113,6 +114,7 @@ lần `register`), và nhắc lại mọi dòng "Phải nói với người duy�
 | `reason`, `source`, `answers` | vì sao ý có thể đúng, lấy từ đâu, hai câu trả lời ở trên |
 | `yard.net_adr` | **tổng** lãi ròng cả sân tập, tính bằng số lần biên độ ngày trung bình |
 | `yard.per_day` | số lệnh mỗi phiên |
+| `yard.busy` | tỉ lệ phiên có lệnh; dưới 0,28 thì máy từ chối, dưới khoảng 0,35 thì ý tốt cũng dễ KHÔNG chỉ vì thiếu ngày có lệnh |
 | `yard.false_alarm` | kiểu lãi lỗ này được ĐẠT oan nhiều gấp mấy lần mức định; máy nhận tới 1,5 |
 | `measured` | đã đo ở sân tập mấy lần, kể cả dưới số khác; càng nhiều lần thì con số trên càng ít giá trị |
 | `alike` | phần lệnh trùng với một ý khác |

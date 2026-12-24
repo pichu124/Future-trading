@@ -243,6 +243,8 @@ def _yard_problems(yard: Mapping, min_per_day: float) -> list[str]:
         out.append("lãi ròng ở sân tập phải dương")
     if not ok(yard.get("per_day"), lambda v: v >= min_per_day):
         out.append(f"phải có ít nhất {min_per_day:g} lệnh/phiên ở sân tập")
+    if not ok(yard.get("busy"), lambda v: v >= RULES.busy_percent / 100):
+        out.append(f"phải có lệnh ở ít nhất {RULES.busy_percent} % số phiên ở sân tập; kỳ thi cũng đòi chừng đó")
     if not ok(yard.get("false_alarm"), lambda v: v <= MAX_FALSE_ALARM):
         out.append(f"kiểu lãi lỗ làm báo động giả quá {MAX_FALSE_ALARM:g} lần mức định")
     return out

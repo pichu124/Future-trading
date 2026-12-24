@@ -55,9 +55,9 @@ def _write_report(x: dict, played, path: Path) -> None:
     from backtest.exam.rules import RULES, window_pvalue
     from backtest.report import build_report, write_html
     notes = ["KHÔNG dán vào phiên AI trước khi chạy thử xong (CLAUDE.md mục 6b)."]
-    for first in RULES.windows:
+    for first, need in zip(RULES.windows, RULES.busy_days):
         scores = [s for d, s in played.scores.items() if d >= first]
-        notes.append(f"Chấm từ {first:%d/%m/%Y}: {len(scores)} ngày có lệnh, tổng {sum(scores):+.2f} lần ADR10, "
+        notes.append(f"Chấm từ {first:%d/%m/%Y}: {len(scores)} ngày có lệnh (cần ít nhất {need}), tổng {sum(scores):+.2f} lần ADR10, "
                      f"p = {window_pvalue(scores)} (cần < {RULES.window_alpha:.5f}).")
     notes.append("Các bảng dưới tính theo VNĐ từng lệnh, không chia ADR10, nên p-value khác số dùng để chấm ở trên. Dòng 'Đạt: CÓ/KHÔNG' trong "
                  "từng bảng là phép kiểm riêng của bảng đó, không phải chữ của phòng thi: ý này đã ĐẠT.")

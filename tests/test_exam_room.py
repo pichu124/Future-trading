@@ -103,10 +103,11 @@ class TestPlay:
         assert set(played.scores) <= set(played.days)
 
     def test_a_real_edge_passes_and_no_edge_does_not(self, played, tmp_path):
-        assert verdict(played.scores) == DAT
+        rules = replace(RULES, sessions=(len(played.days),) * 2)
+        assert verdict(played.scores, rules) == DAT
         fake.write_store(tmp_path, sessions(FIRST, LAST), seed=3)
         flat = room.play(local(FirstHour), B.load(tmp_path, FIRST, LAST, CAL, "exam"), room.exam_settings(repo_settings()), CAL)
-        assert len(flat.scores) >= 15 and verdict(flat.scores) == KHONG
+        assert len(flat.scores) >= 15 and verdict(flat.scores, rules) == KHONG
 
     def test_playing_twice_gives_the_same_trades(self, trending, played):
         again = room.play(local(FirstHour), trending, room.exam_settings(repo_settings()), CAL)
@@ -299,6 +300,17 @@ class TestYard:
     def test_both_parts_are_counted_and_the_sealed_days_between_them_are_not(self, yard):
         assert yard["days"] == sum(len(sessions(*p)) - RULES.adr_days for p in YARD_PARTS)     # 10 phiên đầu mỗi đoạn chưa có ADR10
         assert 0 < yard["trades"] <= yard["days"] and yard["per_day"] == pytest.approx(yard["trades"] / yard["days"], abs=1e-4)
+
+    def test_a_day_with_two_trades_is_one_busy_day(self, quick, yard_store, monkeypatch):
+        play = room.play
+
+        def twice(*a, **k):
+            got = play(*a, **k)
+            return replace(got, trades=got.trades * 2)
+        monkeypatch.setattr(room, "play", twice)
+        got = quick(yard_store)
+        assert got["busy"] == pytest.approx(len({e.split()[0] for e in got["entries"]}) / got["days"], abs=1e-4)
+        assert got["per_day"] == pytest.approx(2 * got["busy"], abs=2e-4) and got["busy"] > 0
 
     def test_every_counted_trade_is_listed_by_day_and_side(self, yard):
         """Nhờ danh sách này mà hai ý ra cùng một loạt lệnh được nhận ra lúc đăng ký."""

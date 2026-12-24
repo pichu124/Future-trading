@@ -180,7 +180,7 @@ def yard(start: Start, store: Path, settings: Settings, cal: TradingCalendar,
     if remembers_prices(start, bars, got, cfg, cal, rules, levels):           # đoạn sau dài hơn
         raise BadIdea("ý vào lệnh khác đi khi cùng đường giá nằm ở mức giá khác, vào ngày khác trong tháng: nó nhớ một mức giá (viết ngưỡng "
                       "theo ADR), hoặc dựa vào ngày tháng")
-    return {"days": len(days), "trades": len(entries), "per_day": round(len(entries) / len(days), 4),
+    return {"days": len(days), "trades": len(entries), "per_day": round(len(entries) / len(days), 4), "busy": round(len(scores) / len(days), 4),
             "net_adr": round(sum(scores.values()), 4),
             "false_alarm": round(false_alarm(list(scores.values()), len(scores) / len(days), rules), 4),
             "bars": seen.hexdigest()[:16], "entries": entries}

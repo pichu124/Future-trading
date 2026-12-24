@@ -1225,6 +1225,18 @@ từng ý**, tối đa khoảng một ý mỗi tháng → máy chấm một lầ
 **Luật 4 — ý trượt chỉ ghi KHÔNG.** Không lưu, không in con số nào cho ai, kể cả người dùng, tới khi đóng quỹ (miễn "báo cáo tối thiểu" của CLAUDE.md §6). Ý đạt: báo
 cáo chi tiết để ngoài repo, chỉ người dùng mở, không dán vào phiên AI trước khi chạy thử xong.
 
+**Bổ sung luật 3 — phải có lệnh ở đủ số ngày** (người dùng duyệt 24/12/2026: "Đồng ý, làm nốt tất cả các việc đi"; ghi trước ý đầu tiên, không phải lần thử;
+`n_trials` giữ 15).
+- ĐẠT còn đòi (3): có lệnh ở ít nhất **28 % số phiên của cả hai cửa sổ**, tức 352 trong 1.255 phiên từ 2020 và 212 trong 756 phiên từ 2022. Thưa hơn thì **KHÔNG**, lãi đẹp
+  tới đâu cũng vậy.
+- Đếm NGÀY có lệnh được chấm: ngày có hai lệnh vẫn là một ngày. Mẫu số cố định, kể cả phiên mà ý không được hỏi vì chưa đủ lịch sử.
+- Vì sao: ý thắng nhỏ thua to mà vào lệnh thưa thì suốt kỳ thi thường chưa gặp lần thua nào, nên phép lật dấu không thấy gì xấu. Mô phỏng giá không xu hướng, trả đủ phí
+  0,57 điểm, chốt lời 0,7 / stop 14: có lệnh ở 1 / 4 / 8 / 15 % số phiên thì 38 / 24 / 6 / 0,5 % số ý như vậy ĐẠT oan (mức định 0,26 %); có thêm điều kiện này thì 0 %.
+- 28 % = 0,56 lệnh/phiên chia cho tối đa 2 lệnh/ngày, là mức mà ý đủ điều kiện đăng ký vốn đã có. Số lệnh tối đa mỗi ngày đi theo bot live nên có thể đổi, vì vậy máy cũng
+  đo tỉ lệ này ở sân tập (`yard.busy`) và từ chối đăng ký ý dưới 28 %, không tốn lượt.
+- Giá phải trả: ý tốt mà chỉ có lệnh ở đúng 28 / 30 % số phiên thì 61 / 14 % trượt vì thiếu ngày; từ 33 % trở lên thì gần như không. Lực ở 0,56–1 lệnh/phiên và báo động
+  giả của ý không lợi thế (0,21–0,25 %) không đổi.
+
 **Giữ nguyên:** ba luật phương pháp của mục 03/12/2026 (luật 3 về `mc_sims`; luật 4 về gộp lãi lỗ theo NGÀY, |ρ₁| > 2/√n thì thêm lật khối 5 ngày và
 lấy p lớn hơn; luật 5 về kiểm định xác nhận trước live); đăng ký của #12 và P1; giới hạn rủi ro CLAUDE.md §5; mỗi lần thử mới vẫn thêm một dòng bảng ở
 đầu file này, trừ lần thử ở sân tập.

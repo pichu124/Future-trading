@@ -11,7 +11,7 @@
   GitHub, một lần), `run` + `child` (chạy trọn đường). Lệnh: `python -m backtest.exam register|approve|run|list|bars`.
 - Engine: giới hạn lỗ ngày riêng từng phiên, `stop_depth`; paper broker: thuế theo giá. Mặc định giữ hành vi cũ. Lịch nghỉ 08/2018–2024.
 - Sáu vòng phản biện độc lập (năm, năm, bốn, ba, ba, ba người), chỉ trên nến giả. Vòng một nêu 36 lỗi: sửa 34. Hai cái còn
-  lại đụng luật đã duyệt: nến chứa cả stop lẫn chốt lời thì đo lại thấy không cần đổi (mục dưới); ý vào lệnh quá thưa thì **chờ người dùng quyết**.
+  lại đụng luật đã duyệt: nến chứa cả stop lẫn chốt lời thì đo lại thấy không cần đổi (mục dưới); ý vào lệnh quá thưa thì thêm mức tối thiểu 28 % (dưới đây).
 - Vòng hai nêu 38 lỗi (34 sau khi gộp chỗ trùng): sửa 33, một lỗi nhỏ (soi tiến trình chấm tắt sớm hay muộn thì đoán được ý hỏng hay thua) chỉ dặn trong hướng dẫn. Bốn
   lỗi nặng: (1) bảng thuộc lòng 90 ngày biến một luật lỗ thành ĐẠT ⇒ nay ý không bao giờ thấy ngày
   thật; (2) phép thử ngày vu oan ý thật thà cần từ 13 phiên lịch sử ⇒ bỏ phép đó, chỉ còn dời mức giá; (3) kho VN30F2M thiếu tháng làm ý tốt ra KHÔNG mà không ai
@@ -46,9 +46,9 @@
   khác chặn; 7 chỉ ra đoạn thừa (đã bỏ); 6 không đổi hành vi nào.
 - Kho Entrade thật chỉ đếm nhãn giờ, không xem giá: F1M 474.589 nến, F2M 296.420 nến, không nến nào hỏng, không phút nào trùng; phần thi có 1.321/1.450 phiên
   (thiếu 129, gần hết ở 03–09/2023), lỗ dài nhất trong một phiên 35 phút.
-- Vì sao cần mức tối thiểu số ngày có lệnh trong kỳ thi: ý thắng nhỏ thua to mà vào lệnh thưa thì lọt nhờ chưa kịp gặp lần thua. Mô phỏng giá không xu hướng, trả đủ
-  phí 0,57 điểm, chốt lời 0,7 điểm / stop 14 điểm: có lệnh ở 1 / 4 / 8 / 15 / 28 % số phiên ⇒ ĐẠT 52 / 22 / 6 / 0,5 / 0,05 % (mức định 0,256 %); chốt lời 3 / stop 3 thì
-  luôn 0. Sân tập chỉ canh được tần suất ở sân tập. Đề nghị: mỗi cửa sổ phải có lệnh ở ít nhất 28 % số phiên (212 ngày từ 2022, 352 ngày từ 2020), thưa hơn ⇒ KHÔNG.
+- Mức tối thiểu số ngày có lệnh (người dùng duyệt 24/12/2026, `research/log.md`, "Bổ sung luật 3"): mỗi cửa sổ phải có lệnh ở ít nhất 28 % số phiên (352 ngày từ 2020,
+  212 ngày từ 2022), thưa hơn ⇒ KHÔNG; sân tập cũng đo (`yard.busy`) và từ chối ý dưới mức đó. Mô phỏng ý thắng nhỏ thua to không có lợi thế, vào lệnh thưa: trước đây
+  ĐẠT oan tới 24 % (có lệnh ở 4 % số phiên), nay 0 %. Ý tốt có lệnh từ 33 % số phiên trở lên không bị ảnh hưởng.
 - Hiệu chuẩn trên lãi lỗ giả (20.000 bộ mỗi kịch bản, mức định 0,256 %): không lợi thế 0,20–0,23 %; đuôi dày 0,27 %; hai lệnh tương quan một ngày 0,26 %;
   ngày dính nhau 0,35 %; thắng 3 thua 15 0,49 %. Lực: +1,5 điểm/lệnh đều đặn ở 0,56 lệnh/phiên 79 %; +1,0 điểm ở 1 lệnh/phiên 61 %.
 - Đi trọn đường trên kho nến giả cỡ thật (1.341 phiên thi có đủ tật): đăng ký ~3 phút, cả lượt thi ~14 phút, chạy lại ra đúng chữ cũ.

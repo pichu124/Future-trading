@@ -1,7 +1,8 @@
 """Luật chấm của phòng thi — hàm thuần, không đọc file (research/log.md 23/12/2026, luật 3).
 
 Chuỗi được chấm: lãi ròng từng lệnh với phí theo GIÁ LÚC ĐÓ, chia cho ADR10 của ngày vào lệnh, cộng theo ngày vào.
-ĐẠT ⇔ (p một phía < 0,1/39/2 ở cửa sổ 2020 → hoặc 2022 →) VÀ tổng từ 2022 > 0. Mọi trường hợp khác: KHÔNG.
+ĐẠT ⇔ (p một phía < 0,1/39/2 ở cửa sổ 2020 → hoặc 2022 →) VÀ tổng từ 2022 > 0 VÀ có lệnh ở ≥ 28 % số phiên của cả hai cửa sổ.
+Mọi trường hợp khác: KHÔNG.
 """
 from __future__ import annotations
 
@@ -20,12 +21,13 @@ DAT, KHONG = "ĐẠT", "KHÔNG"
 
 @dataclass(frozen=True)
 class Rules:
-    """Con số người dùng duyệt 23/12/2026. Đổi bất kỳ số nào = luật mới, phải hỏi lại người dùng."""
+    """Con số người dùng duyệt 23/12/2026 (`busy_percent`: 24/12). Đổi bất kỳ số nào = luật mới, phải hỏi lại người dùng."""
     old_trials: int = 15
     quota: int = 24
     alpha: float = 0.1
     windows: tuple[date, ...] = (date(2020, 1, 1), date(2022, 1, 1))
     sessions: tuple[int, ...] = (1255, 756)   # số phiên có nến của từng cửa sổ, tới hết `last_day`
+    busy_percent: int = 28                    # thưa lệnh hơn ⇒ lần thua to chưa kịp tới, p lật dấu không thấy được
     first_day: date = date(2019, 10, 1)       # nạp nến từ đây để đủ lịch sử và ADR10; trước 2020 không chấm
     last_day: date = date(2025, 7, 21)
     fixed_fee_points: float = 0.0625          # phí cố định mỗi chiều, điểm/HĐ (0,125 một lượt)
@@ -43,6 +45,11 @@ class Rules:
     @property
     def window_alpha(self) -> float:
         return self.idea_alpha / len(self.windows)
+
+    @property
+    def busy_days(self) -> tuple[int, ...]:
+        """Số ngày có lệnh tối thiểu ở từng cửa sổ."""
+        return tuple(-(-n * self.busy_percent // 100) for n in self.sessions)
 
 
 RULES = Rules()
@@ -113,10 +120,10 @@ def window_pvalue(x: Sequence[float], rules: Rules = RULES) -> Optional[float]:
 
 def verdict(scores: Mapping[date, float], rules: Rules = RULES) -> str:
     """Một chữ: ĐẠT hoặc KHÔNG. Luôn tính đủ mọi cửa sổ, để thời gian chạy không nói ra ý trượt vì điều kiện nào."""
-    days = sorted(scores)
-    ps = [window_pvalue([scores[d] for d in days if d >= first], rules) for first in rules.windows]
-    recent = sum(scores[d] for d in days if d >= rules.windows[-1])
-    return DAT if recent > 0 and any(p is not None and p < rules.window_alpha for p in ps) else KHONG
+    parts = [[scores[d] for d in sorted(scores) if d >= first] for first in rules.windows]
+    ps = [window_pvalue(x, rules) for x in parts]
+    busy = all(len(x) >= n for x, n in zip(parts, rules.busy_days))
+    return DAT if busy and sum(parts[-1]) > 0 and any(p is not None and p < rules.window_alpha for p in ps) else KHONG
 
 
 # ------------------------------------------------------------ kiểu lãi lỗ ----

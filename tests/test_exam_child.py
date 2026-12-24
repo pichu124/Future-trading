@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 
 import pytest
 
@@ -11,7 +12,8 @@ from backtest.exam import child, registry
 from backtest.exam.child import BAD_BARS, BROKEN, FAILED, PASSED
 from backtest.exam.idea_process import IdeaDied, IdeaFault
 from backtest.exam.run import child as run_child
-from tests.exam_tools import IDEA, REPO, edit, exam_store, small_tree, write_manifest
+from backtest.exam.rules import RULES
+from tests.exam_tools import IDEA, LAST, REPO, WINDOWS, edit, exam_store, sessions, small_tree, write_manifest
 
 START = "        day, now = "
 
@@ -51,6 +53,8 @@ class TestScoring:
         assert grade(IDEA) == (PASSED, "")
         page = (tmp_path / "bao_cao.html").read_text(encoding="utf-8")
         assert "KHÔNG dán vào phiên AI" in page and "Win rate" in page
+        need = replace(RULES, sessions=tuple(len(sessions(d, LAST)) for d in WINDOWS)).busy_days
+        assert re.findall(r"ngày có lệnh \(cần ít nhất (\d+)\)", page) == [str(n) for n in need]
 
     def test_an_idea_that_loses_leaves_no_report_behind(self, grade, tmp_path):
         assert grade(IDEA.replace("side = 1 if move > 0 else -1", "side = -1 if move > 0 else 1")) == (FAILED, "")

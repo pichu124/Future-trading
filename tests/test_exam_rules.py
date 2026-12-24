@@ -41,6 +41,11 @@ class TestApprovedNumbers:
         assert r.block == 5
         assert r.adr_days == 10
         assert r.day_loss_adr == pytest.approx(0.6)
+        assert r.busy_percent == 28 and r.busy_days == (352, 212)
+
+    @pytest.mark.parametrize("sessions, days", [(25, 7), (26, 8), (100, 28), (1, 1)])
+    def test_the_minimum_number_of_days_is_rounded_up_without_float_noise(self, sessions, days):
+        assert replace(R.RULES, sessions=(sessions,)).busy_days == (days,)
 
     def test_rules_cannot_be_edited_in_place(self):
         with pytest.raises(AttributeError):
@@ -151,6 +156,22 @@ class TestVerdict:
     def test_nothing_traded_fails(self):
         assert R.verdict({}, FAST) == R.KHONG
 
+    @pytest.mark.parametrize("before, since, word", [
+        (140, 212, R.DAT), (139, 212, R.KHONG), (300, 211, R.KHONG), (0, 351, R.KHONG), (0, 352, R.DAT)])
+    def test_an_idea_must_trade_on_enough_days_of_both_windows(self, before, since, word):
+        """Người dùng duyệt 24/12/2026: thưa hơn 28 % số phiên ⇒ KHÔNG, lãi đẹp tới đâu cũng vậy."""
+        old, new = ([d for d in self.DAYS if (d.year >= 2022) is late] for late in (False, True))
+        rng = np.random.default_rng(3)
+        s = {d: float(1.0 + rng.normal(0.0, 0.5)) for d in old[:before] + new[:since]}
+        assert min(R.window_pvalue(list(s.values()), FAST), 1.0) < FAST.window_alpha            # chỉ còn số ngày quyết định
+        assert R.verdict(s, FAST) == word
+
+    def test_rare_big_losses_that_have_not_happened_yet_do_not_pass(self):
+        """Chốt lời 0,7, stop 14: 95 % lệnh thắng, không có lợi thế. Vào lệnh ở 4 % số phiên thì thường chưa gặp lần thua nào."""
+        s = {d: 0.5 for d in self.DAYS[::25]}
+        assert R.window_pvalue(list(s.values()), FAST) < FAST.window_alpha
+        assert R.verdict(s, FAST) == R.KHONG
+
     def test_order_of_the_mapping_does_not_matter(self):
         s = self._scores(lambda y: 0.09)
         back = dict(reversed(list(s.items())))
@@ -177,7 +198,7 @@ class TestVerdict:
 def test_the_pass_mark_is_ten_percent_over_39_ideas_and_two_windows(monkeypatch, ps, word):
     left = iter(ps)
     monkeypatch.setattr(R, "window_pvalue", lambda x, rules: next(left))
-    assert R.verdict({date(2022, 1, 4): 1.0}) == word
+    assert R.verdict(dict.fromkeys(TestVerdict.DAYS, 1.0)) == word
 
 
 def _shape(win, lose, n=4_000, seed=1):
