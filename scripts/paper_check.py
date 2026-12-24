@@ -253,11 +253,12 @@ def compare(bot: Told, again: Told) -> list[str]:
     out += [f"bot vào {t.side} lúc {t.entry_ts:%H:%M:%S} mà không có tín hiệu nào" for t in loose]
     for e, _ in left:
         out.append(f"phát lại có tín hiệu {e} mà bot không có")
-        if any(s > e.done for s in bot.starts):
-            out.append(f"  bot khởi động lúc {', '.join(f'{s:%H:%M:%S}' for s in bot.starts)}")
-        elif bot.last and bot.last < e.done:
+        gone = bot.last and bot.last < e.done
+        if gone:
             out.append(f"  log của bot dừng ở {bot.last:%H:%M:%S}")
-        out += _around(bot, e.done)
+        elif any(s > e.done for s in bot.starts):
+            out.append(f"  bot khởi động lúc {', '.join(f'{s:%H:%M:%S}' for s in bot.starts)}")
+        out += _around(bot, bot.last if gone else e.done)                                # bot tự thoát từ 08:40 thì lý do nằm ở đó
     return out + _held(bot)
 
 

@@ -177,7 +177,7 @@ class StrategyFile:
             else:
                 doc = {"strategy": self.spec, "paper": None, "live": None, "lock": None, "reopened": None, "past": []}
                 said.append("Trong log của bot không tìm thấy số cũ nào của chiến lược này." if aside else
-                            f"Nếu chiến lược này đã từng chạy trên máy khác thì chép file {self.path.name} từ máy đó sang rồi hãy bật.")
+                            f"Nếu trước đây chiến lược này chạy ở máy khác thì chép file {self.path.name} của máy đó đè lên file ở đây, để không mất số cũ.")
         if doc["lock"]:
             raise NotNow(" ".join([*said, self._locked(doc)]))
         if doc[self.mode]:

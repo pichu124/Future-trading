@@ -242,6 +242,18 @@ def test_a_crash_that_never_came_back_says_when_the_log_stopped(w, capsys):
     assert w.check() == 1 and re.search(r"log của bot dừng ở \d\d:\d\d:\d\d", capsys.readouterr().out)
 
 
+@pytest.mark.parametrize("why", ["🛑 Chiến lược đang bị khoá từ 10:31 18/12/2026 — KHÔNG giao dịch. Đã tụt 200 điểm", "🚨 Thiếu lịch sử: VN30F2701/2026-12-18"])
+def test_a_day_the_bot_refused_to_start_quotes_its_reason(w, capsys, why):
+    """Bị khoá, chưa bật, thiếu lịch sử: bot báo rồi tự thoát ngay lúc 08:40, xa giờ có tín hiệu."""
+    before = CAL.previous_trading_day(DAY)
+    Bot(w, before).play()
+    w.put(DAY, morning=10.0, after=5.0)
+    w.add_to_log("08:40:03", why)
+    assert w.check() == 1
+    out = capsys.readouterr().out
+    assert "phát lại có tín hiệu LONG ở nến 13:00" in out and "log của bot dừng ở 08:40:03" in out and f"bot báo: {why}" in out
+
+
 def test_a_crash_while_holding_is_the_worst_case_and_is_said(w, capsys):
     """Stop do bot giữ: bot chết thì vị thế không còn stop."""
     w.put(DAY, morning=10.0, after=5.0)
