@@ -854,6 +854,20 @@ class TestStrategyDrawdown:
         assert action.kind is ActionKind.FLATTEN_ALL and "lệnh đang giữ lỗ 10 điểm" in action.reason
         assert env.state.strategy_total.locked and env.state.strategy_total.net == -190.0
 
+    @pytest.mark.parametrize("net, locks", [(-150.0, False), (-184.9, False), (-185.0, True)])
+    def test_one_wrong_price_does_not_lock_a_healthy_strategy(self, make_env, net, locks):
+        """Nguồn dữ liệu báo sai một giá thì lệnh đang giữ trông như lỗ cả nghìn điểm. Giới hạn lỗ ngày đóng lệnh ngay; còn khoá thì mất ít nhất nửa năm mới
+        mở lại được, nên lỗ chưa chốt chỉ được tính tới mức lỗ tối đa một ngày."""
+        e = make_env(max_daily_loss_points=15)
+        e.state.strategy_total = StrategyTotal(net=net)
+        e.open_position(Side.BUY, 1)
+        e.state.last_prices[SYM] = 1.0
+        assert kinds(e.actions()) == [ActionKind.FLATTEN_ALL]
+        assert bool(e.state.strategy_total.locked) == locks and e.state.locked_for_day
+        e.fill(Side.SELL, 1, MARK - 0.5)
+        e.state.working_orders.clear()
+        assert e.actions() == [] and e.state.strategy_total.net == net - 0.5 and bool(e.state.strategy_total.locked) == locks
+
     def test_an_open_profit_neither_raises_the_peak_nor_saves_the_strategy(self, env):
         env.state.strategy_total = StrategyTotal(net=-195.0)
         env.open_position(Side.BUY, 1)

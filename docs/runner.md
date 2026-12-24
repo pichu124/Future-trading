@@ -63,6 +63,7 @@ thoát mã 2, KHÔNG giao dịch. Hợp đồng kế tiếp ngày trước roll 
   `TELEGRAM_TRADING_CHAT_ID` (cảnh báo + lệnh điều khiển; thiếu thì chạy không có Telegram).
 
 ## Chạy
+Chiến lược nào chạy lần đầu cũng phải được bật trước, một lần (mục "Luật tự tắt" ở dưới). Chưa bật thì bot nhắn 🚨 kèm đúng lệnh phải gõ, rồi thoát.
 ```bat
 .venv\Scripts\python.exe -m live.runner --assume-computed-contract
 ```
@@ -98,13 +99,81 @@ Register-ScheduledTask -TaskName "VN30F Paper Runner" -Action $act -Trigger $trg
 ```
 
 - Kiểm tra mỗi sáng: Telegram nhận "🤖 Runner paper khởi động … · chiến lược Đà sáng → chiều (#3)" lúc ~08:40;
-  thiếu lịch sử ⇒ nhận 🚨 nêu ngày cần `download_history.py` (runner thoát 2, không giao dịch).
+  thiếu lịch sử ⇒ nhận 🚨 nêu ngày cần `download_history.py` (runner thoát 2, không giao dịch);
+  chiến lược chưa bật, hoặc đang bị khoá ⇒ nhận 🚨 hoặc 🛑 rồi bot cũng thoát 2 (mục "Luật tự tắt").
 - Không thấy tin: `Get-ScheduledTaskInfo -TaskName "VN30F Paper Runner" | Select LastRunTime, LastTaskResult`
   (mã thoát như mục dưới; `267009` = đang chạy) và xem `logs/bot_<ngày>.jsonl`.
 - Dừng hôm nay: `Stop-ScheduledTask -TaskName "VN30F Paper Runner"` (paper ⇒ không có vị thế thật). Tắt hẳn:
   `Disable-ScheduledTask -TaskName "VN30F Paper Runner"`. Chạy tay song song ⇒ bản sau thoát 3 (khoá phiên).
-- Đổi chiến lược: sửa `$args_` rồi chạy lại `Register-ScheduledTask … -Force`.
+- Đổi chiến lược: bật chiến lược mới (mục "Luật tự tắt"), sửa `$args_`, rồi chạy lại `Register-ScheduledTask … -Force`.
 - CHỈ dùng cho paper. Live không chạy bằng task tự động (cần `/otp` và người theo dõi).
+
+## Luật tự tắt (thêm 24/12/2026)
+
+Hai luật bạn duyệt ngày 24/12/2026 (CLAUDE.md mục 5). Cả hai chỉ làm bot bớt rủi ro, và áp dụng cả khi chạy giấy.
+
+1. **Trần sụt giảm của từng chiến lược: 200 điểm, tức 20 triệu đồng với 1 hợp đồng.** Mỗi chiến lược có một tổng lãi sau phí riêng, cộng dồn qua mọi ngày từ lúc bạn bật nó.
+   Tổng đó tụt 200 điểm so với mức cao nhất từng có thì bot đóng hết, khoá chiến lược và báo Telegram. Đang lãi 300 điểm mà rơi còn 100 là khoá; chưa từng lãi mà lỗ tới
+   200 cũng khoá. Lệnh đang giữ mà lỗ thì tính luôn phần lỗ, nhiều nhất bằng mức lỗ tối đa một ngày, để một giá sai từ nguồn dữ liệu không khoá oan chiến lược. Lệnh đang
+   giữ mà lãi thì chưa tính.
+2. **Code của chiến lược báo lỗi 3 nến liền (3 phút) khi đang giữ lệnh** thì bot đóng hết và nghỉ tới hết ngày. Hôm sau bot chạy lại bình thường.
+
+### Bật một chiến lược
+
+Mỗi chiến lược bật một lần. Chưa bật thì bot không giao dịch: nó nhắn 🚨 kèm đúng lệnh phải gõ, rồi thoát. Tắt bot, mở PowerShell trong `D:\Future-trading`, gõ:
+
+```bash
+.venv\Scripts\python.exe scripts\strategy_switch.py on strategy.morning_momentum:MorningMomentum
+```
+
+Nếu hôm đó bot đã tự thoát thì cho nó chạy lại:
+
+```bash
+Start-ScheduledTask -TaskName "VN30F Paper Runner"
+```
+
+Gõ lại lệnh `on` không làm mất số cũ. Chạy giấy và chạy thật có hai tổng lãi riêng; muốn chạy thật thì bật thêm một lần, có `--live` ở cuối. Bật ở đây chỉ là mở sổ
+đếm: muốn giao dịch thật vẫn phải qua đủ các chốt ở mục "Live".
+
+### Xem tổng lãi
+
+```bash
+.venv\Scripts\python.exe scripts\strategy_switch.py status
+```
+
+Bot đang chạy cũng gõ được. Dòng tổng lãi còn nằm trong tin khởi động, `/status`, `/pnl` và báo cáo cuối ngày.
+
+### Khi chiến lược bị khoá
+
+Ngày bị khoá bot vẫn chạy tới hết phiên nhưng không vào lệnh nào nữa. Từ hôm sau, sáng nào nó cũng nhắn 🛑 rồi thoát. Khoá dùng chung cho chạy giấy và chạy thật.
+
+Mỗi chiến lược chỉ được mở lại **một lần**, và chỉ sau khi nó qua một lượt chạy thử mới trên những phiên mới (`docs/chay_thu.md`, mục "Lượt thứ hai"):
+
+```bash
+.venv\Scripts\python.exe scripts\strategy_switch.py reopen strategy.ten_file:TenLop
+```
+
+- Lần gõ đầu tiên bắt đầu lượt chạy thử đó, đếm từ phiên kế tiếp. Muộn ngày nào là mất ngày đó, nên gõ ngay khi bạn quyết định muốn mở lại.
+- Mỗi thứ Bảy phiên AI ghi thêm vào sổ. Sớm nhất sau 120 phiên (khoảng nửa năm) mới có kết quả, có khi hai năm. Muốn xem nó tới đâu thì gõ lại đúng lệnh đó.
+- Sổ ra **XÁC NHẬN** thì tắt bot rồi gõ lại lệnh đó một lần nữa: khoá được bỏ, tổng lãi đếm lại từ 0.
+- Sổ ra **KHÔNG XÁC NHẬN** hay **CODE HỎNG**, hoặc chiến lược chạm trần lần thứ hai, thì không mở lại được nữa.
+- Chiến lược chưa từng qua chạy thử, như paper #3 và ORB, thì cũng không mở lại được. Muốn dùng tiếp phải đăng ký nó như một ý mới (`docs/phong_thi.md`).
+
+### Khi bot nhắn về tổng lãi
+
+| Bot nhắn | Nghĩa là | Làm gì |
+|---|---|---|
+| `🚨 Chưa biết tổng lãi nhiều ngày … (không thấy file …)` | chiến lược chưa bật, hoặc file bị mất | gõ lệnh ghi trong tin. File bị mất thì lệnh tự tìm số cũ và khoá cũ trong thư mục `logs` |
+| `🚨 Chưa biết … (file … hỏng …)` | file hỏng, vd mất điện lúc đang ghi | như trên. File hỏng được cất sang tên khác, không bị xoá |
+| `🚨 Không ghi được file tổng lãi …` | ổ đĩa đầy, hoặc chương trình khác đang giữ file | xem lại ổ đĩa. Bot không vào lệnh mới tới khi ghi được, rồi nhắn ✅. Lệnh đang giữ vẫn có stop và vẫn đóng như thường |
+| `⚠️ Lần trước bot dừng lúc đang giữ …, giờ broker không còn …` | bot chết khi còn lệnh, chạy lại thì lệnh không còn | bot tính như đã thoát ở stop, chưa trừ phí của lần thoát đó. Chạy thật thì tự đối chiếu với sổ lệnh của công ty chứng khoán |
+| `⚠️ Broker còn vị thế hoặc lệnh chờ …` | chiến lược đang khoá hoặc chưa bật, mà tài khoản còn lệnh | bot chạy tiếp chỉ để giữ và đóng lệnh đó |
+
+### Điều cần nhớ
+
+- **Đổi máy chạy bot thì chép cả thư mục `state\strategies` sang máy mới trước khi bật.** Không chép thì máy mới đếm lại từ 0 và không biết chiến lược từng bị khoá.
+- Đừng đặt lệnh tay trong tài khoản bot đang chạy: bot nhận vị thế đó làm của chiến lược, và lãi lỗ của nó vào tổng lãi.
+- Sửa tham số của chiến lược mà giữ tên file và tên lớp thì tổng lãi vẫn đếm tiếp.
 
 ## Khởi động giữa phiên — nạp lại nến hôm nay (thêm 02/12/2026)
 
@@ -166,18 +235,20 @@ Register-ScheduledTask -TaskName "VN30F Morning OI" -Action $act -Trigger $trg -
   file và gọi `RiskManager.clear_kill` / `clear_emergency` (sẽ có lệnh tay ở bước sau).
 
 ## Mã thoát
-`0` hết phiên/kill và đã phẳng · `1` còn vị thế/lệnh chờ khi dừng · `2` cấu hình/an toàn từ chối chạy ·
+`0` hết phiên/kill và đã phẳng · `1` còn vị thế/lệnh chờ khi dừng · `2` cấu hình/an toàn từ chối chạy (kể cả chiến lược chưa bật hay đang bị khoá) ·
 `3` mất khoá phiên (có phiên khác) — kiểm tra ngay máy còn lại.
 
 ## Tệp
 - `state/daily_state.json`: bộ đếm rủi ro trong ngày (khởi động lại không xoá giới hạn lỗ ngày).
+- `state/strategies/<chiến lược>.json`: tổng lãi nhiều ngày và khoá của từng chiến lược (mục "Luật tự tắt"). Đừng sửa tay, đừng xoá.
 - `data/reports/daily_YYYY-MM-DD.txt`: báo cáo cuối ngày (lệnh, P&L sau phí, lệnh bị từ chối + lý do).
 
 ## Log
-- `logs/bot_YYYY-MM-DD.jsonl` (runner) và `logs/record_YYYY-MM-DD.jsonl` (recorder): mỗi dòng một JSON
+- `logs/bot_YYYY-MM-DD.jsonl` (runner), `logs/record_YYYY-MM-DD.jsonl` (recorder), `logs/strategy_YYYY-MM-DD.jsonl` (lệnh `strategy_switch.py`): mỗi dòng một JSON
   `{ts (+07:00), level, logger, msg, event?, …field}`; thư mục đặt ở `paths.log_dir`, không được nằm trong Dropbox.
 - Sự kiện có cấu trúc (`event`): `signal`, `order` (mỗi lần đổi trạng thái), `fill` (kèm `net_after`),
-  `exec_rejected` (kèm `code` của risk), `exec_broker_*`, `risk_action`, `notify` (mọi tin gửi Telegram).
+  `exec_rejected` (kèm `code` của risk), `exec_broker_*`, `risk_action`, `notify` (mọi tin gửi Telegram),
+  `strategy_total` (nguyên nội dung file tổng lãi, mỗi lần ghi; mất file thì lệnh `on` lấy lại số từ đây).
 - Token / OTP / khoá: khoá nhạy cảm ⇒ `***`, giá trị trong `.env` (*_KEY, *_SECRET, *_TOKEN) ⇒ `<secret>`.
 - Dựng timeline sau phiên:
   ```python
@@ -204,4 +275,5 @@ Mỗi phiên một dòng:
 - Đây là phép soát lỗi kỹ thuật, không phải phép đo chiến lược: lệnh không tính lãi lỗ và không in giá nào của bản phát lại.
 - Bản phát lại dùng code và `config/settings.yaml` của **hôm nay**. Đổi tham số chiến lược hay giới hạn rủi ro rồi thì các phiên trước lúc đổi có thể ra `LỆCH` mà bot không sai gì.
 - Nến trống quá 5 phút trong phiên thì không so: bản phát lại có thể lỡ đúng quyết định của chiến lược.
+- Ngày bot tự thoát vì chiến lược chưa bật hay đang bị khoá mà bản phát lại có tín hiệu thì ra `LỆCH`, và dòng thụt vào nói đúng lý do đó.
 - Mã thoát: `0` không phiên nào lệch · `1` có phiên lệch · `2` không có gì để so (chưa có log, hoặc trong khoảng ngày đó không có phiên nào đã xong).

@@ -24,7 +24,7 @@ risk/         risk_manager.py — cổng duy nhất giữa Signal và Order. Có
 brokers/      base.py (interface BrokerAdapter), dnse.py, ssi.py, tcbs.py, paper.py
 backtest/     engine dùng chính strategy/ + risk/ + brokers/paper.py; validation.py (kiểm định thống kê);
               fence.py (hàng rào ngày), exam/ (phòng thi, mục 6b; docs/phong_thi.md) — bot không được import exam/
-live/         runner.py — vòng lặp sự kiện, heartbeat, kill-switch; instance_lock.py
+live/         runner.py — vòng lặp sự kiện, heartbeat, kill-switch; instance_lock.py; strategy_file.py (tổng lãi, khoá từng chiến lược)
 monitoring/   logger có cấu trúc (JSON), telegram.py
 utils/        atomic_io.py (ghi Parquet/JSON tmp-rồi-tráo)
 config/       settings.yaml (không chứa secret), holidays.yaml; secret ở .env (gitignore)

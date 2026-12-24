@@ -1,14 +1,22 @@
 # Tiến độ
 
-## 2026-12-24 — Luật tự tắt qua nhiều ngày (người dùng duyệt, đang viết code) — bước 5 của "AI đề xuất, máy chấm"
+## 2026-12-24 — Luật tự tắt qua nhiều ngày (live/strategy_file.py, scripts/strategy_switch.py) — bước 5 của "AI đề xuất, máy chấm"
+
+- **Chờ người dùng, một lần trên laptop:** sau `git pull`, bot chạy giấy #3 không giao dịch cho tới khi được bật (`docs/runner.md`, mục "Luật tự tắt"). Chưa bật thì sáng nào nó cũng nhắn 🚨
+  kèm đúng lệnh phải gõ, rồi thoát.
 
 - **Người dùng duyệt 24/12/2026: “Đồng ý cả ba, trần 20 triệu, làm đi”**, tức là khuôn vào/ra chung cho mọi ý ở sân tập, hai luật tự tắt dưới đây, và lời dặn mới của việc lưu nến SSI
   sáng thứ Bảy (đã sửa cùng ngày).
 - Hai luật, chi tiết ở cuối mục 7 của `research/self_learning_design_2026-12.md`: (1) trần sụt giảm 200 điểm (20 triệu đồng) tính từ đỉnh lãi của từng chiến lược, chạm là đóng hết và khoá, chỉ người
   dùng mở lại; (2) code của chiến lược báo lỗi 3 nến liền khi đang giữ lệnh thì đóng hết, khoá tới hết ngày. CUSUM bỏ khỏi kế hoạch.
 - Số chọn trần lấy từ mô phỏng `python research/self_learning_sim.py tu_tat` (13 giây): trần 20 triệu tắt oan 5 % chiến lược tốt trong 240 lệnh, trần 15 triệu tắt oan 16 %.
-- Chiến lược bị tắt chỉ được mở lại sau khi qua xong một lượt chạy thử mới, sớm nhất là nửa năm. Máy hiện chưa cho một ý chạy thử lần hai, nên phần đó phải viết cùng lúc với luật này.
-- Đây là luật rủi ro mới: đã ghi vào CLAUDE.md mục 5 trước khi viết code. Phải xong trước khi có ý nào chạy paper.
+- Luật nằm ở `risk/risk_manager.py`; tổng lãi, mức cao nhất và khoá của từng chiến lược ở `state/strategies/<chiến lược>.json`, ghi ngay sau mỗi lần khớp. Chạy giấy và chạy thật có hai tổng riêng,
+  dùng chung một khoá. Bot không bao giờ tự tạo file này: file bị mất trông giống hệt chưa bật, tự tạo là xoá ngầm trần sụt giảm.
+- File mất hoặc hỏng thì bot không giao dịch; lệnh `on` tự lấy lại số cũ và khoá cũ từ log. Bot chết lúc đang giữ lệnh, chạy lại thấy lệnh không còn thì tính như đã thoát ở stop và báo Telegram.
+- `scripts/strategy_switch.py on | status | reopen`. Chiến lược bị khoá chỉ mở lại được sau khi qua xong một lượt chạy thử mới (`docs/chay_thu.md`, mục "Lượt thứ hai"), sớm nhất là nửa năm, mỗi
+  chiến lược một lần. Chỉ người dùng bắt đầu được lượt đó, trên máy chạy bot. Paper #3 và ORB chưa từng qua chạy thử nên bị khoá là khoá hẳn, muốn dùng tiếp thì đăng ký như ý mới.
+- Hai luật chỉ có trong bot. Phòng thi, sân tập, chạy thử và backtest không theo dõi tổng nhiều ngày, nên kết quả của chúng không đổi.
+- Sửa kèm: code của chiến lược báo lỗi lúc nạp lại nến sau khi khởi động lại thì cũng nhắn Telegram; `paper_check.py` nói rõ ngày nào bot tự thoát vì chưa bật hay đang bị khoá.
 
 ## 2026-12-24 — Vòng tháng (scripts/exam_month.py, docs/vong_thang.md) — bước 3 của "AI đề xuất, máy chấm"
 

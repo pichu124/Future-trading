@@ -145,6 +145,8 @@ idempotency — cấm tự retry lệnh đặt, phải tra sổ lệnh trước 
 - [ ] Đăng ký DNSE Open API V2 + SSI FastConnect V3; hỏi SSI token dữ liệu có cần OTP không, hỏi
       cả hai có lệnh điều kiện (stop) cho phái sinh qua API không.
 - [ ] Chạy `scripts/dnse_feed_probe.py` để chốt các mục ❓; bật recorder hằng ngày.
+- [ ] Bật chiến lược cho chạy thật, một lần: `scripts\strategy_switch.py on <chiến lược> --live` (`docs/runner.md`, mục "Luật tự tắt"). Tổng lãi chạy thật đếm riêng, từ 0.
+- [ ] Đổi máy chạy bot thì chép cả thư mục `state\strategies` sang máy mới trước, để không mất tổng lãi và khoá cũ.
 
 ## 6. Thứ tự đề xuất (cập nhật 08/11)
 

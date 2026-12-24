@@ -476,16 +476,18 @@ class RiskManager:
         return actions + self._emergencies(state, now)
 
     def _strategy_fell(self, state: AccountState) -> str:
-        """Tổng lãi của chiến lược đã tụt tới trần chưa; "" = chưa. Lỗ của lệnh đang giữ thì tính luôn (bot đóng nó ngay lúc chạm trần); lãi của
-        lệnh đang giữ thì chưa phải lãi: không nâng mức cao nhất, cũng không bù cho phần đã tụt."""
+        """Tổng lãi của chiến lược đã tụt tới trần chưa; "" = chưa. Lỗ của lệnh đang giữ thì tính luôn (bot đóng nó ngay lúc chạm trần), nhưng nhiều nhất bằng
+        ngưỡng lỗ ngày: quá ngưỡng đó luật lỗ ngày đã đóng lệnh rồi, và một giá sai từ nguồn dữ liệu không được khoá oan. Lãi của lệnh đang giữ thì chưa phải
+        lãi: không nâng mức cao nhất, cũng không bù cho phần đã tụt."""
         total, limit = state.strategy_total, self.limits.max_strategy_drawdown_points
         held = sum(p.unrealized_points(state.last_prices[p.symbol]) for p in state.positions.values()
                    if p.qty != 0 and p.symbol in state.last_prices)
-        fall = total.peak - total.net - min(0.0, held)
+        loss = min(max(0.0, -held), self.limits.max_daily_loss_points)
+        fall = total.peak - total.net + loss
         if fall < limit - _EPS:
             return ""
         return (f"Tổng lãi của chiến lược từ lúc bật là {vn(total.net, sign=True)} điểm, cao nhất từng là {vn(total.peak, sign=True)}"
-                + (f", lệnh đang giữ lỗ {vn(-held)} điểm" if held < 0 else "")
+                + (f", lệnh đang giữ lỗ {vn(loss)} điểm" if loss else "")
                 + f". Đã tụt {vn(fall)} điểm ({vn(fall * self.limits.multiplier_vnd_per_point / 1e6)} triệu đồng), chạm trần {vn(limit)} "
                 "⇒ khoá chiến lược, chỉ bạn mở lại được (docs/runner.md)")
 

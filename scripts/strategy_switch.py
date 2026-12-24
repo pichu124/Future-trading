@@ -3,7 +3,7 @@
     python scripts/strategy_switch.py on strategy.morning_momentum:MorningMomentum             # bật cho chạy giấy
     python scripts/strategy_switch.py on strategy.morning_momentum:MorningMomentum --live      # bật cho chạy thật
     python scripts/strategy_switch.py status                                                   # tổng lãi, khoá của mọi chiến lược
-    python scripts/strategy_switch.py reopen strategy.y_004:TenLop                             # xin mở lại một chiến lược đã bị khoá
+    python scripts/strategy_switch.py reopen strategy.ten_file:TenLop                          # xin mở lại một chiến lược đã bị khoá
 
 Gõ trên máy chạy bot, lúc bot đang tắt. Mỗi chiến lược chỉ cần bật một lần cho mỗi chế độ; gõ lại không mất số cũ. Lệnh này không đặt lệnh mua bán nào, và
 `--live` ở đây chỉ mở sổ đếm: muốn giao dịch thật vẫn phải qua đủ các chốt của bot.

@@ -145,7 +145,7 @@ OOS-A (01/01 → 24/03/2026) vẫn niêm phong. Cửa sổ 15/10/2026 → 31/03/
 | 3. Thi | Máy | Luật ĐẠT ở §4, α = 0,1/39 mỗi ý; khoá bằng một tag trên GitHub, đẩy lên trước khi đọc dữ liệu, nên lần hai hay máy thứ hai đều bị từ chối; AI chỉ biết ĐẠT hay KHÔNG | **Đã xây 23/12/2026** (`docs/phong_thi.md`) |
 | 4. Chạy thử trên phiên mới | Máy | Phát lại phiên thật sau giờ, không có đường đặt lệnh; nhìn lãi lỗ đúng sau 120 / 240 / 480 phiên, mỗi lần α = 0,1/3 | **Đã xây 24/12/2026** (hướng dẫn: `docs/chay_thu.md`) |
 | 5. Paper rồi 1 hợp đồng | **Bạn quyết** | CLAUDE.md §7, luật 5 trong `research/log.md` | Có |
-| 6. Theo dõi, tắt | Máy tự tắt, **bạn mở lại** | Trần sụt giảm 200 điểm và luật code báo lỗi (cuối §7). Mở lại cần bạn đồng ý và một lượt chạy thử mới trên phiên mới, mỗi ý tối đa một lần; không thi lại | **Bạn duyệt 24/12/2026**, đang viết code |
+| 6. Theo dõi, tắt | Máy tự tắt, **bạn mở lại** | Trần sụt giảm 200 điểm và luật code báo lỗi (cuối §7). Mở lại cần bạn đồng ý và một lượt chạy thử mới trên phiên mới, mỗi ý tối đa một lần; không thi lại | **Đã xây 24/12/2026** (`docs/runner.md`, mục "Luật tự tắt"; `docs/chay_thu.md`, mục "Lượt thứ hai") |
 
 - **LLM không vào đường ra lệnh.** AI chỉ viết ra luật; bot chạy bằng code đã đóng băng, như CLAUDE.md §8 yêu cầu.
 - **Mỗi ý chỉ là một hàm tín hiệu + 4 số** (chiều, ngưỡng, số nến giữ, stop theo ADR), chạy qua một khuôn vào/ra chung, không có chốt
@@ -216,7 +216,7 @@ trong hay ngoài thị trường theo chế độ biến động, khung ngày. N
 | 2 | **Sân tập:** khuôn vào/ra chung, chạy hàng loạt, tự loại các cửa sổ để dành, ghi mọi lần thử vào file riêng (không ghi vào `research/log.md`, vì bộ đếm `n_trials` đếm dòng ở đó). Chạy thử máy bằng tín hiệu ngẫu nhiên | **Đã xây 24/12/2026** (hướng dẫn: `docs/san_tap.md`); bạn duyệt khuôn 24/12/2026 |
 | 3 | Vòng tháng: AI đề xuất, bạn duyệt, máy chấm, một tin Telegram | **Đã xây 24/12/2026** (hướng dẫn: `docs/vong_thang.md`); vòng đầu tiên chờ bước 0, và máy thi cùng bản kê nến (`docs/phong_thi.md`, bước 1–5) |
 | 4 | Chạy thử trên phiên mới, mỗi tuần một lần sau khi lưu nến SSI thứ Bảy | **Đã xây 24/12/2026** (`docs/chay_thu.md`); bắt đầu chạy khi có ý đầu tiên ĐẠT, hoặc ý đầu tiên được duyệt mà không phải thi |
-| 5 | Tự tắt qua nhiều ngày. Đây là luật rủi ro mới, cần thêm vào CLAUDE.md §5 | **Bạn duyệt 24/12/2026** (cuối mục này), đang viết code. Phải xong trước khi có ý nào chạy paper |
+| 5 | Tự tắt qua nhiều ngày. Đây là luật rủi ro mới, cần thêm vào CLAUDE.md §5 | **Đã xây 24/12/2026** (cuối mục này; hướng dẫn: `docs/runner.md`, mục "Luật tự tắt"). Bot trên laptop chỉ theo luật này sau khi bạn `git pull` và bật từng chiến lược một lần |
 
 - **Test bắt buộc của bước 1:** hai máy cùng mở một ý thì đúng một máy được chấm; đẩy tag lỗi thì không đọc nến; đổi tên, đổi tham số, ý thứ 25 hay cây git bẩn
   đều bị từ chối; hash của nến, cấu hình, lịch nghỉ, code khác bản đăng ký thì từ chối; chết giữa chừng chạy lại ra đúng kết quả cũ; màn hình, log, traceback, mã
@@ -236,10 +236,10 @@ Trước khi có hai luật này, các giới hạn chỉ tính trong một ngà
 1. **Trần sụt giảm.** Mỗi chiến lược có tổng lãi ròng riêng, cộng dồn từ lúc bật. Tổng đó tụt **200 điểm (20 triệu đồng, 1 hợp đồng)** dưới mức cao nhất từng có thì bot
    đóng hết, khoá chiến lược và báo Telegram. Chỉ bạn mở lại được, và chỉ sau khi nó qua xong một lượt chạy thử mới trên phiên mới: sớm nhất là 120 phiên (nửa
    năm), có khi tới hai năm. Mỗi ý được mở lại tối đa một lần (§5). Áp dụng cả khi chạy giấy. File ghi tổng lãi mất hoặc hỏng thì chiến lược không được mở lệnh mới.
-2. **Code của chiến lược báo lỗi khi đang giữ lệnh.** Lỗi 3 nến liền (3 phút) thì bot đóng hết và khoá tới hết ngày. Hiện nay bot chỉ báo Telegram rồi bỏ qua nến đó, nên
+2. **Code của chiến lược báo lỗi khi đang giữ lệnh.** Lỗi 3 nến liền (3 phút) thì bot đóng hết và khoá tới hết ngày. Trước đó bot chỉ báo Telegram rồi bỏ qua nến đó, nên
    lệnh thoát do chiến lược tính bị lỡ và vị thế chờ tới stop hoặc 14:25.
 
-Kèm một sửa nhỏ, không phải luật: chiến lược lỗi lúc nạp lại nến sau khi khởi động lại thì cũng báo Telegram, nay chỉ ghi vào log.
+Kèm một sửa nhỏ, không phải luật: chiến lược lỗi lúc nạp lại nến sau khi khởi động lại thì cũng báo Telegram, trước đó chỉ ghi vào log.
 
 **Bỏ CUSUM khỏi kế hoạch.** Ở cùng mức tắt oan, nó chỉ đỡ mất thêm 0,3–0,7 triệu so với trần sụt giảm, mà phải giải thích và kiểm thêm hai con số.
 
@@ -255,7 +255,7 @@ Kèm một sửa nhỏ, không phải luật: chiến lược lỗi lúc nạp l
 Trần là mức lỗ bạn chấp nhận trước khi máy tự dừng, không phải cách phát hiện sớm: đợi tới lúc tắt vẫn mất 4–13 tháng. 20 triệu là 20 % của vốn 100 triệu. Nếu số
 đó quá lớn với bạn thì chọn 15 triệu, đổi lại khoảng một phần sáu chiến lược tốt bị tắt oan ngay trong năm đầu. Tắt oan một chiến lược tốt là mất nó ít nhất nửa năm.
 
-Máy hiện từ chối cho một ý chạy thử lần thứ hai, nên phần mở lại phải viết thêm code cùng lúc với hai luật này.
+Phần mở lại đã viết cùng lúc với hai luật này: trước đó máy không cho một ý chạy thử lần thứ hai.
 
 ## 8. Cần bạn duyệt: bốn chỗ sửa luật
 

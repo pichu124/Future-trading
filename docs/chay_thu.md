@@ -82,6 +82,17 @@ python -m backtest.exam forward --report 001
 
 **XÁC NHẬN** chưa phải là được bỏ tiền thật: tiếp theo là paper, rồi bạn quyết định.
 
+## Lượt thứ hai, khi bạn muốn mở lại một chiến lược bị khoá
+
+Ý đã XÁC NHẬN rồi chạy trong bot, tới khi tổng lãi tụt 200 điểm thì bot khoá nó (`docs/runner.md`, mục "Luật tự tắt"). Muốn mở lại, ý đó phải qua một lượt chạy thử nữa trên
+những phiên sau lúc bị khoá. Mỗi ý được một lần.
+
+- **Chỉ người dùng bắt đầu được lượt này**, bằng lệnh `scripts/strategy_switch.py reopen` trên máy chạy bot. Lệnh `forward` hằng tuần không tự bắt đầu, nhưng đã có dòng đầu rồi
+  thì nó ghi tiếp như mọi sổ khác.
+- Sổ riêng, tên có thêm `-2`: `forward/001-2.jsonl`. Cùng code đã khoá, cùng mức p, cùng ba mốc 120 / 240 / 480 như lượt đầu. Làm lại báo cáo: `--report 001-2`.
+- Không mất thêm số hay lượt trong quỹ, và kết quả không thay chữ của lượt đầu.
+- Ra XÁC NHẬN thì máy in sẵn lệnh để người dùng bỏ khoá: phiên AI thứ Bảy nhắn lại câu đó. Ra KHÔNG XÁC NHẬN hay CODE HỎNG thì chiến lược bị khoá hẳn.
+
 ## Khi có trục trặc
 
 Ý này trục trặc thì các ý khác vẫn chạy. Mã thoát 1 nghĩa là còn việc phải làm. Lệnh dừng giữa chừng, kể cả mất mạng hay tắt máy, thì cứ gõ lại đúng lệnh đó: chưa ghi thì máy ghi,
@@ -106,6 +117,9 @@ ghi rồi thì máy không ghi trùng.
 | `ngày nghỉ vừa sửa đã dời ngày đáo hạn` | hợp đồng của một phiên đã ghi đổi theo. Đừng trả lịch về bản sai cho khớp sổ, báo người dùng |
 | `nơi khác vừa ghi`, `chưa ghi được`, `chưa chơi xong` | chưa ghi gì vào sổ: gõ lại |
 | `chưa commit: …` | thư mục đang đứng có file sửa dở: commit chúng, hoặc bỏ chỗ sửa, rồi gõ lại |
+| `chỉ ý đã được XÁC NHẬN mới mở lại được`, `không có sổ chạy thử nào` | lệnh `reopen` từ chối: ý chưa qua xong lượt đầu, hoặc chưa bao giờ chạy thử. Không có đường vòng nào khác |
+| `… ở đây khác bản đã được XÁC NHẬN` | code chiến lược đã sửa sau khi được xác nhận. Trả file đó về bản cũ (nhờ AI), hoặc đăng ký bản mới như một ý mới trong file mang tên khác |
+| `… bắt đầu từ …, trước lúc chiến lược bị khoá` | ý đã dùng mất lượt thứ hai cho một lần khoá trước: không mở lại được nữa |
 | `chưa biết đã ghi được chưa` | mất mạng ngay sau khi đẩy: gõ lại. Đã ghi xong mà lần nhìn chưa kịp in ra thì máy chỉ lệnh xem lại (`--report`) |
 | `lời duyệt chưa có trên GitHub`, `hồ sơ bị sửa sau khi duyệt`, `khác bản đã đo ở sân tập` | làm đúng như lời báo rồi gõ lại **ngay hôm đó**. Sổ chưa có dòng đầu nên chưa hỏng gì, nhưng mỗi ngày chậm là mất hẳn một phiên |
 
