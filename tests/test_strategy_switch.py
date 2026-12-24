@@ -74,7 +74,7 @@ def test_the_bot_can_trade_after_switching_on(w):
 
 def test_live_is_switched_on_only_when_asked(w):
     code, said = w.type("on", SPEC, "--live")
-    assert code == 0 and "Đã bật (chạy thật)" in said
+    assert code == 0 and "Đã bật (chạy thật)" in said and "VN30F Paper Runner" not in said           # việc hẹn giờ đó chạy bản giấy
     assert w.total(mode="live").unusable == "" and "chưa bật" in w.total().unusable
 
 
@@ -134,10 +134,11 @@ def test_a_misspelt_strategy_is_refused(w, spec):
     assert code == 1 and spec in said and "Đã bật" not in said and not (w.state / "strategies").exists()
 
 
-def test_a_folder_that_syncs_between_two_machines_is_refused(w, tmp_path):
-    paths = {**w.settings._data["paths"], "state_dir": str(tmp_path / "Dropbox" / "state")}
+@pytest.mark.parametrize("folder", ["state_dir", "log_dir"])
+def test_a_folder_that_syncs_between_two_machines_is_refused(w, tmp_path, folder):
+    paths = {**w.settings._data["paths"], folder: str(tmp_path / "Dropbox" / "x")}
     code, said = w.type("on", SPEC, settings=Settings({**w.settings._data, "paths": paths}))
-    assert code == 1 and "Dropbox" in said and not (tmp_path / "Dropbox").exists()
+    assert code == 1 and "Dropbox" in said and not (tmp_path / "Dropbox").exists() and not (w.state / "bot.lock").exists()
 
 
 def test_a_disk_that_refuses_the_write_is_said(w, monkeypatch):
@@ -173,9 +174,9 @@ def test_status_says_a_lock_and_why(w):
 
 def test_status_says_a_position_the_bot_left_open(w):
     w.type("on", SPEC)
-    w.bot(net=1.0, peak=1.0, held=(Held("dnse", "VN30F2701", -1, 1700.5, 1712.0),))
+    w.bot(net=1.0, peak=1.0, held=(Held("dnse", "VN30F2701", -1, 1700.5, 1712.0), Held("ssi", "VN30F2701", 1, 1701.0, None)))
     said = w.type("status")[1]
-    assert "VN30F2701" in said and "-1" in said and "giá 1700,5, stop 1712" in said
+    assert "VN30F2701 -1 giá 1700,5, stop 1712." in said and "VN30F2701 +1 giá 1701, stop chưa có." in said
 
 
 def test_status_while_the_bot_runs(w):
@@ -345,7 +346,7 @@ def test_output_survives_a_windows_pipe():
 def test_the_command_the_bot_prints_is_a_real_one(w):
     """Lệnh mà bot nhắn qua Telegram phải gõ được đúng như thế."""
     for mode in ("paper", "live"):
-        exe, script, *args = StrategyFile(w.state, SPEC, mode).command("on").split()
+        exe, script, *args = StrategyFile(w.state, SPEC, mode).command().split()
         assert exe.endswith("python.exe") and (Path(S.__file__).resolve().parents[1] / script.replace("\\", "/")).is_file()
         assert w.type(*args)[0] == 0 and w.total(mode=mode).unusable == ""
 

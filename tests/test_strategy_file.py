@@ -5,6 +5,7 @@ from datetime import datetime
 
 import pytest
 
+import live.strategy_file as F
 from core.models import StrategyTotal
 from live.strategy_file import Held, NotNow, StrategyFile
 from monitoring.logger import setup_logging
@@ -103,6 +104,21 @@ def test_a_lock_comes_back_with_its_time_and_locks_the_other_mode_too(make):
     assert make("live").load()[0].net == 0.0
 
 
+def test_the_bot_writes_on_without_touching_an_old_lock(make):
+    """Bị khoá khi chạy thật; hôm sau bản chạy giấy khởi động, tính nốt một lệnh cũ rồi ghi. Khoá vẫn nói đúng lúc nào, chế độ nào, vì sao."""
+    on(make()), on(make("live"))
+    f = make("live")
+    f.load()
+    f.save(StrategyTotal(net=-201.0, locked="tụt 201 điểm", locked_at=LATER), ())
+    was = json.loads(f.path.read_text(encoding="utf-8"))["lock"]
+    f = make()
+    total, _ = f.load()
+    total.net = -10.5
+    f.save(total, ())
+    now = json.loads(f.path.read_text(encoding="utf-8"))
+    assert now["lock"] == was and was["mode"] == "live" and now["paper"]["net"] == -10.5
+
+
 def test_a_later_save_cannot_undo_a_lock(make):
     on(make()), on(make("live"))
     paper, live = make(), make("live")
@@ -122,10 +138,21 @@ def test_switching_on_the_other_mode_survives_the_running_bot(make):
     assert not make("live").load()[0].unusable
 
 
-def test_a_file_that_vanishes_while_the_bot_runs_is_written_again(make):
-    on(make()), on(make("live"))
+def test_a_save_that_changes_nothing_leaves_the_disk_alone(make, monkeypatch):
+    """Bot gọi ghi ở mỗi nhịp tim."""
+    on(make())
     f = make()
     f.load()
+    f.save(StrategyTotal(net=-3.0), ())
+    monkeypatch.setattr(F, "write_json_atomic", lambda *a: pytest.fail("ghi lại dù không có gì mới"))
+    f.save(StrategyTotal(net=-3.0), ())
+
+
+def test_a_file_that_vanishes_while_the_bot_runs_is_written_again(make):
+    on(make())
+    f = make()
+    f.load()
+    on(make("live"))
     f.save(StrategyTotal(net=-3.0), ())
     f.path.unlink()
     f.save(StrategyTotal(net=-4.0), ())
@@ -133,16 +160,19 @@ def test_a_file_that_vanishes_while_the_bot_runs_is_written_again(make):
     f.path.write_bytes(b"\0" * 200)
     f.save(StrategyTotal(net=-5.0), ())
     assert make().load()[0].net == -5.0
+    f.path.write_text(json.dumps(changed(paper=None)), encoding="utf-8")       # ai đó chép đè một file chưa bật chạy giấy
+    f.save(StrategyTotal(net=-6.0), ())
+    assert make().load()[0].net == -6.0
 
 
 def test_a_file_the_bot_could_not_read_is_never_overwritten(make):
     f = make()
     on(f)
+    f.load()
     f.path.write_text("{hỏng", encoding="utf-8")
-    g = make()
-    assert g.load()[0].unusable
+    assert f.load()[0].unusable                                    # lần trước đọc được cũng không tính
     with pytest.raises(RuntimeError):
-        g.save(StrategyTotal(net=1.0, peak=1.0), ())
+        f.save(StrategyTotal(net=1.0, peak=1.0), ())
     assert f.path.read_text(encoding="utf-8") == "{hỏng"
 
 
@@ -176,14 +206,17 @@ HELD = {"broker": "dnse", "symbol": "VN30F2701", "qty": 1, "price": 1700.0, "sto
     json.dumps(changed(paper=[1])).encode(),
     json.dumps(part(net=None)).encode(), json.dumps(part(net="-1.5")).encode(), json.dumps(part(net=float("nan"))).encode(),
     json.dumps(part(net=True)).encode(), json.dumps(part(peak=float("inf"))).encode(),
-    json.dumps(part(peak=-3.0)).encode(),                          # mức cao nhất không bao giờ dưới 0
+    json.dumps(part(net=-5.0, peak=-3.0)).encode(),                # mức cao nhất không bao giờ dưới 0
     json.dumps(part(net=5.0)).encode(),                            # tổng cao hơn mức cao nhất
     json.dumps(part(since="hôm qua")).encode(),
-    json.dumps(part(held=[HELD | {"qty": 0}])).encode(), json.dumps(part(held=[HELD | {"price": None}])).encode(),
+    json.dumps(part(held=[HELD | {"qty": 0}])).encode(), json.dumps(part(held=[HELD | {"qty": True}])).encode(),
+    json.dumps(part(held=[HELD | {"qty": 1.5}])).encode(), json.dumps(part(held=[HELD | {"price": None}])).encode(),
     json.dumps(part(held=[HELD | {"stop": "x"}])).encode(), json.dumps(part(held=[{"symbol": "x"}])).encode(), json.dumps(part(held=None)).encode(),
     json.dumps(changed(lock={"at": "2027-01-05T14:31:00", "mode": "paper", "why": ""})).encode(),
     json.dumps(changed(lock={"at": None, "mode": "paper", "why": "x"})).encode(),
+    json.dumps(changed(lock={"at": "2027-01-05T14:31:00", "mode": "khác", "why": "x"})).encode(),
     json.dumps(changed(lock=True)).encode(), json.dumps(changed(past=None)).encode(), json.dumps(changed(reopened="có")).encode(),
+    json.dumps(changed(reopened={"at": "hôm qua", "idea": "004"})).encode(),
 ])
 def test_a_damaged_file_is_unknown_and_left_as_it_is(make, content):
     f = make()
@@ -230,6 +263,33 @@ def test_a_damaged_file_is_kept_aside_and_restored_from_the_log(make, logs):
     assert make().load()[0].net == -20.0
     [kept] = [p for p in f.path.parent.iterdir() if p != f.path]
     assert kept.read_bytes() == b"\0" * 99 and kept.name in said
+
+
+def test_a_number_the_disk_refused_is_still_in_the_log(make, logs, monkeypatch):
+    """Ghi trượt thì bot thử lại mỗi nhịp tim: số đó phải nằm trong log từ lần đầu, và chỉ một dòng."""
+    f = make()
+    on(f)
+    f.load()
+
+    def full(*a):
+        raise OSError(28, "No space left on device")
+    with monkeypatch.context() as m:
+        m.setattr(F, "write_json_atomic", full)
+        for _ in range(3):
+            with pytest.raises(OSError):
+                f.save(StrategyTotal(net=-42.0), ())
+    assert "".join(p.read_text(encoding="utf-8") for p in logs.iterdir()).count('"net": -42.0') == 1
+    f.path.unlink()
+    assert "−42 điểm" in on(make(), LATER, logs)
+
+
+def test_what_is_switched_on_after_a_rescue_is_in_the_log_too(make, logs):
+    """Mất file, lấy lại phần chạy thật từ log rồi bật thêm chạy giấy; mất file lần nữa thì cả hai vẫn lấy lại được."""
+    on(make("live"))
+    for _ in range(2):
+        make().path.unlink()
+        said = on(make(), LATER, logs)
+    assert "đã bật từ" in said and not make("live").load()[0].unusable
 
 
 def test_the_log_of_another_strategy_is_not_used(make, logs):
@@ -289,8 +349,8 @@ def locked_file(make, net=-200.0):
 
 def test_switching_on_does_not_unlock(make):
     locked_file(make)
-    for mode in ("paper", "live"):
-        with pytest.raises(NotNow, match="khoá"):
+    for mode in ("paper", "live"):                                 # khoá chung: nói rõ bị khoá lúc chạy giấy hay chạy thật
+        with pytest.raises(NotNow, match=r"đang bị khoá từ 08:41 28/12/2026 \(chạy giấy\): tụt 200 điểm"):
             on(make(mode), LATER)
     assert make().load()[0].locked
 

@@ -208,7 +208,7 @@ class Runner:
         total = s.strategy_total
         return (s.trades_today, s.consecutive_losses, s.realized_points_today, s.fees_points_today,
                 s.locked_for_day, s.kill_reason, s.emergency_reason, len(s.approved_order_ids),
-                total and (total.net, total.peak, total.locked), self._held())
+                total and total.locked)
 
     def _save_if_changed(self) -> None:
         """Lưu ngay khi bộ đếm rủi ro đổi — mất điện ngay sau khi chạm ngưỡng không được làm mất khoá (golive #12)."""
@@ -294,7 +294,7 @@ class Runner:
             await self._say(f"🛑 Chiến lược đang bị khoá từ {total.locked_at:%H:%M %d/%m/%Y} — KHÔNG giao dịch. {total.locked}")
         elif total.unusable:
             await self._say(f"🚨 Chưa biết tổng lãi nhiều ngày của chiến lược ({total.unusable}) — KHÔNG giao dịch. Muốn chạy chiến lược này "
-                            f"thì gõ lệnh dưới đây trong thư mục của bot, rồi khởi động lại bot (docs/runner.md):\n{self.strategy_file.command('on')}")
+                            f"thì gõ lệnh dưới đây trong thư mục của bot, rồi khởi động lại bot (docs/runner.md):\n{self.strategy_file.command()}")
         for b in self.brokers.values():
             await b.connect()
         for a in self.auth.values():
@@ -715,14 +715,13 @@ class Runner:
         if self._reported:
             return
         self._reported = True
-        self._save()
-        await self._say_queued()
         text = self.daily_report(reason)
         if self.report_dir is not None:
             try:
                 write_text_atomic(text, Path(self.report_dir) / f"daily_{now:%Y-%m-%d}.txt")
             except Exception:
                 log.exception("runner: ghi báo cáo lỗi")
+        self._save()
         await self._say(text)
 
     # ------------------------------------------------------------------ vòng lặp ----

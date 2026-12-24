@@ -125,7 +125,7 @@ def test_with_an_unknown_total_a_position_is_looked_after_but_nothing_is_opened(
     r.trade(1350.0)
     r.step()
     assert r.risk.approve(order, r.state).code is RejectCode.STRATEGY_TOTAL_UNKNOWN
-    assert not (tmp_path / "strategies").exists()
+    assert not (tmp_path / "strategies").exists() and "không thấy file" in r.state.strategy_total.unusable        # lý do thật không bị che
 
 
 # ------------------------------------------------------------------ ghi file ----
@@ -168,14 +168,53 @@ def test_the_stop_stays_known_while_the_position_is_being_closed(make, saved):
     assert saved()["held"][0]["stop"] == 1340.0
 
 
+def test_the_stop_of_an_old_trade_is_not_taken_for_the_new_one(make, saved):
+    r = make()
+    r.start()
+    r.open_position()
+    after(r, 63, 1339.0), after(r, 64, 1339.0)                     # thủng stop 1340, phẳng
+    r.state.positions[f"dnse:{SYM}"] = Position(SYM, -1, 1339.0, broker="dnse")
+    after(r, 65)
+    assert saved()["held"][0] | {"stop": None} == saved()["held"][0] and saved()["held"][0]["qty"] == -1
+
+
+def test_a_position_kept_over_a_restart_keeps_its_known_stop(make, saved, tmp_path):
+    """Broker còn giữ vị thế mà chưa có lệnh stop nào: bot chết thêm lần nữa thì vẫn phải biết stop cũ ở đâu."""
+    put(tmp_path, held=(Held("dnse", SYM, 1, 1350.5, 1340.0),))
+    r = make()
+    holding(r, 1, 1350.5)
+    assert r.start() is None and saved()["held"][0]["stop"] == 1340.0
+
+
+def broken(*a):
+    raise PermissionError("file đang bị khoá")
+
+
+def test_a_write_that_fails_on_the_way_out_is_told(make, tmp_path):
+    """Đang khoá, còn một vị thế mất dấu phải tính nốt mà ghi không được: bot thoát ngay sau đó, nên phải báo trước khi thoát."""
+    put(tmp_path, net=-200.0, held=(Held("dnse", SYM, 1, 1350.5, 1340.0),), locked="Đã tụt", locked_at=T0)
+    r = make()
+    r.runner.strategy_file.save = broken
+    assert r.start() == 2 and said(r, "🚨", "Không ghi được", "PermissionError")
+
+
+def test_the_last_write_is_told_when_it_fails(make):
+    r = make(start=CLOSE)
+    end = r.runner._finish
+
+    async def finish(*a):                                          # ổ đĩa hỏng ngay sau báo cáo cuối ngày
+        await end(*a)
+        r.runner.strategy_file.save = broken
+    r.runner._finish = finish
+    assert r.run(r.runner.run()) == 0
+    assert "Báo cáo" in r.notes[-2] and "Không ghi được" in r.notes[-1]
+
+
 def test_a_failed_write_blocks_new_trades_until_it_works_again(make, saved, monkeypatch):
     r = make(plan={"10:00": (1340.0,), "10:03": (1330.0,), "10:05": (1330.0,)})
     r.start()
     r.open_position()
     save = r.runner.strategy_file.save
-
-    def broken(*a):
-        raise PermissionError("file đang bị khoá")
     monkeypatch.setattr(r.runner.strategy_file, "save", broken)
     after(r, 63, 1339.0), after(r, 64, 1339.0), after(r, 65, 1339.0)          # thủng stop, phẳng
     assert len(said(r, "🚨", "Không ghi được", "PermissionError")) == 1
@@ -221,6 +260,27 @@ def test_a_closing_fill_that_hits_the_ceiling_is_told_though_nothing_is_open(mak
     after(r, 64, 1338.0)
     assert r.state.net_qty(SYM) == 0 and not r.state.working_orders
     assert len(said(r, "🚨", "khoá chiến lược")) == 1
+
+
+def test_a_lock_in_the_lunch_break_is_saved_at_once_and_the_position_closes_at_one(make, saved, tmp_path):
+    """Giá khớp cuối buổi sáng tới trễ, lúc sàn đã nghỉ: khoá ngay, còn lệnh đóng thì phải chờ sàn mở lại."""
+    put(tmp_path, net=-190.0)
+    r = make(start=datetime(2026, 11, 9, 11, 28), plan={"11:28": (1340.0,)})
+    r.start()
+
+    def at(hour, minute, second, price=None):
+        r.at(datetime(2026, 11, 9, hour, minute, second))
+        if price is not None:
+            r.trade(price)
+        r.step()
+    at(11, 28, 5, 1350.0), at(11, 29, 1), at(11, 29, 2, 1350.4)
+    for s in range(10, 60, 10):
+        at(11, 29, s, 1350.4)
+    assert r.state.net_qty(SYM) == 1 and saved()["lock"] is None
+    at(11, 30, 1, 1340.5)
+    assert saved()["lock"] and r.state.net_qty(SYM) == 1
+    at(13, 0, 1, 1340.5), at(13, 0, 2, 1340.5)
+    assert r.state.net_qty(SYM) == 0
 
 
 def test_after_the_lock_nothing_opens_for_the_rest_of_the_day(make, tmp_path):

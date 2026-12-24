@@ -73,8 +73,6 @@ def _checked(doc: Any, spec: str) -> dict:
         _when(count["since"])
         if _number(count["peak"]) < max(0.0, _number(count["net"])):
             raise ValueError("mức cao nhất thấp hơn tổng")
-        if not isinstance(count["held"], list):
-            raise ValueError("danh sách vị thế")
         for h in count["held"]:
             _held(h)
     if (lock := doc["lock"]) is not None:
@@ -83,7 +81,6 @@ def _checked(doc: Any, spec: str) -> dict:
             raise ValueError("phần khoá")
     if (again := doc["reopened"]) is not None:
         _when(again["at"])
-        again["idea"]
     if not isinstance(doc["past"], list):
         raise ValueError("phần lịch sử")
     return doc
@@ -134,16 +131,16 @@ class StrategyFile:
         except NotNow:
             now = None                                 # file vừa mất hoặc hỏng trong lúc bot chạy: bản trong bộ nhớ là bản đúng
         doc = copy.deepcopy(now or self._doc)
-        doc[self.mode] = {"since": (doc[self.mode] or self._doc[self.mode])["since"], "net": total.net, "peak": total.peak, "held": [asdict(h) for h in held]}
+        doc[self.mode] = {"since": self._doc[self.mode]["since"], "net": total.net, "peak": total.peak, "held": [asdict(h) for h in held]}
         if total.locked and doc["lock"] is None:
             doc["lock"] = {"at": total.locked_at.isoformat(), "mode": self.mode, "why": total.locked}
         if doc != now:
             self._write(doc)
         self._doc = doc
 
-    def command(self, verb: str) -> str:
-        """Lệnh người dùng gõ trên máy chạy bot (Windows), trong thư mục của bot."""
-        return rf".venv\Scripts\python.exe scripts\strategy_switch.py {verb} {self.spec}" + (" --live" if verb == "on" and self.mode == "live" else "")
+    def command(self) -> str:
+        """Lệnh bật, người dùng gõ trên máy chạy bot (Windows), trong thư mục của bot."""
+        return rf".venv\Scripts\python.exe scripts\strategy_switch.py on {self.spec}" + (" --live" if self.mode == "live" else "")
 
     def line(self, total: StrategyTotal, ceiling: float) -> str:
         """Một câu cho người đọc: tổng, mức cao nhất, còn cách trần bao xa."""
@@ -191,7 +188,7 @@ class StrategyFile:
         try:
             doc = self._read()
         except NotNow as exc:
-            raise NotNow(f"{exc}. Lấy lại số cũ và khoá cũ từ log trước đã:\n{self.command('on')}") from None
+            raise NotNow(f"{exc}. Lấy lại số cũ và khoá cũ từ log trước đã:\n{self.command()}") from None
         if not doc["lock"]:
             raise NotNow("Chiến lược này không bị khoá.")
         if doc["reopened"]:
@@ -213,7 +210,8 @@ class StrategyFile:
         return {"since": now.isoformat(), "net": 0.0, "peak": 0.0, "held": []}
 
     def _locked(self, doc: dict) -> str:
-        return f"Chiến lược đang bị khoá từ {_when(doc['lock']['at']):%H:%M %d/%m/%Y}: {doc['lock']['why']}"
+        lock = doc["lock"]
+        return f"Chiến lược đang bị khoá từ {_when(lock['at']):%H:%M %d/%m/%Y} ({MODES[lock['mode']]}): {lock['why']}"
 
     def _read(self) -> dict:
         try:
@@ -249,6 +247,6 @@ class StrategyFile:
 
     def _record(self, row: dict) -> Optional[tuple[datetime, dict]]:
         try:
-            return (_when(row["ts"]), _checked(row["data"], self.spec)) if row["strategy"] == self.spec else None
+            return _when(row["ts"]), _checked(row["data"], self.spec)
         except (ValueError, KeyError, TypeError):
             return None

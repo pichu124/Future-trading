@@ -836,6 +836,13 @@ class TestStrategyDrawdown:
         assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]
         assert env.state.strategy_total.locked
 
+    def test_a_rounding_error_does_not_hide_the_ceiling(self, env):
+        """Cộng 1.000 lần 0,2 điểm phí thì máy ra 199,99999999999 chứ không phải 200."""
+        for _ in range(1000):
+            env.rm._add_to_total(env.state, -0.2)
+        assert -200 < env.state.strategy_total.net < -199.9999
+        assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]
+
     def test_a_fall_from_the_peak_locks_even_while_still_in_profit(self, env):
         """Đang lãi 30 triệu mà rơi còn 10 triệu thì cũng khoá."""
         env.state.strategy_total = StrategyTotal(net=300.0, peak=300.0)

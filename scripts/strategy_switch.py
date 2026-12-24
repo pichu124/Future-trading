@@ -41,19 +41,20 @@ RESTART = 'Bot đọc số này lúc khởi động. Nếu hôm nay bot đã t�
 def _bot_off(settings: Settings) -> Iterator[Path]:
     """Giữ chỗ của bot trong lúc sửa file: bot đang chạy thì không làm gì, và bot không khởi động chen vào giữa được. Trả về `state_dir`."""
     check_allowed_machine(settings.get("live.allowed_machine"))
-    state, logs = settings.path("paths.state_dir"), settings.path("paths.log_dir")
-    for folder in (state, logs):
-        assert_not_in_sync_folder(folder)
+    state = settings.path("paths.state_dir")
+    assert_not_in_sync_folder(state)
     try:
         lock = InstanceLock(state / "bot.lock", mode="strategy_switch", stale_after_s=float(settings.get("live.lock_stale_after_seconds", 120))).acquire()
     except LockHeld as exc:
         raise NotNow(f"Tắt bot rồi gõ lại lệnh này. {exc}") from None
-    handler = setup_logging(logs, prefix=LOG_PREFIX, console=False)              # mất file thì lần sau lấy lại số từ log này
     try:
-        yield state
+        handler = setup_logging(settings.path("paths.log_dir"), prefix=LOG_PREFIX, console=False)  # mất file thì lần sau lấy lại số từ log này
+        try:
+            yield state
+        finally:
+            logging.getLogger().removeHandler(handler)
+            handler.close()
     finally:
-        logging.getLogger().removeHandler(handler)
-        handler.close()
         lock.release()
 
 
@@ -100,7 +101,7 @@ def status(state: Path, ceiling: float) -> tuple[str, bool]:
     """(tổng lãi và khoá của mọi chiến lược đã bật, có file nào hỏng không)."""
     lines, broken = [], False
     for path in sorted((state / "strategies").glob("*.json")):
-        files = [StrategyFile(state, ":".join(path.stem.rsplit("-", 1)), mode) for mode in MODES]
+        files = [StrategyFile(state, path.stem.replace("-", ":"), mode) for mode in MODES]
         read = [f.load() for f in files]
         lines.append(files[0].spec)
         if not any(f.loaded for f in files):

@@ -4,7 +4,6 @@
 
 - **Chờ người dùng, một lần trên laptop:** sau `git pull`, bot chạy giấy #3 không giao dịch cho tới khi được bật (`docs/runner.md`, mục "Luật tự tắt"). Chưa bật thì sáng nào nó cũng nhắn 🚨
   kèm đúng lệnh phải gõ, rồi thoát.
-
 - **Người dùng duyệt 24/12/2026: “Đồng ý cả ba, trần 20 triệu, làm đi”**, tức là khuôn vào/ra chung cho mọi ý ở sân tập, hai luật tự tắt dưới đây, và lời dặn mới của việc lưu nến SSI
   sáng thứ Bảy (đã sửa cùng ngày).
 - Hai luật, chi tiết ở cuối mục 7 của `research/self_learning_design_2026-12.md`: (1) trần sụt giảm 200 điểm (20 triệu đồng) tính từ đỉnh lãi của từng chiến lược, chạm là đóng hết và khoá, chỉ người
