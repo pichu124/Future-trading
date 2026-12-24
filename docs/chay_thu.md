@@ -119,6 +119,7 @@ ghi rồi thì máy không ghi trùng.
 | `chưa commit: …` | thư mục đang đứng có file sửa dở: commit chúng, hoặc bỏ chỗ sửa, rồi gõ lại |
 | `chỉ ý đã được XÁC NHẬN mới mở lại được`, `không có sổ chạy thử nào` | lệnh `reopen` từ chối: ý chưa qua xong lượt đầu, hoặc chưa bao giờ chạy thử. Không có đường vòng nào khác |
 | `… ở đây khác bản đã được XÁC NHẬN` | code chiến lược đã sửa sau khi được xác nhận. Trả file đó về bản cũ (nhờ AI), hoặc đăng ký bản mới như một ý mới trong file mang tên khác |
+| `theo đồng hồ của máy này thì chỉ đếm được từ phiên …`, `… theo đồng hồ của máy này hôm nay đã là …` | ngày giờ của máy sai (hay gặp khi máy hết pin), hoặc nhiều tuần chưa lưu nến. Chưa ghi gì và chưa mất lượt: sửa ngày giờ, hoặc lưu nến, rồi gõ lại |
 | `… bắt đầu từ …, trước lúc chiến lược bị khoá` | ý đã dùng mất lượt thứ hai cho một lần khoá trước: không mở lại được nữa |
 | `chưa biết đã ghi được chưa` | mất mạng ngay sau khi đẩy: gõ lại. Đã ghi xong mà lần nhìn chưa kịp in ra thì máy chỉ lệnh xem lại (`--report`) |
 | `lời duyệt chưa có trên GitHub`, `hồ sơ bị sửa sau khi duyệt`, `khác bản đã đo ở sân tập` | làm đúng như lời báo rồi gõ lại **ngay hôm đó**. Sổ chưa có dòng đầu nên chưa hỏng gì, nhưng mỗi ngày chậm là mất hẳn một phiên |

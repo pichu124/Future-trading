@@ -79,6 +79,9 @@ class FakeLock:
             raise LockHeld("bị chiếm")
         self.beats += 1
 
+    def mine(self):
+        return not self.lost
+
 
 class Rig:
     def __init__(self, session_cfg, cal, tmp_path, start=T0, plan=None, commands=None, strategy_file=None, **risk_over):

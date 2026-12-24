@@ -12,7 +12,7 @@ import pytest
 
 from backtest.exam import forward, lock, registry
 from core.models import StrategyTotal
-from core.settings import MissingSetting, Settings, load_settings
+from core.settings import BadSettings, MissingSetting, Settings, load_settings
 from live.instance_lock import InstanceLock
 from live.strategy_file import Held, StrategyFile
 from monitoring.logger import setup_logging
@@ -203,6 +203,16 @@ def test_status_says_a_damaged_file(w):
     assert f.read_bytes() == b"\0" * 40
 
 
+@pytest.mark.parametrize("name", ["{} (2).json", "{} - Copy.json", "ghi chú.json"])
+def test_a_spare_copy_does_not_hide_the_others(w, name):
+    """Đổi máy thì người dùng tự chép thư mục này sang. Trùng tên thì Windows giữ cả hai, bản sau thêm " (2)" hoặc " - Copy"."""
+    w.type("on", SPEC)
+    f = StrategyFile(w.state, SPEC, "paper").path
+    (spare := f.with_name(name.format(f.stem))).write_bytes(f.read_bytes())
+    code, said = w.type("status")
+    assert code == 1 and spare.name in said and "dời" in said and "từ 25/12/2026 (chạy giấy): 0 điểm" in said and spare.exists()
+
+
 # ------------------------------------------------------------------ mở lại ----
 
 EVENING = datetime(2027, 1, 12, 20, 0)
@@ -282,6 +292,14 @@ def test_what_the_new_run_refuses_is_said(shut, run, why):
     run.refuses = why
     code, said = shut.type("reopen", SPEC, now=EVENING)
     assert code == 1 and why.args[0] in said and "Traceback" not in said and shut.total().locked
+    assert "phiên AI" in said                                      # người không biết lập trình phải biết làm gì tiếp
+    assert ("mạng" in said and "gõ lại" in said) == isinstance(why, lock.Unsure)
+
+
+def test_a_misspelt_strategy_is_not_taken_for_a_lost_file(shut, run):
+    """Gõ sai tên thì cũng không thấy file. Bảo người dùng lấy lại số cũ bằng `on` với chính cái tên sai là chỉ sai đường."""
+    code, said = shut.type("reopen", SPEC[:-1], now=EVENING)
+    assert code == 1 and "Không có chiến lược nào tên" in said and "strategy_switch.py on" not in said and run.asked == []
 
 
 def test_stopping_it_halfway_is_no_harm(shut, run):
@@ -334,6 +352,24 @@ def test_an_unknown_command_is_refused(w):
     for args in ([], ["off", SPEC], ["on"], ["status", SPEC], ["reopen"], ["reopen", SPEC, "--live"]):
         with pytest.raises(SystemExit):
             S.main(args, settings=w.settings, now=NOW)
+
+
+@pytest.mark.parametrize("args", [["on", SPEC], ["status"], ["reopen", SPEC]])
+def test_a_broken_settings_file_is_one_sentence(w, monkeypatch, args):
+    """`git pull` xung đột ở config/settings.yaml: một trang lỗi tiếng Anh thì người dùng không biết sửa ở đâu."""
+    def broken():
+        raise BadSettings("config/settings.yaml: gõ sai ở dòng 287")
+    monkeypatch.setattr(S, "load_settings", broken)
+    w.capfd.readouterr()
+    assert S.main(args, now=NOW) == 1
+    assert w.capfd.readouterr() == ("", "config/settings.yaml: gõ sai ở dòng 287\n")
+
+
+def test_an_empty_ceiling_is_one_sentence_too(w):
+    w.type("on", SPEC)
+    risk = {**w.settings._data["risk"], "max_strategy_drawdown_points": None}
+    code, said = w.type("status", settings=Settings({**w.settings._data, "risk": risk}))
+    assert code == 1 and said.startswith("Chưa điền 'risk.max_strategy_drawdown_points'")
 
 
 def test_output_survives_a_windows_pipe():

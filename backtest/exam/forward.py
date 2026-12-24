@@ -37,6 +37,7 @@ from core.settings import BadSettings, MissingSetting, Settings, load_holidays, 
 BARS = "ssi/ohlc1m"                                        # thư mục nến hợp đồng trên nhánh lưu nến (docs/ssi_archive.md)
 EXTRA = 5                                                  # nạp dư chừng này phiên so với lịch sử mà ý cần
 OVER = time(15)                                            # file lưu trước giờ này của chính ngày đó thì chưa đủ phiên
+LATE = 31                                                  # ngày. Kho nến lưu mỗi tuần, nên cũ hơn thế thì hoặc kho bị bỏ quên, hoặc đồng hồ máy sai
 HOLIDAYS = "config/holidays.yaml"
 _TROUBLE = (NotAllowed, lock.Unsure, lock.Tampered, runner.Killed, fence.SealedDates, MissingSetting, BadSettings)
 Key = tuple[str, date]                                     # (hợp đồng, phiên)
@@ -353,10 +354,17 @@ def _load_from(start: date, history: int, cal: TradingCalendar) -> date:
     return first
 
 
-def _begin(week: Week, idea: str, job: Job) -> Rows:
-    """Dòng đầu: đếm từ phiên giao dịch đầu tiên mà chưa ai thấy giá."""
-    cal = week.cal
-    start = free = cal.next_trading_day(max([week.today, *(d for _, d in week.files.first)]))
+def _begin(week: Week, idea: str, job: Job, after: date = date.min) -> Rows:
+    """Dòng đầu: đếm từ phiên giao dịch đầu tiên mà chưa ai thấy giá, và phải sau ngày `after`. Ngày này lên GitHub rồi thì không sửa được nữa, nên ngờ đồng hồ
+    của máy sai là dừng."""
+    cal, newest = week.cal, max((d for _, d in week.files.first), default=week.today)
+    start = free = cal.next_trading_day(max(week.today, newest))
+    if (week.today - newest).days > LATE:
+        raise NotAllowed(f"kho nến mới lưu tới {vn(newest)} mà theo đồng hồ của máy này hôm nay đã là {vn(week.today)}: ngày giờ của máy sai, hoặc nhiều tuần rồi "
+                         "chưa lưu nến (docs/ssi_archive.md). Chưa ghi gì. Sửa chỗ sai rồi gõ lại")
+    if start <= after:
+        raise NotAllowed(f"theo đồng hồ của máy này thì chỉ đếm được từ phiên {vn(start)}, không sau ngày chiến lược bị khoá ({vn(after)}): ngày giờ của máy đang sai, "
+                         f"hoặc đã sai lúc khoá. Chưa ghi gì. Sửa ngày giờ rồi gõ lại; ngày giờ đang đúng thì đợi qua ngày {vn(after)} rồi gõ lại")
     while not fence.allowed(free, "forward"):
         free = cal.next_trading_day(free)
     if free != start:                                              # ghi ngày bắt đầu rồi thì không dời lại được nữa, tức là máy đã quyết thay
@@ -408,8 +416,14 @@ def _more(week: Week, idea: str, job: Job, rows: Rows) -> None:
             week.say(_look_line(x, mine[0]["alpha"], pages[x["look"]]))
         if "closed" in x:
             week.say(f"  Code của ý báo lỗi ở phiên {vn(x['closed'])}: {BROKE}. Sửa code là một ý mới, phải đăng ký bằng số chưa dùng.")
-    if idea != ledger.idea_of(idea) and ledger.progress(mine)["word"] == YES:
-        week.say(f"  Người dùng mở lại được chiến lược: trên máy chạy bot, tắt bot rồi gõ python scripts/strategy_switch.py reopen {job.x['strategy']}")
+    _tell_the_user(week, idea, job, mine)
+
+
+def _tell_the_user(week: Week, idea: str, job: Job, rows: Rows) -> None:
+    """Lượt thứ hai đã XÁC NHẬN thì phiên AI thứ Bảy nhắn lại câu này. Lệnh xem lại cũng in nó: lần gõ ghi sổ có thể đã bị ngắt trước khi in ra."""
+    if idea != ledger.idea_of(idea) and ledger.progress(rows)["word"] == YES:
+        week.say("  Người dùng mở lại được chiến lược: trên máy chạy bot, tắt bot rồi gõ "
+                 rf".venv\Scripts\python.exe scripts\strategy_switch.py reopen {job.x['strategy']}")
 
 
 def _again(week: Week, idea: str, job: Job, rows: Rows) -> None:
@@ -425,6 +439,7 @@ def _again(week: Week, idea: str, job: Job, rows: Rows) -> None:
     week.say(f"{_name(idea, job)}: {ledger.status(rows)}.")
     for x in looks:
         week.say(_look_line(x, rows[0]["alpha"], pages[x["look"]]))
+    _tell_the_user(week, idea, job, rows)
 
 
 def _keep(week: Week, idea: str, rows: Rows, out: Path) -> dict[int, Path]:
@@ -464,14 +479,14 @@ def second(place: lock.Place, now: datetime, spec: str, locked_at: datetime, say
     first = {i: b.rows for i, b in books.items() if b.rows and i == ledger.idea_of(i)}
     mine = {i: rows for i, rows in first.items() if registry.as_locked(place.root, i, rows[0])["strategy"] == spec}
     if not mine:
-        raise NotAllowed(f"{spec} không có sổ chạy thử nào, mà chỉ ý đã được {YES} mới mở lại được. Muốn dùng tiếp nó thì đăng ký như một ý mới "
-                         "(docs/phong_thi.md)")
+        raise NotAllowed(f"{spec} không có sổ chạy thử nào, mà chỉ ý đã được {YES} mới mở lại được. Muốn dùng tiếp nó thì đăng ký như một ý mới, "
+                         "trong file mang tên khác (docs/phong_thi.md)")
     if not (done := [i for i, rows in mine.items() if ledger.progress(rows)["word"] == YES]):
         raise NotAllowed(f"chỉ ý đã được {YES} mới mở lại được. " + ". ".join(f"Ý {i} chưa được: {ledger.status(rows)}" for i, rows in mine.items()))
     here, differ = registry.sources(place.root, spec), {}
     for i in done:
         was = registry.sources(place.root, spec, mine[i][0]["commit"])
-        differ[i] = sorted(f for f in {*here, *was} if here.get(f) != was.get(f))
+        differ[i] = sorted(f for f in here if here[f] != was.get(f))      # thêm hay bớt một file phụ thì dòng import cũng đổi, nên file gọi nó đã khác
     if not (same := [i for i in done if not differ[i]]):
         raise NotAllowed(f"{', '.join(differ[done[-1]])} ở đây khác bản đã được {YES} (ý {done[-1]}), nên chạy thử lại bản cũ không nói gì về bản bot đang "
                          "chạy. Trả code về bản cũ rồi gõ lại, hoặc đăng ký bản mới như một ý mới, trong file mang tên khác")
@@ -480,9 +495,7 @@ def second(place: lock.Place, now: datetime, spec: str, locked_at: datetime, say
         if book.trouble:
             raise lock.Tampered(book.trouble)
     if again not in books:
-        job = _job(place, there, idea, mine[idea], locks, words)
-        _must_be_measured(place, job)
-        books[again] = ledger.Book(_begin(week, again, job))
+        books[again] = ledger.Book(_begin(week, again, _job(place, there, idea, mine[idea], locks, words), locked_at.date()))
         runner.archive_only_grows(place)
     rows = books[again].rows
     if date.fromisoformat(rows[0]["start"]) <= locked_at.date():

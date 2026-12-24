@@ -162,11 +162,18 @@ class InstanceLock:
         self._held = True
         return self
 
+    def _is_mine(self, info: Optional[LockInfo]) -> bool:
+        return info is not None and info.machine == self.machine and info.pid == self.pid
+
+    def mine(self) -> bool:
+        """File khoá còn ghi tên tiến trình này? Chỉ xem: tiến trình vừa bị treo lâu phải biết điều đó trước khi ghi vào `state_dir`."""
+        return self._held and self._is_mine(self.holder())
+
     def heartbeat(self) -> None:
         if not self._held:
             raise RuntimeError("Chưa giữ khoá")
         info = self.holder()
-        if info is None or info.machine != self.machine or info.pid != self.pid:
+        if not self._is_mine(info):
             self._held = False
             raise LockHeld("Khoá đã bị phiên khác chiếm — dừng ngay để tránh lệnh đôi")
         write_json_atomic(self._payload(started_at=info.started_at), self.path)
@@ -174,8 +181,7 @@ class InstanceLock:
     def release(self) -> None:
         if not self._held:
             return
-        info = self.holder()
-        if info is not None and info.machine == self.machine and info.pid == self.pid:
+        if self._is_mine(self.holder()):
             try:
                 self.path.unlink()
             except FileNotFoundError:

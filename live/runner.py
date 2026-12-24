@@ -35,6 +35,7 @@ import argparse
 import asyncio
 import inspect
 import logging
+import math
 import os
 import re
 import sys
@@ -54,7 +55,7 @@ from monitoring.stall import StallDetector, stall_message  # noqa: E402
 from core.bars import BarBuilder  # noqa: E402
 from core.clock import MarketClock, SessionState  # noqa: E402
 from core.execution import ExecutionManager  # noqa: E402
-from core.models import AccountState, Bar, SignalAction, Tick  # noqa: E402
+from core.models import AccountState, Bar, Signal, SignalAction, Tick  # noqa: E402
 from core.settings import Settings  # noqa: E402
 from feeds.base import DataFeed  # noqa: E402
 from live import warmup  # noqa: E402
@@ -243,6 +244,9 @@ class Runner:
         total.unusable = ""
 
     def _save(self) -> None:
+        """Bot bị treo lâu quá thì bản khác đã lên thay: các file này giờ là của bản đó, đè số cũ lên là xoá mất phần lãi lỗ nó vừa ghi."""
+        if self.lock is not None and not self.lock.mine():
+            return
         self._save_total()
         if self.state_path is not None:
             try:
@@ -337,17 +341,30 @@ class Runner:
         return None
 
     async def _count_vanished(self, before: Sequence[Held], today: bool) -> None:
-        """Lần trước bot chết lúc đang giữ lệnh: phần nào broker không còn giữ thì tính nốt vào tổng lãi, như đã thoát ở stop."""
+        """Lần trước bot chết lúc đang giữ lệnh: phần nào broker không còn giữ thì tính nốt vào tổng lãi. Hai lệnh ngược chiều của một hợp đồng (đối ứng khẩn
+        cấp) đã cố định lãi lỗ ở hai giá vào; còn lại thì như đã thoát ở stop."""
+        gone = []
         for h in before:
             now = self.state.positions.get(f"{h.broker}:{h.symbol}")
             left = now.qty if now is not None and now.qty * h.qty > 0 else 0
-            if abs(left) >= abs(h.qty):
-                continue
-            gone = h.qty - left
-            points = self.risk.note_vanished(self.state, gone, h.price, h.stop, today=today)
-            how = "coi như lỗ bằng ngưỡng lỗ ngày (không biết stop ở đâu)" if h.stop is None else f"tính như đã thoát ở stop {vn(h.stop)}"
-            await self._say(f"⚠️ Lần trước bot dừng lúc đang giữ {h.symbol} {gone:+d} giá {vn(h.price)}, giờ broker không còn: không biết đã thoát ở "
-                            f"giá nào nên {how}, {vn(points, sign=True)} điểm vào tổng lãi của chiến lược")
+            if abs(left) < abs(h.qty):
+                gone.append(replace(h, qty=h.qty - left))
+
+        async def count(what: str, how: str, qty: int, price: float, out: Optional[float]) -> None:
+            points = self.risk.note_vanished(self.state, qty, price, out, today=today)
+            await self._say(f"⚠️ Lần trước bot dừng lúc đang giữ {what}, giờ broker không còn: {how}, {vn(points, sign=True)} điểm vào tổng lãi của "
+                            "chiến lược")
+        while gone:
+            h = gone.pop(0)
+            for i, other in enumerate(gone):
+                if h.symbol == other.symbol and h.qty * other.qty < 0:
+                    n = min(h.qty, -other.qty, key=abs)
+                    await count(f"{h.symbol} {n:+d} giá {vn(h.price)} ({h.broker}) và {-n:+d} giá {vn(other.price)} ({other.broker})",
+                                "hai lệnh ngược chiều nên lãi lỗ đã cố định", n, h.price, other.price)
+                    h, gone[i] = replace(h, qty=h.qty - n), replace(other, qty=other.qty + n)
+            if h.qty:
+                how = "coi như lỗ bằng ngưỡng lỗ ngày (không biết stop ở đâu)" if h.stop is None else f"tính như đã thoát ở stop {vn(h.stop)}"
+                await count(f"{h.symbol} {h.qty:+d} giá {vn(h.price)}", f"không biết đã thoát ở giá nào nên {how}", h.qty, h.price, h.stop)
 
     def _otp_targets(self) -> dict[str, Any]:
         out = {n: b for n, b in self.brokers.items() if callable(getattr(b, "submit_otp", None))}
@@ -545,7 +562,7 @@ class Runner:
         for bar in bars:
             ctx = self._ctx(bar)
             try:
-                signals = list(self.strategy.on_bar(bar, ctx) or ())
+                signals = self._ask(bar, ctx)
             except Exception as exc:
                 log.exception("runner: strategy lỗi khi nạp lại bar %s", bar.start)
                 broke.append((bar, exc))
@@ -578,10 +595,20 @@ class Runner:
                 await self._say(f"⚠️ Chiến lược có tín hiệu {getattr(sig.action, 'value', sig.action)} ở nến "
                                 f"{bar.start:%H:%M} trong lúc bot không chạy — không vào bù (đã lỡ)")
 
+    def _ask(self, bar: Bar, ctx: StrategyContext) -> list[Signal]:
+        """Tín hiệu của chiến lược ở nến này. Thứ vô nghĩa (giá NaN vì numpy chia cho 0, `None`…) cũng là code hỏng: ném lỗi như khi chính nó ném."""
+        signals = list(self.strategy.on_bar(bar, ctx) or ())
+        for s in signals:
+            prices = [p for p in (s.stop_loss, s.take_profit, *(px for px, _ in s.take_profits)) if p is not None]
+            if not (isinstance(s.action, SignalAction) and s.symbol == bar.symbol and s.qty == int(s.qty) >= 1
+                    and all(math.isfinite(p) and p > 0 for p in prices)):
+                raise ValueError(f"tín hiệu không hợp lệ: {s!r}")
+        return signals
+
     async def _on_bar(self, bar: Bar) -> None:
         ctx = self._ctx(bar)
         try:
-            signals = list(self.strategy.on_bar(bar, ctx) or ())
+            signals = self._ask(bar, ctx)
         except Exception:
             log.exception("runner: strategy lỗi ở bar %s", bar.start)
             self.risk.note_strategy_bar(self.state, bar.symbol, ok=False)      # đang giữ lệnh mà lỗi nhiều nến liền ⇒ risk đóng hết

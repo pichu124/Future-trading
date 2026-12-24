@@ -8,7 +8,7 @@ from datetime import datetime, time, timedelta
 
 import pytest
 
-from core.models import AccountState, Order, OrderType, Position, Side, StrategyTotal, Tick
+from core.models import AccountState, Order, OrderType, Position, Side, Signal, SignalAction, StrategyTotal, Tick
 from live.runner import Runner
 from live.strategy_file import Held, StrategyFile
 from risk.risk_manager import RejectCode
@@ -210,6 +210,35 @@ def test_the_last_write_is_told_when_it_fails(make):
     assert "Báo cáo" in r.notes[-2] and "Không ghi được" in r.notes[-1]
 
 
+@pytest.mark.parametrize("wakes", ["ở nhịp tim", "đang ghi dở", "vì Ctrl+C"])
+def test_a_bot_that_lost_its_lock_leaves_the_files_to_the_other_one(make, saved, tmp_path, wakes):
+    """Bot bị treo lâu quá, người dùng mở bản khác, bản đó giao dịch rồi thoát. Bản này tỉnh lại mà ghi số cũ của nó đè lên thì khoản lỗ vừa rồi biến
+    mất khỏi trần sụt giảm, và lệnh cũ sống lại trong file."""
+    r = make()
+    r.start(), r.open_position()
+    put(tmp_path, net=-22.0)
+    (tmp_path / "state.json").write_text("của bản kia", encoding="utf-8")
+    r.lock.lost = True
+
+    async def nothing():
+        return None
+
+    async def stopped():
+        raise KeyboardInterrupt
+    r.runner.startup = nothing
+    if wakes == "đang ghi dở":
+        r.runner._save()
+    elif wakes == "vì Ctrl+C":
+        r.runner.step = stopped
+        with pytest.raises(KeyboardInterrupt):
+            r.run(r.runner.run())
+    else:
+        r.at(T0 + timedelta(hours=1))
+        assert r.run(r.runner.run()) == 3 and said(r, "🚨", "Mất khoá")
+    assert saved()["net"] == -22.0 and saved()["held"] == []
+    assert (tmp_path / "state.json").read_text(encoding="utf-8") == "của bản kia"
+
+
 def test_a_failed_write_blocks_new_trades_until_it_works_again(make, saved, monkeypatch):
     r = make(plan={"10:00": (1340.0,), "10:03": (1330.0,), "10:05": (1330.0,)})
     r.start()
@@ -354,6 +383,46 @@ def test_a_lost_position_without_a_known_stop_counts_as_the_daily_limit(make, tm
     assert said(r, "⚠️", "không biết stop")
 
 
+@pytest.mark.parametrize("one, other, net", [
+    ((1, 1350.5, 1340.0), (-1, 1345.9, None), -4.6),               # mua 1350,5 ở DNSE, đối ứng bán 1345,9 ở SSI
+    ((-1, 1350.5, 1360.0), (1, 1352.0, None), -1.5),
+    ((-1, 1345.9, None), (1, 1350.5, 1340.0), -4.6),
+    ((2, 1350.5, 1340.0), (-1, 1345.9, None), -4.6 - 10.5),        # đối ứng được một nửa: nửa kia như đã thoát ở stop
+    ((1, 1350.5, 1340.0), (-2, 1345.9, None), -4.6 - 20.0),        # 20 = ngưỡng lỗ ngày của cấu hình test
+])
+def test_two_opposite_legs_that_are_both_gone_count_at_their_own_prices(make, saved, tmp_path, one, other, net):
+    """Broker mất kết nối, bot đối ứng bên broker kia: lãi lỗ cố định từ lúc đó. Người dùng tự đóng cả hai chân trên app lúc bot tắt thì đúng khoản đó vào
+    tổng, chứ không phải một lần chạm stop cộng một lần lỗ hết ngưỡng ngày: tính quá tay có thể khoá oan chiến lược nửa năm."""
+    put(tmp_path, held=(Held("dnse", SYM, *one), Held("ssi", SYM, *other)))
+    r = make()
+    assert r.start() is None and saved()["net"] == pytest.approx(net) and saved()["held"] == []
+    [pair] = said(r, "⚠️", "không còn", "ngược chiều")
+    assert "(dnse)" in pair and "(ssi)" in pair and ("−4,6 điểm" in pair or "−1,5 điểm" in pair)
+    assert len(said(r, "⚠️", "không còn")) == (1 if one[0] == -other[0] else 2)
+
+
+def test_legs_of_two_contracts_do_not_cancel_out(make, tmp_path):
+    put(tmp_path, held=(Held("dnse", SYM, 1, 1350.5, 1340.0), Held("ssi", "VN30F2612", -1, 1345.9, None)))
+    r = make()
+    r.start()
+    assert r.state.strategy_total.net == pytest.approx(-10.5 - 20.0) and not said(r, "ngược chiều")
+
+
+def test_legs_on_the_same_side_are_not_a_pair(make, tmp_path):
+    put(tmp_path, held=(Held("dnse", SYM, 1, 1350.5, 1340.0), Held("ssi", SYM, 1, 1345.5, 1340.0)))
+    r = make()
+    r.start()
+    assert r.state.strategy_total.net == pytest.approx(-10.5 - 5.5) and not said(r, "ngược chiều")
+
+
+def test_a_leg_the_broker_still_holds_is_not_part_of_the_pair(make, tmp_path):
+    put(tmp_path, held=(Held("dnse", SYM, 1, 1350.5, 1340.0), Held("ssi", SYM, -1, 1345.9, None)))
+    r = make()
+    holding(r, 1, 1350.5)
+    r.start()
+    assert r.state.strategy_total.net == -20.0 and not said(r, "ngược chiều")
+
+
 # ------------------------------------------------------------------ code của chiến lược báo lỗi ----
 
 class Breaks:
@@ -392,6 +461,45 @@ def test_three_bad_bars_while_holding_close_and_lock_the_day(make, tmp_path):
     assert r2.state.locked_for_day and "báo lỗi" in r2.state.day_lock_reason
 
 
+NAN = float("nan")
+
+
+@pytest.mark.parametrize("bad", [
+    lambda b: [None],
+    lambda b: [Signal(SignalAction.ENTER_LONG, b.start, b.symbol, stop_loss=NAN)],          # numpy chia cho 0 ra NaN chứ không báo lỗi
+    lambda b: [Signal(SignalAction.ENTER_LONG, b.start, b.symbol, stop_loss=1340.0, take_profit=NAN)],
+    lambda b: [Signal(SignalAction.ENTER_LONG, b.start, b.symbol, stop_loss=1340.0, take_profits=((float("inf"), 1),))],
+    lambda b: [Signal(SignalAction.ENTER_LONG, b.start, b.symbol, stop_loss=-5.0)],
+    lambda b: [Signal(SignalAction.ENTER_LONG, b.start, b.symbol, stop_loss="1340")],
+    lambda b: [Signal("ENTER_LONG", b.start, b.symbol, stop_loss=1340.0)],                  # chữ, không phải SignalAction: bot sẽ hiểu là bán
+    lambda b: [Signal(SignalAction.EXIT, b.start, None)],                                   # xin thoát một hợp đồng không có
+    lambda b: [Signal(SignalAction.EXIT, b.start, b.symbol, qty=0)],
+    lambda b: [Signal(SignalAction.EXIT, b.start, b.symbol, qty=1.5)],
+    lambda b: 5,
+])
+def test_a_signal_that_makes_no_sense_is_a_bad_bar_too(make, bad):
+    """Code hỏng không phải lúc nào cũng ném lỗi. Trả về thứ vô nghĩa thì cũng phải đếm, không thì luật ba nến không bảo vệ được gì."""
+    r = make()
+    plan = r.runner.strategy.on_bar
+    r.runner.strategy.on_bar = lambda b, ctx: bad(b) if b.start.minute >= 2 else plan(b, ctx)
+    r.start()
+    r.open_position()
+    minutes(r, 1, 3)
+    assert r.state.net_qty(SYM) == 1 and len(said(r, "⚠️", "Strategy lỗi")) == 2
+    minutes(r, 4, 4)
+    assert [o.tag for o in r.state.working_orders.values()] == ["flatten"] and said(r, "🚨", "FLATTEN_ALL", "3 nến liền")
+
+
+def test_a_signal_with_numpy_numbers_is_fine(make):
+    np = pytest.importorskip("numpy")
+    r = make()
+    r.runner.strategy.on_bar = lambda b, ctx: [] if ctx.position_qty else [
+        Signal(SignalAction.ENTER_LONG, b.start, b.symbol, stop_loss=np.float64(1340.0), take_profit=np.float64(1360.0), qty=np.int64(1))]
+    r.start()
+    r.open_position()
+    assert r.state.net_qty(SYM) == 1 and not said(r, "Strategy lỗi")
+
+
 def test_a_good_bar_in_between_starts_the_count_again(make):
     r = make()
     r.runner.strategy = Breaks(r.runner.strategy, {2, 3, 5, 6})
@@ -409,6 +517,15 @@ def test_errors_during_the_replay_are_told_once(make):
     assert r.start() is None
     [note] = said(r, "⚠️", "ZeroDivisionError")
     assert "3 nến" in note and "09:30" in note
+
+
+def test_nonsense_during_the_replay_does_not_keep_the_bot_from_starting(make):
+    """Bot chết lúc đang giữ lệnh thì phải chạy lại được, dù code của chiến lược hỏng: còn vị thế phải trông."""
+    r = make(start=T0 + timedelta(minutes=6, seconds=10))
+    r.runner.strategy.on_bar = lambda b, ctx: [None]
+    r.runner.today_bars_loader = lambda day, sym: [("recorder", lambda: _bars(time(9, 0), 66))]
+    holding(r)
+    assert r.start() is None and said(r, "⚠️", "66 nến", "báo lỗi")
 
 
 # ------------------------------------------------------------------ người dùng đọc được ----

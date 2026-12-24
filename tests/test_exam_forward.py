@@ -2000,6 +2000,7 @@ class TestASecondRun:
 
     def test_it_plays_new_sessions_with_the_same_code_and_the_same_rules(self, done, capfd):
         w, was = done, done.text()
+        assert w.go(SAT[1], "--report", "001") == 0 and "strategy_switch" not in said(capfd)      # lượt đầu XÁC NHẬN thì chưa có gì để mở lại
         idea, rows = self.begin(w)
         assert idea == "001" and rows == w.rows("001-2") and len(rows) == 1 and w.text() == was
         assert rows[0]["start"] == WEEK[1][0] and rows[0].items() >= {k: w.rows()[0][k] for k in ("commit", "content", "alpha", "looks")}.items()
@@ -2009,9 +2010,61 @@ class TestASecondRun:
         assert w.week(2) == 0
         text = said(capfd)
         assert re.search("Ý 001 “.+”, lượt chạy thử thứ hai: .*XÁC NHẬN, đã đóng sổ.*001-2-3.html", text, re.S)
-        assert text.count("strategy_switch.py reopen strategy.y_001:FirstHour") == 1               # phiên AI thứ Bảy phải nhắn lại cho người dùng
+        assert text.count("Người dùng mở lại được chiến lược") == 1                                # phiên AI thứ Bảy phải nhắn lại câu này
         assert [w.states("001-2")[d] for d in WEEK[1][:3]] == ["đã chơi"] * 3 and w.text() == was
         assert self.begin(w, SAT[2], locked=SAT[1])[1][-1]["word"] == "XÁC NHẬN"
+
+    def test_a_look_that_did_not_confirm_opens_nothing(self, done, monkeypatch, capfd):
+        w = done
+        self.begin(w)
+        monkeypatch.setattr(R, "child", w.quick(DULL))
+        assert w.week(2) == w.week(3) == 0
+        assert [r["word"] for r in w.rows("001-2") if "look" in r] == ["CHƯA", "CHƯA", "KHÔNG XÁC NHẬN"] and "strategy_switch" not in said(capfd)
+
+    def test_a_session_cut_off_before_it_could_tell_the_user(self, done, capfd):
+        """Sổ đã lên GitHub thì lệnh bị ngắt. Gõ lại chỉ thấy "đã đóng sổ" và lệnh xem lại: chính lệnh đó phải nói lại câu cho người dùng."""
+        w = done
+        self.begin(w), w.week(2), said(capfd)
+        assert w.go(SAT[2]) == 0
+        [again] = re.findall(r"python -m backtest\.exam (forward --report 001-2)", said(capfd))
+        assert w.go(SAT[2], *again.split()[1:]) == 0 and said(capfd).count("Người dùng mở lại được chiến lược") == 1
+
+    def test_each_strategy_has_its_own_run(self, built, tmp_path, monkeypatch):
+        """Hai ý cùng được XÁC NHẬN: xin mở lại chiến lược nào thì đúng ý của chiến lược đó chạy lại."""
+        w = World(built, tmp_path, monkeypatch, {3: 0.001})
+        w.started("001", "002")
+        assert w.week(1) == 0
+        for i in ("001", "002"):
+            assert self.begin(w, spec=f"strategy.y_{i}:FirstHour")[0] == i and len(w.rows(f"{i}-2")) == 1
+
+    def test_the_first_line_is_remembered_at_once(self, done):
+        """Dòng đầu vừa ghi mà nhánh bị đẩy đè, rồi máy này `git pull`: lần gõ sau vẫn phải biết, không được lặng lẽ bắt đầu lại từ một ngày khác."""
+        w, ref = done, f"refs/heads/{forward.ARCHIVE}"
+        old = w.tip()
+        self.begin(w)
+        git(w.bare, "update-ref", ref, old)
+        git(w.root, "fetch", "-q", "origin", f"+{ref}:refs/remotes/origin/{forward.ARCHIVE}")
+        with pytest.raises(lock.Tampered, match="đẩy đè"):
+            self.begin(w, SAT[2])
+
+    @pytest.mark.parametrize("today,locked,words", [
+        (date(2027, 1, 1), date(2027, 5, 5), "ngày giờ.*Chưa ghi gì"),                     # hết pin: đồng hồ về đầu năm, kho nến mới tới 29/04
+        (date(2027, 5, 4), date(2027, 5, 5), "ngày giờ.*Chưa ghi gì"),
+        (date(2027, 5, 5), date(2027, 8, 5), "ngày giờ.*Chưa ghi gì"),                     # lúc khoá đồng hồ chạy nhanh ba tháng
+        (date(2027, 11, 5), date(2027, 5, 5), "kho nến mới lưu tới 29/04/2027.*05/11/2027.*Chưa ghi gì"),
+    ])
+    def test_a_wrong_clock_does_not_use_up_the_only_run(self, done, today, locked, words):
+        """Ngày bắt đầu lên GitHub rồi thì không sửa được, mà mỗi ý chỉ có một lượt: nghi đồng hồ sai thì phải dừng trước khi ghi."""
+        w = done
+        tip = w.tip()
+        with pytest.raises(registry.NotAllowed, match=f"(?is){words}"):
+            self.begin(w, today, locked=locked)
+        assert w.tip() == tip
+        assert self.begin(w, date(2027, 5, 5))[1][0]["start"] == "2027-05-06"               # sửa đồng hồ rồi thì vẫn còn nguyên lượt
+
+    def test_a_long_holiday_is_not_a_wrong_clock(self, done):
+        """Nến lưu mỗi thứ Bảy. Gặp kỳ nghỉ Tết thì kho nến cũ tới ba tuần là chuyện thường."""
+        assert self.begin(done, date(2027, 5, 20))[1][0]["start"] == "2027-05-21"
 
     def test_each_run_keeps_its_own_reports(self, done, capfd):
         w = done
@@ -2030,7 +2083,7 @@ class TestASecondRun:
         self.begin(w)
         books = ledger.books(w.place, R.branches(w.place))
         assert {*books} == {"001", "001-2"} and ledger.taken(books) == before and before[1] == {"001": "XÁC NHẬN"}
-        assert TestStatus().list(w, capfd)["001"].count("chạy thử từ") == 2
+        assert re.search("chạy thử từ 26/04.*XÁC NHẬN.*lượt thứ hai: chạy thử từ 03/05", TestStatus().list(w, capfd)["001"])
 
     @pytest.mark.parametrize("ps,fault,words", [
         (None, None, "không có sổ chạy thử"),
@@ -2102,7 +2155,10 @@ class TestASecondRun:
         assert code == 1 and "lượt chạy thử thứ hai: đếm từ phiên 03/05/2027" in text and "Chưa mở lại được" in text and "còn 3 phiên" in text
         assert len(w.rows("001-2")) == 1 and bot.total(self.SPEC).locked
         assert w.week(2) == 0
-        code, text = ask(SAT[2])
+        [line] = [x for x in said(capfd).splitlines() if "Người dùng mở lại được" in x]
+        exe, script, *args = line.split(" gõ ")[1].split()             # câu mà phiên AI nhắn lại phải gõ được đúng như thế trên máy Windows
+        assert exe == r".venv\Scripts\python.exe" and (REPO / script.replace("\\", "/")).is_file()
+        code, text = bot.type(*args, now=datetime.combine(SAT[2], time(20)), place=w.place)
         assert code == 0 and "Đã mở khoá" in text and not bot.total(self.SPEC).locked and bot.total(self.SPEC).net == 0
 
     def test_the_weekly_command_never_begins_one(self, done):

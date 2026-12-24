@@ -27,7 +27,7 @@ from typing import Iterator, Optional, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.clock import SystemClock  # noqa: E402
-from core.settings import Settings, load_settings  # noqa: E402
+from core.settings import MissingSetting, Settings, load_settings  # noqa: E402
 from live.instance_lock import InstanceLock, LockHeld, MachineNotAllowed, check_allowed_machine  # noqa: E402
 from live.strategy_file import LOG_PREFIX, MODES, NotNow, StrategyFile  # noqa: E402
 from monitoring.logger import setup_logging  # noqa: E402
@@ -78,15 +78,19 @@ def switch_on(spec: str, mode: str, settings: Settings, now: datetime) -> str:
 
 def reopen(spec: str, settings: Settings, now: datetime, place=None) -> str:
     """Bỏ khoá khi lượt chạy thử thứ hai đã XÁC NHẬN; chưa có lượt đó thì bắt đầu nó. Mọi ngả khác đều ném `NotNow` và để nguyên khoá."""
-    from backtest.exam import forward, ledger                       # chỉ lệnh này cần tới phòng thi
+    from backtest.exam import forward, ledger, lock                 # chỉ lệnh này cần tới phòng thi
     from backtest.exam.__main__ import EXPECTED, here
     check_allowed_machine(settings.get("live.allowed_machine"))
-    since = StrategyFile(settings.path("paths.state_dir"), spec, "paper").may_reopen()
+    f = StrategyFile(settings.path("paths.state_dir"), spec, "paper")
+    if not f.path.exists():
+        _must_exist(spec)
+    since = f.may_reopen()
     print("Đang hỏi GitHub về lượt chạy thử của chiến lược này…", flush=True)
     try:
         idea, rows = forward.second(place or here(settings), now, spec, since)
     except EXPECTED as exc:
-        raise NotNow(exc.args[0]) from None
+        offline = "Có mạng lại thì gõ lại đúng lệnh này, không mất gì. " if isinstance(exc, lock.Unsure) else ""
+        raise NotNow(f"{exc.args[0]}\n{offline}Chiến lược vẫn bị khoá. Không rõ phải làm gì thì dán nguyên lời trên vào phiên AI.") from None
     word, so_far = ledger.progress(rows)["word"], f"Lượt chạy thử thứ hai của ý {idea}: {ledger.status(rows)}."
     if not word:
         raise NotNow(f"Chưa mở lại được. {so_far} Sổ được ghi thêm mỗi thứ Bảy. Khi nào nó ra {ledger.YES} thì gõ lại đúng lệnh này để bỏ khoá.")
@@ -101,7 +105,12 @@ def status(state: Path, ceiling: float) -> tuple[str, bool]:
     """(tổng lãi và khoá của mọi chiến lược đã bật, có file nào hỏng không)."""
     lines, broken = [], False
     for path in sorted((state / "strategies").glob("*.json")):
-        files = [StrategyFile(state, path.stem.replace("-", ":"), mode) for mode in MODES]
+        try:
+            files = [StrategyFile(state, path.stem.replace("-", ":"), mode) for mode in MODES]
+        except ValueError:                                         # vd "… (2).json", "… - Copy.json": Windows đặt tên thế khi chép trùng
+            broken = True
+            lines.append(f"{path.name}\n  Không phải file của bot, có lẽ là một bản chép thừa: dời nó ra khỏi {path.parent}.")
+            continue
         read = [f.load() for f in files]
         lines.append(files[0].spec)
         if not any(f.loaded for f in files):
@@ -125,8 +134,9 @@ def main(argv: Optional[Sequence[str]] = None, *, settings: Optional[Settings] =
     sub.add_parser("status", help="tổng lãi và khoá của mọi chiến lược đã bật")
     sub.add_parser("reopen", help="xin mở lại một chiến lược đã bị khoá: cần một lượt chạy thử mới trên phiên mới").add_argument("strategy", help="module:Class")
     a = ap.parse_args(argv)
-    settings, now, broken = settings or load_settings(), now or SystemClock().now(), False
+    broken = False
     try:
+        settings, now = settings or load_settings(), now or SystemClock().now()
         if a.what == "on":
             text = switch_on(a.strategy, "live" if a.live else "paper", settings, now)
         elif a.what == "reopen":
@@ -138,6 +148,9 @@ def main(argv: Optional[Sequence[str]] = None, *, settings: Optional[Settings] =
         return 1
     except (NotNow, MachineNotAllowed, ValueError) as exc:
         print(exc, file=sys.stderr)
+        return 1
+    except MissingSetting as exc:
+        print(exc.args[0], file=sys.stderr)                         # KeyError: print(exc) thì thêm dấu nháy
         return 1
     except KeyboardInterrupt:
         print("Đã dừng. Làm tiếp: gõ lại đúng lệnh vừa rồi.", file=sys.stderr)

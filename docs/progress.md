@@ -16,6 +16,13 @@
   chiến lược một lần. Chỉ người dùng bắt đầu được lượt đó, trên máy chạy bot. Paper #3 và ORB chưa từng qua chạy thử nên bị khoá là khoá hẳn, muốn dùng tiếp thì đăng ký như ý mới.
 - Hai luật chỉ có trong bot. Phòng thi, sân tập, chạy thử và backtest không theo dõi tổng nhiều ngày, nên kết quả của chúng không đổi.
 - Sửa kèm: code của chiến lược báo lỗi lúc nạp lại nến sau khi khởi động lại thì cũng nhắn Telegram; `paper_check.py` nói rõ ngày nào bot tự thoát vì chưa bật hay đang bị khoá.
+- Hai người soát chạy bot giả với hơn 1.100 lần chết giữa chừng và hơn 500 lần mất hay hỏng file: tổng lãi, mức cao nhất và khoá luôn đúng; backtest trước và sau khi thêm luật ra y hệt. Họ nêu
+  mười lỗi, đã sửa hết, viết test trước. Đáng kể: (1) bot bị treo lâu rồi tỉnh dậy ghi đè số cũ lên số của bản đã lên thay; (2) cặp lệnh ngược chiều do đối ứng khẩn cấp, người dùng tự đóng cả
+  hai, thì bị tính lỗ 30,5 điểm thay vì 4,6, có thể khoá oan chiến lược; (3) chiến lược trả về tín hiệu vô nghĩa (giá NaN) thì không được tính là code hỏng, và làm bot chết lúc khởi động lại;
+  (4) đồng hồ của máy sai lúc gõ `reopen` là mất luôn lượt chạy thử thứ hai, lượt duy nhất.
+- Test: `tests/test_runner_switch_off.py`, `test_strategy_file.py`, `test_strategy_switch.py`, `test_exam_forward.py::TestASecondRun`, `test_risk_manager.py`. Gần 250 lỗi cài cố ý; cái nào lọt nay
+  đã có test giữ, hoặc là đoạn code thừa đã bỏ.
+- **Chưa thử được từ đây:** laptop Windows thật; broker thật (DNSE, SSI) khi lệnh khớp lúc bot đang tắt; quyền đẩy lên nhánh lưu nến từ laptop.
 
 ## 2026-12-24 — Vòng tháng (scripts/exam_month.py, docs/vong_thang.md) — bước 3 của "AI đề xuất, máy chấm"
 

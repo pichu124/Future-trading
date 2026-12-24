@@ -120,7 +120,8 @@ Hai luật bạn duyệt ngày 24/12/2026 (CLAUDE.md mục 5). Cả hai chỉ l�
 
 ### Bật một chiến lược
 
-Mỗi chiến lược bật một lần. Chưa bật thì bot không giao dịch: nó nhắn 🚨 kèm đúng lệnh phải gõ, rồi thoát. Tắt bot, mở PowerShell trong `D:\Future-trading`, gõ:
+Mỗi chiến lược bật một lần. Chưa bật thì bot không giao dịch: nó nhắn 🚨 kèm đúng lệnh phải gõ, rồi thoát. Bot đang chạy thì tắt nó trước
+(`Stop-ScheduledTask -TaskName "VN30F Paper Runner"`), rồi mở PowerShell trong `D:\Future-trading`, gõ:
 
 ```bash
 .venv\Scripts\python.exe scripts\strategy_switch.py on strategy.morning_momentum:MorningMomentum
@@ -157,7 +158,10 @@ Mỗi chiến lược chỉ được mở lại **một lần**, và chỉ sau k
 - Mỗi thứ Bảy phiên AI ghi thêm vào sổ. Sớm nhất sau 120 phiên (khoảng nửa năm) mới có kết quả, có khi hai năm. Muốn xem nó tới đâu thì gõ lại đúng lệnh đó.
 - Sổ ra **XÁC NHẬN** thì tắt bot rồi gõ lại lệnh đó một lần nữa: khoá được bỏ, tổng lãi đếm lại từ 0.
 - Sổ ra **KHÔNG XÁC NHẬN** hay **CODE HỎNG**, hoặc chiến lược chạm trần lần thứ hai, thì không mở lại được nữa.
-- Chiến lược chưa từng qua chạy thử, như paper #3 và ORB, thì cũng không mở lại được. Muốn dùng tiếp phải đăng ký nó như một ý mới (`docs/phong_thi.md`).
+- Chiến lược chưa từng qua chạy thử, như paper #3 và ORB, thì cũng không mở lại được. Muốn dùng tiếp phải đăng ký nó như một ý mới, trong file mang tên khác
+  (`docs/phong_thi.md`).
+- Lệnh này cần mạng, và cần thư mục code không có file nào sửa dở. Máy từ chối thì chiến lược vẫn khoá như cũ, không mất gì: làm theo lời máy nói
+  (bảng cuối `docs/chay_thu.md`) rồi gõ lại.
 
 ### Khi bot nhắn về tổng lãi
 
@@ -166,7 +170,7 @@ Mỗi chiến lược chỉ được mở lại **một lần**, và chỉ sau k
 | `🚨 Chưa biết tổng lãi nhiều ngày … (không thấy file …)` | chiến lược chưa bật, hoặc file bị mất | gõ lệnh ghi trong tin. File bị mất thì lệnh tự tìm số cũ và khoá cũ trong thư mục `logs` |
 | `🚨 Chưa biết … (file … hỏng …)` | file hỏng, vd mất điện lúc đang ghi | như trên. File hỏng được cất sang tên khác, không bị xoá |
 | `🚨 Không ghi được file tổng lãi …` | ổ đĩa đầy, hoặc chương trình khác đang giữ file | xem lại ổ đĩa. Bot không vào lệnh mới tới khi ghi được, rồi nhắn ✅. Lệnh đang giữ vẫn có stop và vẫn đóng như thường |
-| `⚠️ Lần trước bot dừng lúc đang giữ …, giờ broker không còn …` | bot chết khi còn lệnh, chạy lại thì lệnh không còn | bot tính như đã thoát ở stop, chưa trừ phí của lần thoát đó. Chạy thật thì tự đối chiếu với sổ lệnh của công ty chứng khoán |
+| `⚠️ Lần trước bot dừng lúc đang giữ …, giờ broker không còn …` | bot chết khi còn lệnh, chạy lại thì lệnh không còn | bot tính như đã thoát ở stop, chưa trừ phí của lần thoát đó. Hai lệnh ngược chiều nhau thì tính theo hai giá vào. Chạy thật thì tự đối chiếu với sổ lệnh của công ty chứng khoán |
 | `⚠️ Broker còn vị thế hoặc lệnh chờ …` | chiến lược đang khoá hoặc chưa bật, mà tài khoản còn lệnh | bot chạy tiếp chỉ để giữ và đóng lệnh đó |
 
 ### Điều cần nhớ
