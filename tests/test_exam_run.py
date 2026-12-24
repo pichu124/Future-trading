@@ -1081,7 +1081,9 @@ class TestCommandLine:
         assert self.go(w, "approve", "006", "--words", "Duyệt ý 006") == 0
         assert registry.load(w.place.root, "006")["approval"]["words"] == "Duyệt ý 006"
         assert re.search(r"ý 006 “Ý mẫu” \(strategy\.y_moi:FirstHour, đăng ký 09:00 01/02\)", capfd.readouterr().out)      # duyệt nhầm bản thì thấy ngay
-        assert [(r["idea"], r["net_adr"]) for r in self.yard_log(w)] == [("006", 3.2)]
+        row, = self.yard_log(w)
+        assert (row["idea"], row["net_adr"], row["title"], row["kind"]) == ("006", 3.2, TEXT["title"], TEXT["kind"])
+        assert row["rule"] == registry.rule(w.place.root, "strategy.y_moi:FirstHour")            # để lần thử sau dưới tên khác vẫn được cộng vào
 
     def test_registering_again_is_the_newest_version_too(self, w, register, capfd):
         """Bản cũ đã duyệt ở máy có đồng hồ chạy nhanh: đăng ký bản mới ở đây rồi thì `run` ở máy kia phải biết bản đó đã cũ. Còn người đăng ký

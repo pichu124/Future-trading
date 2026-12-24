@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from backtest import fence
 from scripts import import_entrade_1m as E
 
 VN = timezone(timedelta(hours=7))
@@ -129,7 +130,37 @@ def test_run_empty_month_written_as_empty_marker(tmp_path):
     rep = E.run("VN30F1M", date(2023, 6, 1), date(2023, 6, 30), tmp_path, get, pause=0, today=date(2026, 12, 9))
     assert rep[(2023, 6)] == 0
     f = tmp_path / "VN30F1M" / "2023-06.parquet"
-    assert pd.read_parquet(f).empty
+    assert pd.read_parquet(f).empty and list(pd.read_parquet(f).columns) == E.COLUMNS      # máy thi đọc theo tên cột
     os.utime(f, (1_700_000_000, 1_700_000_000))             # nguồn vẫn rỗng thì không ghi lại: phòng thi so giờ ghi của từng file
     assert E.run("VN30F1M", date(2023, 6, 1), date(2023, 6, 30), tmp_path, get, pause=0, today=date(2026, 12, 9)) == {(2023, 6): 0}
     assert f.stat().st_mtime == 1_700_000_000
+
+
+def test_the_practice_yard_download_never_asks_for_or_keeps_a_sealed_day(tmp_path):
+    """Phiên AI chỉ được có nến sân tập: tháng 07/2025, 03 và 10/2026 có cả ngày niêm phong, và máy chủ có thể trả thừa."""
+    asked = []
+
+    def get(url, params):
+        first, last = (datetime.fromtimestamp(params[k], VN).date() for k in ("from", "to"))
+        asked.append((params["symbol"], first, last))
+        days = [first.replace(day=1) + timedelta(days=i) for i in range(31)]
+        t = [_ts(d.year, d.month, d.day, 9, 0) for d in days if d.month == first.month]
+        return {"t": t, **{k: [1] * len(t) for k in "ohlcv"}}
+
+    E.run_yard(tmp_path, get, pause=0)
+    months = [f"2025-{m:02d}" for m in range(7, 13)] + [f"2026-{m:02d}" for m in range(3, 11)]
+    for symbol in ("VN30F1M", "VN30F2M"):
+        assert sorted(f.stem for f in (tmp_path / symbol).iterdir()) == months
+        days = [d for f in (tmp_path / symbol).iterdir() for d in pd.read_parquet(f)["ts"].dt.date]
+        assert sorted(set(days)) == [first + timedelta(days=i) for first, last in fence.spans(fence.YARD) for i in range((last - first).days + 1)]
+    assert all(fence.allowed(d) for _, first, last in asked for d in (first, last))
+
+
+def test_the_yard_has_its_own_folder(tmp_path, monkeypatch, capsys):
+    """Tháng 07/2025 ở kho sân tập thiếu 21 ngày: nằm chung thì kho của máy thi hỏng."""
+    calls = []
+    monkeypatch.setattr(E, "run_yard", lambda out, **k: calls.append(out) or {("VN30F1M", 2025, 7): 8})
+    E.main(["--yard"])
+    E.main(["--yard", "--out", str(tmp_path)])
+    assert calls == [E.OUT.parent / "entrade_yard", tmp_path] and E.OUT.name == "entrade_1m"
+    assert "VN30F1M 2025-07: 8 ngày" in capsys.readouterr().out

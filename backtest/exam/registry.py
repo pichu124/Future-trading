@@ -25,7 +25,7 @@ from backtest.exam.rules import DAT, RULES, Rules
 from utils.atomic_io import write_json_atomic, write_text_atomic
 
 IDEAS, MANIFEST, LOG = "research/exam/ideas", "research/exam/bars_manifest.json", "research/log.md"
-YARD_LOG = "research/exam/yard_log.jsonl"          # sổ riêng của sân tập: mỗi lần `register` đo là một dòng, kể cả bị từ chối
+YARD_LOG = "research/exam/yard_log.jsonl"          # sổ riêng của sân tập: mỗi lần `register` hay `try` đo là một dòng, kể cả bị từ chối
 # mọi thư mục mà đường chấm import, cộng cấu hình và lịch nghỉ
 CODE_DIRS = ("backtest", "brokers", "config", "core", "monitoring", "risk", "strategy", "utils")
 _PACKAGES = {*CODE_DIRS, "feeds", "live", "recorder"}          # mọi gói Python nằm ở gốc repo
@@ -60,6 +60,15 @@ def _git(root: Path, *args: str) -> str:
     return _bytes(root, *args).decode("utf-8", "replace")
 
 
+def at(root: Path, commit: str, name: str) -> bytes:
+    return _bytes(root, "show", f"{commit}:{name}")
+
+
+def names(root: Path, commit: str, folder: str) -> list[str]:
+    """Mọi file trong `folder` (hoặc chính file đó) ở `commit`."""
+    return [n for n in _git(root, "ls-tree", "-r", "-z", "--name-only", commit, "--", folder).split("\0") if n]
+
+
 def must_be_settled(root: Path) -> None:
     """Git đang rebase hay gộp dở thì `git push`, `git pull` đều không chạy và mọi lời báo khác chỉ sai đường: nói cách làm nốt hoặc bỏ."""
     marks = {"rebase-merge": "rebase", "rebase-apply": "rebase", "MERGE_HEAD": "merge", "CHERRY_PICK_HEAD": "cherry-pick"}
@@ -79,9 +88,9 @@ def _read(root: Path, name: str) -> str:
 
 # -------------------------------------------------------------------- code ----
 
-def sources(root: Path, spec: str, commit: str = "HEAD") -> dict[str, bytes]:
+def sources(root: Path, spec: str, commit: str = "HEAD", extra: Mapping[str, bytes] = {}) -> dict[str, bytes]:
     """{đường dẫn: mã nguồn trong `commit`} của file chứa ý, mọi `strategy.*` nó dùng và `strategy/__init__.py` (chạy khi import);
-    trừ interface `strategy/base.py`."""
+    trừ interface `strategy/base.py`. `extra`: file coi như đã nằm ở đó (ý đang thử ở sân tập)."""
     module, _, cls = spec.partition(":")
     out: dict[str, bytes] = {}
     todo = [module, "strategy.__init__"]
@@ -92,10 +101,10 @@ def sources(root: Path, spec: str, commit: str = "HEAD") -> dict[str, bytes]:
             continue
         if not re.fullmatch(r"strategy\.\w+", m, re.ASCII):
             raise NotAllowed(f"{m}: ý phải có dạng strategy.<file>:<Lớp> và chỉ dùng các file strategy/<tên>.py")
-        if not _git(root, "ls-tree", "--name-only", commit, "--", name):
+        if name not in extra and not names(root, commit, name):
             raise NotAllowed(f"chưa có {name} trong commit hiện tại. File AI viết ở phiên khác thì git pull --rebase, hoặc git switch sang "
                              "nhánh AI đã đẩy; file vừa viết ở đây thì commit")
-        out[name] = code = _bytes(root, "show", f"{commit}:{name}")
+        out[name] = code = extra.get(name) or at(root, commit, name)
         try:
             tree = purity.parse(code)
         except purity.Unreadable:                                  # `purity.problems` sẽ nêu
@@ -108,18 +117,18 @@ def sources(root: Path, spec: str, commit: str = "HEAD") -> dict[str, bytes]:
 
 def _folder_problems(root: Path, commit: str) -> list[str]:
     """Python chạy gói con hoặc file máy dịch sẵn THAY cho file .py cùng tên ⇒ trong strategy/ chỉ được có file <tên>.py."""
-    names = [n for n in _git(root, "ls-tree", "-r", "-z", "--name-only", commit, "--", "strategy").split("\0") if n]
-    lower = [n.lower() for n in names]
-    out = [f"{n}: trong strategy/ chỉ được có file <tên>.py, không gói con" for n in names
+    files = names(root, commit, "strategy")
+    lower = [n.lower() for n in files]
+    out = [f"{n}: trong strategy/ chỉ được có file <tên>.py, không gói con" for n in files
            if not re.fullmatch(r"strategy/\w+\.py", n, re.ASCII)]
-    out += [f"{n}: trùng tên với một file khác khi bỏ qua hoa thường" for n in names if lower.count(n.lower()) > 1]
-    if hashlib.sha256(_bytes(root, "show", f"{commit}:strategy/base.py").replace(b"\r\n", b"\n")).hexdigest() != BASE:
+    out += [f"{n}: trùng tên với một file khác khi bỏ qua hoa thường" for n in files if lower.count(n.lower()) > 1]
+    if hashlib.sha256(at(root, commit, "strategy/base.py").replace(b"\r\n", b"\n")).hexdigest() != BASE:
         out.append("strategy/base.py khác bản mà máy chấm biết")
     return out
 
 
-def code_problems(root: Path, spec: str, commit: str = "HEAD") -> list[str]:
-    files = sources(root, spec, commit)
+def code_problems(root: Path, spec: str, commit: str = "HEAD", extra: Mapping[str, bytes] = {}) -> list[str]:
+    files = sources(root, spec, commit, extra)
     own = frozenset().union(*map(purity.own_names, files.values()))
     out = _folder_problems(root, commit) + [f"{name} {why}" for name, code in files.items() for why in purity.problems(code, own)]
     if not out and (n := sum(map(purity.constants, files.values()))) > purity.MAX_CONSTANTS:
@@ -170,6 +179,13 @@ def _bars_hash(root: Path) -> str:
     if x["last_day"] != RULES.last_day.isoformat():
         raise NotAllowed(f"bản kê nến phải tới hết {RULES.last_day}, đang dừng ở {x['last_day']}")
     return x["sha256"]
+
+
+def clean(root: Path, but: tuple[str, ...] = ()) -> str:
+    """Commit hiện tại, khi mọi thứ trên đĩa đúng là nó (trừ các file `but`)."""
+    if bad := _dirty(root, but):
+        raise NotAllowed("; ".join(bad))
+    return _git(root, "rev-parse", "HEAD").strip()
 
 
 def ready(root: Path, idea: str, spec: str) -> str:
@@ -235,7 +251,8 @@ def marks(x: Mapping) -> list[str]:
     return [h, f"{h} duyệt {x['approval']['at']}"] if x["approval"] else [h]
 
 
-def _yard_problems(yard: Mapping, min_per_day: float) -> list[str]:
+def yard_problems(yard: Mapping, min_per_day: float) -> list[str]:
+    """Vì sao số đo sân tập này chưa đủ để đăng ký; [] = đủ."""
     def ok(v, test) -> bool:
         return isinstance(v, (int, float)) and math.isfinite(v) and test(v)
     out = []
@@ -258,15 +275,28 @@ def log_yard(root: Path, idea: str, spec: str, commit: str, result: Mapping, tod
         h.write(json.dumps({"date": today.isoformat(), "idea": idea, "strategy": spec, "commit": commit, **result}, ensure_ascii=False) + "\n")
 
 
-def times_measured(root: Path, idea: str, spec: str) -> int:
-    """Số lần đã đo dưới số này, hoặc dưới số khác mà cũng là lớp `spec` (ý đổi số)."""
-    def counts(line: str) -> bool:
+def _measured(root: Path) -> list[dict]:
+    """Mọi dòng đọc được của sổ sân tập; dòng trống, dấu xung đột của git thì bỏ qua."""
+    out = []
+    for line in _read(root, YARD_LOG).splitlines() if (Path(root) / YARD_LOG).is_file() else ():
         try:
             x = json.loads(line)
-            return x["idea"] == idea or x["strategy"] == spec
-        except (ValueError, KeyError, TypeError):                  # dòng trống, dấu xung đột của git
-            return False
-    return sum(map(counts, _read(root, YARD_LOG).splitlines())) if (Path(root) / YARD_LOG).is_file() else 0
+        except ValueError:
+            continue
+        out += [x] if isinstance(x, dict) and {"idea", "strategy"} <= {*x} else []
+    return out
+
+
+def times_measured(root: Path, idea: str, spec: str, rule: str = "") -> int:
+    """Số lần đã đo dưới số này, dưới số khác mà cũng là lớp `spec`, hoặc dưới tên và tham số khác mà cũng là luật `rule`."""
+    return sum(x["idea"] == idea or x["strategy"] == spec or (rule != "" and x.get("rule") == rule) for x in _measured(root))
+
+
+def yard_totals(root: Path) -> dict[str, int]:
+    """Đã đo bao nhiêu lần, bao nhiêu luật (bỏ tên và số), bao nhiêu kiểu: càng thử nhiều thì số đẹp ở sân tập càng dễ là may."""
+    rows = _measured(root)
+    return {"times": len(rows), "rules": len({x.get("rule") or x["strategy"] for x in rows}),
+            "kinds": len({str(x["kind"]).strip(" .").casefold() for x in rows if x.get("kind")})}
 
 
 def must_skip(text: Mapping[str, str]) -> list[str]:
@@ -289,11 +319,11 @@ def register(root: Path, idea: str, spec: str, text: Mapping[str, str], yard: Ma
     f = _file(root, idea)
     clean = {k: " ".join(str(text.get(k) or "").split()) for k in _TEXTS}
     bad = [f"thiếu {k}" for k, v in clean.items() if not v]
-    bad += must_skip(text) + code_problems(root, spec, commit) + _yard_problems(yard, min_per_day)
+    bad += must_skip(text) + code_problems(root, spec, commit) + yard_problems(yard, min_per_day)
     if bad:
         raise NotAllowed("; ".join(bad))
     x = {"id": idea, **clean, "answers": {k: text[k] for k in QUESTIONS}, "strategy": spec, "min_per_day": min_per_day,
-         "alike": dict(alike), "ruler": list(ruler), "measured": times_measured(root, idea, spec), "yard": dict(yard),
+         "alike": dict(alike), "ruler": list(ruler), "measured": times_measured(root, idea, spec, rule(root, spec, commit)), "yard": dict(yard),
          "frozen": _frozen(root, commit), "seen": sorted(seen), "registered": now.isoformat(timespec="seconds"), "approval": None}
     write_json_atomic(x, f)
     return x
@@ -367,7 +397,7 @@ def obstacles(root: Path, idea: str, rules: Rules = RULES) -> list[str]:
         out.append(f"ý {idea} chưa được duyệt")
     elif x["approval"].get("of") != content_hash(x):
         out.append(f"ý {idea} bị sửa sau khi duyệt")
-    out += _outdated(root, x) + _yard_problems(x["yard"], x["min_per_day"]) + code_problems(root, x["strategy"])
+    out += _outdated(root, x) + yard_problems(x["yard"], x["min_per_day"]) + code_problems(root, x["strategy"])
     rows = Counter(m[1] for ln in _logged(root) if (m := _IDEA_ROW.search(ln)))
     if not rows[idea]:
         out.append(f"{LOG} chưa có dòng lần thử của ý {idea}")
@@ -390,6 +420,11 @@ def _bones(root: Path, spec: str, commit: str) -> tuple[str, set[str]]:
 def as_locked(root: Path, idea: str, x: Mapping) -> dict:
     """Hồ sơ của ý đã khoá, đọc từ chính commit đã khoá."""
     return parse(_bytes(root, "show", f"{x['commit']}:{IDEAS}/{idea}.json"), f"{IDEAS}/{idea}.json")
+
+
+def rule(root: Path, spec: str, commit: str = "HEAD") -> str:
+    """Dấu của file chính của ý sau khi bỏ tên và số."""
+    return _bones(root, spec, commit)[0]
 
 
 def _one_rule(a: tuple[str, set[str]], b: tuple[str, set[str]]) -> bool:

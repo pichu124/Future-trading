@@ -462,7 +462,7 @@ class TestSkeleton:
     @pytest.mark.parametrize("old,new", [
         ("DaMoCua", "TenKhac"), ("nguong", "muc_vao"), ("0.4", "0.55"), ("8.0", "9.5"), ("time(10, 0)", "time(10, 30)"),
         ("Đà từ giá mở tới 10:00.", "Ý hoàn toàn mới!"), ("        m = bar", "        # ghi chú\n        m = bar"), ("m > 0", "0 < m"),
-        ("đà {m:+.1f}", "vào lệnh {m:.2f}"),
+        ("đà {m:+.1f}", "vào lệnh {m:.2f}"), ("0.4", "-0.4"),
     ])
     def test_renaming_retuning_or_recommenting_changes_nothing(self, old, new):
         assert old in HONEST

@@ -1,5 +1,6 @@
 """Phòng thi: chấm mỗi ý trong ngày đúng một lần. Hướng dẫn: docs/phong_thi.md.
 
+    python -m backtest.exam try research/exam/yard/2027-01      (thử nhiều ý một lượt ở sân tập, không tính là lần thi: docs/san_tap.md)
     python -m backtest.exam register 001 --strategy strategy.ten_file:TenLop --title … --kind … --reason … --source …
                                          --vn-data no --since-2023 no
     python -m backtest.exam approve 001 --words "nguyên lời duyệt của người dùng"
@@ -17,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Sequence
 
-from backtest.exam import bars, lock, registry, room
+from backtest.exam import bars, lock, practice, registry, room
 from backtest.exam import run as runner
 from backtest.exam.rules import DAT, RULES
 from backtest.fence import SealedDates
@@ -29,6 +30,12 @@ from utils.atomic_io import write_json_atomic
 _TEXTS = {"title": "tên ý", "kind": "loại hiệu ứng", "reason": "lý do kinh tế", "source": "nguồn"}
 _EXPECTED = (registry.NotAllowed, lock.Refused, lock.Unsure, lock.Tampered, runner.NotGraded, bars.BarsError, SealedDates,
              MissingSetting, BadSettings)
+
+
+def default_store(data_dir: Path, cmd: str) -> Path:
+    """Đo ở sân tập thì ưu tiên kho chỉ có nến sân tập (import_entrade_1m.py --yard): máy của AI không cần cầm nến phòng thi."""
+    yard = Path(data_dir) / "ext" / "entrade_yard"
+    return yard if cmd in ("try", "register") and yard.is_dir() else yard.with_name("entrade_1m")
 
 
 def _unused(place: lock.Place, idea: str, now: datetime) -> tuple[dict[str, dict], dict[str, str]]:
@@ -44,6 +51,14 @@ def _unused(place: lock.Place, idea: str, now: datetime) -> tuple[dict[str, dict
     return locks, words
 
 
+def _costs(settings: Settings) -> None:
+    """Hai ô chi phí còn trống hay điền sai kiểu thì dừng ở đây."""
+    try:
+        room.exam_settings(settings)
+    except ValueError as e:
+        raise registry.NotAllowed(f"config/settings.yaml: {e}") from None
+
+
 def _register(a, place: lock.Place, settings: Settings, store: Path, now: datetime) -> int:
     root, text = place.root, {k: getattr(a, k) for k in (*_TEXTS, *registry.QUESTIONS)}
     locks, words = _unused(place, a.idea, now)
@@ -51,17 +66,16 @@ def _register(a, place: lock.Place, settings: Settings, store: Path, now: dateti
     if bad := (registry.must_skip(text) + registry.no_room(root, a.idea) + registry.conflicts(root, a.strategy, locks, words)
                + registry.entangled(root, a.idea, a.strategy, locks, words)):
         raise registry.NotAllowed("; ".join(bad))
-    try:
-        room.exam_settings(settings)                                # hai ô chi phí còn trống hay điền sai kiểu thì dừng ở đây
-    except ValueError as e:
-        raise registry.NotAllowed(f"config/settings.yaml: {e}") from None
+    _costs(settings)
     ahead, merged = runner.versions(place, runner.branches(place), a.idea)
     others = {**merged, **ahead}
     for branch, x in runner.latest(others):
         print(f"Phải nói với người duyệt: số {a.idea} trên GitHub đang là {registry.card(x)}, {'đã' if x['approval'] else 'chưa'} duyệt, nhánh "
               f"{branch}; bản đăng ký bây giờ sẽ thay nó. Ý khác thì bấm Ctrl+C và dùng số chưa dùng.")
+    rule = registry.rule(root, a.strategy, commit)
+
     def note(result: dict) -> None:
-        registry.log_yard(root, a.idea, a.strategy, commit, result, now.date())
+        registry.log_yard(root, a.idea, a.strategy, commit, {"title": a.title, "kind": a.kind, "rule": rule, **result}, now.date())
         print(f"Đã ghi lần đo này vào {registry.YARD_LOG}; nhớ commit, kể cả khi ý bị từ chối.")
     print("Đang đo ở sân tập, mất vài phút…", flush=True)
     try:
@@ -75,8 +89,10 @@ def _register(a, place: lock.Place, settings: Settings, store: Path, now: dateti
     print(f"Sân tập (không phải bằng chứng): {json.dumps(shown, ensure_ascii=False)}")
     note(shown)
     alike, ruler = registry.lookalikes(root, a.idea, yard["entries"], locks), registry.ruler_changes(root, locks)
-    if (times := registry.times_measured(root, a.idea, a.strategy)) > 1:
-        print(f"Phải nói với người duyệt: ý này đã được đo {times} lần ở sân tập ({registry.YARD_LOG}).")
+    if (times := registry.times_measured(root, a.idea, a.strategy, rule)) > 1:
+        n = registry.yard_totals(root)
+        print(f"Phải nói với người duyệt: ý này đã được đo {times} lần ở sân tập, trong tổng số {n['times']} lần đo của {n['rules']} luật "
+              f"({registry.YARD_LOG}).")
     for idea, share in alike.items():
         print(f"Phải nói với người duyệt: {share:.0%} lệnh sân tập trùng ngày và chiều với ý {idea}.")
     if ruler:
@@ -131,9 +147,12 @@ def _bars(a, place: lock.Place, settings: Settings, store: Path) -> int:
 
 def main(argv: Optional[Sequence[str]] = None, place: Optional[lock.Place] = None, now: Optional[datetime] = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m backtest.exam", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--store", type=Path, help="kho nến Entrade 1 phút (mặc định <data_dir>/ext/entrade_1m)")
+    ap.add_argument("--store", type=Path, help="kho nến Entrade 1 phút (mặc định <data_dir>/ext/entrade_1m; đo ở sân tập thì "
+                    "<data_dir>/ext/entrade_yard nếu có)")
     ap.add_argument("--reports", type=Path, default=Path.home() / "phong-thi", help="nơi ghi báo cáo của ý ĐẠT, ngoài repo")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("try", help="thử nhiều ý một lượt ở sân tập")
+    p.add_argument("what", nargs="+", type=Path, help=f"file hoặc thư mục trong {practice.FOLDER}/")
     p = sub.add_parser("register", help="đo ở sân tập rồi đăng ký ý")
     p.add_argument("idea")
     p.add_argument("--strategy", required=True, help="strategy.<file>:<Lớp>")
@@ -156,7 +175,10 @@ def main(argv: Optional[Sequence[str]] = None, place: Optional[lock.Place] = Non
         settings = load_settings((place.root if place else REPO_ROOT) / "config" / "settings.yaml")
         TradingCalendar.default()                                   # lịch nghỉ gõ sai thì nói ngay, đừng đợi tiến trình con vấp phải
         place = place or lock.Place(REPO_ROOT, settings.path("paths.state_dir") / "exam")
-        now, store = now or SystemClock().now(), a.store or settings.path("paths.data_dir") / "ext" / "entrade_1m"
+        now, store = now or SystemClock().now(), a.store or default_store(settings.path("paths.data_dir"), a.cmd)
+        if a.cmd == "try":
+            _costs(settings)
+            return practice.run(place, a.what, store, room.min_per_day(settings), now)
         if a.cmd == "register":
             return _register(a, place, settings, store, now)
         if a.cmd == "approve":

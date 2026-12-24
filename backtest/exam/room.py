@@ -149,6 +149,19 @@ def remembers_prices(start: Start, bars: Sequence[Bar], played: Played, settings
                 same(lambda level: lambda x: x * level / base))
 
 
+def _yard_bars(store: Path, settings: Settings, cal: TradingCalendar, parts: Sequence[tuple[date, date]]) -> list[list[Bar]]:
+    """Nến của từng đoạn. Kho thiếu hay hỏng ở đoạn nào cũng dừng ở đây, trước khi hỏi ý câu nào."""
+    out = []
+    for first, last in parts:
+        out.append(bars := load(store, first, last, cal, "research", settings.require("contract.roll_days_before_expiry")))
+        want = [d for d in (first + timedelta(days=i) for i in range((last - first).days + 1)) if cal.is_trading_day(d)]
+        gone = sorted(set(want) - set(day_ranges(bars, cal)))
+        if len(gone) > MAX_GONE * len(want):
+            raise BarsError(f"kho nến sân tập thiếu {len(gone)}/{len(want)} phiên (tháng {', '.join(sorted({f'{d:%Y-%m}' for d in gone}))}). {RELOAD}")
+        must_be_whole(survey(bars, first, last, cal, settings))
+    return out
+
+
 def yard(start: Start, store: Path, settings: Settings, cal: TradingCalendar,
          parts: Sequence[tuple[date, date]] = fence.spans(fence.YARD), cuts: int = 10, levels: int = 10, rules: Rules = RULES) -> dict:
     """Số liệu để đăng ký, đo ở sân tập bằng đúng máy chấm. Hai đoạn chơi RIÊNG vì ngày niêm phong nằm giữa."""
@@ -156,13 +169,7 @@ def yard(start: Start, store: Path, settings: Settings, cal: TradingCalendar,
     days: list[date] = []
     entries: list[str] = []
     scores, seen = {}, hashlib.sha256()
-    for first, last in parts:
-        bars = load(store, first, last, cal, "research", settings.require("contract.roll_days_before_expiry"))
-        want = [d for d in (first + timedelta(days=i) for i in range((last - first).days + 1)) if cal.is_trading_day(d)]
-        gone = sorted(set(want) - set(day_ranges(bars, cal)))
-        if len(gone) > MAX_GONE * len(want):
-            raise BarsError(f"kho nến sân tập thiếu {len(gone)}/{len(want)} phiên (tháng {', '.join(sorted({f'{d:%Y-%m}' for d in gone}))}). {RELOAD}")
-        must_be_whole(survey(bars, first, last, cal, settings))
+    for bars in _yard_bars(store, settings, cal, parts):
         seen.update(repr(bars).encode())
         got = play(start, bars, cfg, cal, rules)
         if not got.signal_times:

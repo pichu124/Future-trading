@@ -1,5 +1,19 @@
 # Tiến độ
 
+## 2026-12-24 — Sân tập (strategy/template.py, backtest/exam/practice.py) — bước 2 của "AI đề xuất, máy chấm"
+
+- `strategy/template.py`: khuôn vào/ra chung. Ý chỉ viết một hàm tín hiệu và bốn số (chiều, ngưỡng, số nến giữ, stop theo ADR). Không có chốt lời. **Chờ người dùng duyệt
+  khuôn** (bốn điều viết bằng lời ở đầu `docs/san_tap.md`).
+- `python -m backtest.exam try <file hoặc thư mục>`: đo cả loạt ý ở `research/exam/yard/<YYYY-MM>/` bằng đúng máy chấm, song song, khoảng 11 giây một ý. File nào thiếu tên,
+  kiểu, lý do, nguồn, hoặc phạm bộ soát code thì nêu hết lỗi và chưa đo ý nào. Mỗi lần đo một dòng ở `research/exam/yard_log.jsonl`; `n_trials` không đổi (15).
+- Người duyệt được báo luật này đã đo mấy lần, kể cả dưới tên hay tham số khác, trong tổng số bao nhiêu lần đo, bao nhiêu luật, bao nhiêu kiểu.
+- `scripts/import_entrade_1m.py --yard`: chỉ tải các ngày của sân tập vào kho riêng `data/ext/entrade_yard`, để phiên AI không cầm nến phòng thi.
+- Thử máy bằng 107 ý ngẫu nhiên trên nến giả: −0,042 ADR mỗi lệnh, đúng bằng phí và trượt giá (phần còn lại −0,003 ± 0,012).
+- Sửa kèm một lỗi có sẵn ở máy đo sân tập: kho nến hỏng ở đoạn sau mà ý dở ngay ở đoạn đầu thì ý bị ghi "không ra tín hiệu" trên một kho hỏng ⇒ nay soát đủ hai đoạn
+  trước khi hỏi ý.
+- Test: `tests/test_template.py`, `tests/test_exam_practice.py`; 49 lỗi cài cố ý, mười cái lọt lần đầu nay đều có test giữ. Hướng dẫn: `docs/san_tap.md`.
+- Chưa đo ý thật nào. Hai ô `exam.*` trong `settings.yaml` còn trống nên lệnh `try` từ chối tới khi có kết quả kiểm toán chi phí.
+
 ## 2026-12-24 — Công cụ kiểm toán chi phí lần 2 (backtest/stop_audit.py, backtest/cost_audit.py) — bước 0 của "AI đề xuất, máy chấm"
 
 - Luật dùng kết quả viết trước khi chạy trên số thật: `research/log.md`, "Kiểm toán chi phí lần 2". Không phải lần thử, `n_trials` giữ 15.

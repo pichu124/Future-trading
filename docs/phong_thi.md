@@ -10,7 +10,7 @@ ròng từ 2022 dương, và có lệnh ở ít nhất 28 % số phiên. Nến p
 
 | Việc | Ai | Ở đâu |
 |---|---|---|
-| Nghĩ ý, thử ở sân tập, viết `strategy/<tên>.py` | AI | phiên AI |
+| Nghĩ ý, thử ở sân tập (`docs/san_tap.md`), viết `strategy/<tên>.py` | AI | phiên AI |
 | Đăng ký (`register`) | bạn gõ lệnh AI đưa | nên là **máy sẽ thi**: lúc thi máy đo lại sân tập, nến khác lúc đăng ký thì phải đăng ký lại |
 | Đọc hồ sơ, đọc code của ý, duyệt | **bạn** | trong chat |
 | Ghi lời duyệt (`approve`), commit, push | AI | phiên AI |
@@ -98,7 +98,7 @@ Hai câu cuối phải trả lời thật, vì máy không tự biết: nguồn 
 không (`--since-2023`). Trả lời `yes` ở một câu thì ý không vào phòng thi mà đi thẳng bước chạy thử trên phiên mới: chấm nó trên chính dữ liệu đã sinh ra nó thì
 chữ ĐẠT không còn nghĩa gì. Ý loại này vẫn trừ một lượt trong quỹ 24 ý, và AI phải tự ghi dòng lần thử vào `research/log.md`.
 
-Đưa hai file máy vừa ghi lên GitHub: `research/exam/ideas/001.json` và `research/exam/yard_log.jsonl`. Sổ sau có một dòng cho mỗi lần `register` đo, nên ý bị từ chối
+Đưa hai file máy vừa ghi lên GitHub: `research/exam/ideas/001.json` và `research/exam/yard_log.jsonl`. Sổ sau có một dòng cho mỗi lần đo ở sân tập, nên ý bị từ chối
 cũng phải commit nó; bỏ quên thì `git switch` lần sau có thể bị chặn.
 
 ```bash
@@ -113,8 +113,8 @@ git commit -m "Đăng ký ý 001"
 git push
 ```
 
-**Duyệt.** Bạn đọc hồ sơ `001.json` và file code của ý, rồi trả lời duyệt hoặc không. Khi xin duyệt, AI phải nói đã thử bao nhiêu kiểu ở sân tập (sổ chỉ ghi các
-lần `register`), và nhắc lại mọi dòng "Phải nói với người duyệt" mà máy in ra.
+**Duyệt.** Bạn đọc hồ sơ `001.json` và file code của ý, rồi trả lời duyệt hoặc không. Khi xin duyệt, AI phải nói đã thử bao nhiêu ý, bao nhiêu kiểu ở sân tập
+(sổ `yard_log.jsonl` ghi mọi lần đo), và nhắc lại mọi dòng "Phải nói với người duyệt" mà máy in ra.
 
 | Trong hồ sơ | Nghĩa là |
 |---|---|
@@ -123,7 +123,7 @@ lần `register`), và nhắc lại mọi dòng "Phải nói với người duy�
 | `yard.per_day` | số lệnh mỗi phiên |
 | `yard.busy` | tỉ lệ phiên có lệnh; dưới 0,28 thì máy từ chối, dưới khoảng 0,35 thì ý tốt cũng dễ KHÔNG chỉ vì thiếu ngày có lệnh |
 | `yard.false_alarm` | kiểu lãi lỗ này được ĐẠT oan nhiều gấp mấy lần mức định; máy nhận tới 1,5 |
-| `measured` | đã đo ở sân tập mấy lần, kể cả dưới số khác; càng nhiều lần thì con số trên càng ít giá trị |
+| `measured` | luật này đã đo ở sân tập mấy lần, kể cả dưới tên, số ý hay tham số khác; càng nhiều lần thì con số trên càng ít giá trị |
 | `alike` | phần lệnh trùng với một ý khác |
 | `ruler` | máy chấm hoặc kho nến đã đổi gì so với ý trước |
 

@@ -163,14 +163,16 @@ def child(tree: Path, mode: str, *args, hash_seed: int = 0, timeout: Optional[fl
 
 
 def _yard(code: Optional[int], said: str) -> dict:
+    if code == BAD_BARS:                                   # lỗi của kho, không phải của ý
+        raise bars.BarsError(f"sân tập: {said.strip()}")
     if code != 0:
         raise NotAllowed(f"sân tập: {said[-3000:].strip() or 'đo quá lâu'}")
     return json.loads(said.splitlines()[-1])
 
 
-def measure(tree: Path, spec: str, store: Path) -> dict:
-    """Số đo sân tập của ý `spec`, chạy trong bản chép sạch `tree` của commit sẽ được đóng băng."""
-    return _yard(*child(tree, "yard", spec, Path(store).resolve(), timeout=REHEARSAL_SECONDS))
+def measure(tree: Path, spec: str, store: Path, *how: str, stop: Callable[[], bool] = lambda: False) -> dict:
+    """Số đo sân tập của ý `spec`, chạy trong bản chép sạch `tree` của một commit. `how`: xem `child.py`."""
+    return _yard(*child(tree, "yard", spec, Path(store).resolve(), *how, timeout=REHEARSAL_SECONDS, stop=stop))
 
 
 def compare_yard(now: Mapping, then: Mapping) -> None:

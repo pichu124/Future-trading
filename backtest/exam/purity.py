@@ -490,6 +490,8 @@ class _Bare(ast.NodeTransformer):
 
     def visit_AnnAssign(self, n):
         n.annotation = ast.Constant(0)
+        if isinstance(n.value, ast.UnaryOp) and isinstance(n.value.operand, ast.Constant):
+            n.value = n.value.operand                                # tham số đổi dấu cũng là đổi tham số: `side` 1 thành -1 vẫn là luật đó
         return self.generic_visit(n)
 
     def visit_Constant(self, n):

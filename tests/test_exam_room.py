@@ -338,6 +338,13 @@ class TestYard:
         with pytest.raises(room.BadIdea, match="không ra tín hiệu"):
             quick(yard_store, only_if(lambda bar, first: False))
 
+    def test_the_whole_store_is_checked_before_the_idea_is_asked_anything(self, quick, yard_store, tmp_path):
+        """Kho hỏng ở đoạn sau mà ý dở ngay ở đoạn đầu: phải nói về kho, không thì ý bị ghi sổ là "không ra tín hiệu" trên một kho hỏng."""
+        shutil.copytree(yard_store, tmp_path / "kho")
+        (tmp_path / f"kho/VN30F1M/{YARD_PARTS[1][1]:%Y-%m}.parquet").unlink()
+        with pytest.raises(B.BarsError, match="thiếu"):
+            quick(tmp_path / "kho", only_if(lambda bar, first: False))
+
     def test_an_idea_whose_orders_are_all_refused_is_told_why(self, quick, yard_store):
         """Đặt 2 hợp đồng thì lệnh vào nào cũng bị từ chối; nói "0 lệnh/phiên" thì người viết không biết phải sửa gì."""
         class Two(FirstHour):

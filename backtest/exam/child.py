@@ -1,6 +1,6 @@
 """Tiến trình chấm. `run.py` chạy file này từ bản chép của một commit; không ai gõ tay. Kết quả là MÃ THOÁT.
 
-    yard <strategy.file:Lớp> <kho nến>   đo ở sân tập: 0 và một dòng JSON, hoặc 1 và lý do
+    yard <strategy.file:Lớp> <kho nến> [quick]   đo ở sân tập: 0 và một dòng JSON, hoặc 1 và lý do; quick = bỏ hai phép soi chậm
     rehearse <mã>                        diễn tập trên kho nến GIẢ: in số lệnh và vân tay kết quả, hoặc lỗi đầy đủ
     score <mã> <kho nến> <file báo cáo>  nến thật: không in gì; chỉ kho nến hỏng hoặc máy chấm hỏng mới có một dòng, không có giá
 
@@ -111,17 +111,18 @@ def rehearse(idea: str, tell: Callable[[str], None]) -> int:
     return grade(idea, store, bars.manifest(store, RULES.last_day), Path("bao_cao.html"), True, tell)
 
 
-def yard(spec: str, store: str, tell: Callable[[str], None]) -> int:
+def yard(spec: str, store: str, tell: Callable[[str], None], how: str = "") -> int:
     from backtest.exam import idea_process, room
     from backtest.exam.bars import BarsError
     from core.calendar import TradingCalendar
     from core.settings import load_settings
     try:
-        tell(json.dumps(room.yard(lambda: idea_process.start(ROOT, spec), Path(store), load_settings(), TradingCalendar.default())))
+        tell(json.dumps(room.yard(lambda: idea_process.start(ROOT, spec), Path(store), load_settings(), TradingCalendar.default(),
+                                  **({"cuts": 0, "levels": 0} if how == "quick" else {}))))
         return 0
     except (BarsError, room.BadIdea, idea_process.IdeaFault, idea_process.NotStarted) as e:
         tell(str(e))
-        return 1
+        return BAD_BARS if isinstance(e, BarsError) else 1
 
 
 def _mute() -> Callable[[str], None]:
@@ -148,7 +149,7 @@ if __name__ == "__main__":
         logging.disable(logging.CRITICAL)                  # core.execution ghi giá khớp ở mức INFO
         mode, *args = sys.argv[1:]
         if mode == "yard":
-            code = yard(*args, tell)
+            code = yard(*args[:2], tell, *args[2:])
         else:
             _no_crash_dump()
             tell = _mute()
