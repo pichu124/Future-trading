@@ -25,7 +25,8 @@ git worktree prune
 git -C ../ssi-archive merge --ff-only origin/claude/ssi-bar-archive
 ```
 
-   Lệnh cuối bị từ chối là ở đây còn commit chưa đẩy lên: `git -C ../ssi-archive pull --rebase` rồi làm tiếp.
+   Lệnh cuối bị từ chối là ở đây còn commit chưa đẩy lên: `git -C ../ssi-archive pull --rebase origin claude/ssi-bar-archive` rồi làm tiếp. Phải ghi
+   đủ tên nhánh: phiên cloud chỉ tải một nhánh code, gõ trơn thì git dời nến lên đầu nhánh code.
 
 2. Danh sách lệnh tải cho tuần vừa xong (`--to` = thứ Sáu vừa qua, YYYY-MM-DD):
 
@@ -54,8 +55,8 @@ git -C ../ssi-archive commit -m "lưu trữ SSI: tuần tới <thứ Sáu>"
 git -C ../ssi-archive push -u origin claude/ssi-bar-archive
 ```
 
-   Không có gì mới (cả tuần nghỉ) ⇒ không commit. Push bị từ chối vì nhánh trên GitHub đã đi trước ⇒ `git -C ../ssi-archive pull --rebase` rồi
-   push lại, không bao giờ thêm `--force`.
+   Không có gì mới (cả tuần nghỉ) ⇒ không commit. Push bị từ chối vì nhánh trên GitHub đã đi trước ⇒
+   `git -C ../ssi-archive pull --rebase origin claude/ssi-bar-archive` rồi push lại, không bao giờ thêm `--force`.
 
    Sau commit, kiểm dữ liệu bị nguồn sửa ngược (chỉ đọc, thêm 12/12/2026):
 

@@ -59,44 +59,52 @@ def branches(place: lock.Place) -> dict[str, str]:
     """{nhánh đang có trên GitHub: ref vừa tải về}. `--prune`: máy này còn nhớ nhánh đã xoá thì nhánh mới trùng một phần tên không tải về được.
     Bản chép cụt (phiên cloud chỉ tải vài chục commit) thì tải nốt lịch sử: bản đầu tiên của sổ và của file nến nằm ở đó.
 
-    Nhánh lưu nến mất thì dừng, trước khi `--prune` xoá nốt bản tải lần trước ở máy này: coi như chưa có sổ nào thì ý đang chạy thử bị quên, và số của nó
-    lại đăng ký được."""
+    Nhánh lưu nến chỉ được dài thêm: ai xoá nó, đẩy đè một bản cũ lên, hay tạo lại nó thì sổ chạy thử biến mất như chưa từng có. Ý đang chạy bị quên,
+    số của nó lại đăng ký được, ý đã bị loại được đếm lại từ đầu."""
+    _archive_grew(place)                                           # nhớ trước lúc tải: một lần `git fetch` trước đó có thể đã mang về bản dài hơn
     names = [ln.split("\trefs/heads/", 1)[1] for ln in _text(place, "ls-remote", "--heads", place.remote).splitlines()]
     if registry.ARCHIVE not in names:
         raise lock.Tampered(_archive_is_gone(place))
     whole = ["--unshallow"] * (_text(place, "rev-parse", "--is-shallow-repository") == "true")
     lock.must(place, "fetch", "-q", "--prune", "--no-tags", *whole, place.remote, f"+refs/heads/*:refs/remotes/{place.remote}/*", timeout=600)
-    there = {n: f"refs/remotes/{place.remote}/{n}" for n in names}
     archive_only_grows(place)
-    return there
+    return {n: f"refs/remotes/{place.remote}/{n}" for n in names}
 
 
-KEPT = "refs/phong-thi/nhanh-nen"      # nhánh lưu nến, đúng như lần gần nhất máy này thấy. `git fetch`, `git pull` thay bản tải về thường, không thay ref này
+KEPT = "refs/phong-thi/nhanh-nen"      # bản dài nhất của nhánh lưu nến mà máy này từng thấy. `git fetch`, `git pull` thay bản tải về thường, không thay ref này
 
 
-def archive_only_grows(place: lock.Place) -> None:
-    """Nhánh lưu nến chỉ được dài thêm. Ai đẩy đè một bản cũ lên, hay xoá rồi tạo lại, thì sổ chạy thử biến mất như chưa từng có, và ý đã bị loại lại
-    được đếm từ đầu."""
-    ref, name = f"refs/remotes/{place.remote}/{registry.ARCHIVE}", registry.ARCHIVE
-    if kept := _text(place, "for-each-ref", "--format=%(objectname)", KEPT):
-        rc, _, err = lock.git(place.root, "merge-base", "--is-ancestor", kept, ref)
+def _archive_grew(place: lock.Place) -> bool:
+    """Bản tải về của nhánh lưu nến có còn chứa đủ `KEPT` không; còn thì từ nay nhớ bản này. Chưa tải về bao giờ thì chưa có gì để nhớ."""
+    ref = f"refs/remotes/{place.remote}/{registry.ARCHIVE}"
+    if not _text(place, "for-each-ref", ref):
+        return True
+    if _text(place, "for-each-ref", KEPT):
+        rc, _, err = lock.git(place.root, "merge-base", "--is-ancestor", KEPT, ref)
         if rc not in (0, 1):
             raise lock.Unsure(f"git merge-base lỗi: {err}")
         if rc:
-            raise lock.Tampered(
-                f"nhánh {name} trên GitHub đã bị đẩy đè, hoặc bị xoá rồi tạo lại: mất {_text(place, 'rev-list', '--count', f'{ref}..{kept}')} commit, trong đó có "
-                f"thể có sổ chạy thử. Báo người dùng. Máy này còn giữ đủ: trong thư mục của nhánh đó gõ git pull --rebase {place.remote} {name}, "
-                f"git merge --no-edit --allow-unrelated-histories -X theirs {kept[:12]}, rồi git push {place.remote} HEAD:{name}. Đừng đẩy đè lần nữa")
+            return False
     lock.must(place, "update-ref", KEPT, ref)
+    return True
+
+
+def archive_only_grows(place: lock.Place) -> None:
+    """Nhánh lưu nến vừa tải về mà thiếu commit máy này từng thấy thì `Tampered`, kèm các lệnh gộp hai bản lại: bản cũ thắng ở chỗ hai bên khác nhau."""
+    if not _archive_grew(place):
+        name, kept = registry.ARCHIVE, _text(place, "rev-parse", "--short=12", KEPT)
+        lost = _text(place, "rev-list", "--count", f"refs/remotes/{place.remote}/{name}..{KEPT}")
+        raise lock.Tampered(
+            f"nhánh {name} trên GitHub đã bị đẩy đè, hoặc bị xoá rồi tạo lại: mất {lost} commit, trong đó có thể có sổ chạy thử. Báo người dùng. "
+            f"Máy này còn giữ đủ: trong thư mục của nhánh đó gõ git merge --no-edit --allow-unrelated-histories -X theirs {kept}, "
+            f"git pull --no-rebase --no-edit --allow-unrelated-histories -X ours {place.remote} {name}, rồi git push {place.remote} HEAD:{name}. "
+            "Đừng đẩy đè lần nữa")
 
 
 def _archive_is_gone(place: lock.Place) -> str:
-    ref = f"refs/remotes/{place.remote}/{registry.ARCHIVE}"
-    if _text(place, "for-each-ref", KEPT) and lock.git(place.root, "merge-base", "--is-ancestor", KEPT, ref)[0] != 0:
-        ref = KEPT                                                 # `git fetch` đã dọn bản tải về thường, hoặc đã thay nó bằng bản bị đẩy đè
-    rc, at, _ = lock.git(place.root, "log", "-1", "--format=%cd", "--date=format:%d/%m/%Y %H:%M", ref)
+    rc, at, _ = lock.git(place.root, "log", "-1", "--format=%cd", "--date=format:%d/%m/%Y %H:%M", KEPT)
     back = (f"Máy này còn bản tải về, commit cuối lúc {at.decode().strip()}; không máy nào có bản mới hơn thì đẩy lại bằng git push {place.remote} "
-            f"{ref}:refs/heads/{registry.ARCHIVE}") if rc == 0 else "Tìm bản mới nhất ở các máy khác (thư mục ssi-archive) rồi đẩy lại từ đó"
+            f"{KEPT}:refs/heads/{registry.ARCHIVE}") if rc == 0 else "Tìm bản mới nhất ở các máy khác (thư mục ssi-archive) rồi đẩy lại từ đó"
     return (f"GitHub không còn nhánh {registry.ARCHIVE}, nơi giữ nến SSI và mọi sổ chạy thử: có ai đã xoá nó. Báo người dùng, đừng tạo nhánh mới. {back}")
 
 

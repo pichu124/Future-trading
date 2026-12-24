@@ -59,11 +59,17 @@
   nhánh trên GitHub (`docs/chay_thu.md`); (2) nến nửa ngày commit lúc trưa rồi rebase sau 15:00 được nhận là bản cuối ⇒ nay lấy giờ sớm hơn trong hai giờ của commit; (3) bỏ phiên cuối trước khi đổi
   hợp đồng làm mất thêm mười phiên mà lời hỏi không nói ⇒ nay nói trước; (4) lệnh sửa mà máy nêu hỏng khi thư mục còn commit chưa đẩy ⇒ nay ghi đủ, test gõ lại đúng từng chữ; (5)
   `audit_revisions.py` chết khi một file nến bị xoá rồi lưu lại.
+- Lượt soát chốt (hai người, chỉ đọc phần vừa sửa, tái hiện từng lỗi trên GitHub giả) tìm thêm bảy chỗ, đã sửa: (1) sổ máy khác ghi về tới máy này chỉ qua một lần `git fetch`, rồi nhánh lưu nến bị
+  đẩy đè, thì máy không báo ⇒ nay máy nhớ bản đang có trước khi tải bản mới; (2) lệnh gộp lại mà máy nêu bị kẹt khi nhánh đã bị xoá rồi tạo lại ⇒ nay gộp bản đủ vào trước; (3) `git pull --rebase`
+  không kèm tên nhánh, gõ ở thư mục nến của phiên cloud, dời nến lên đầu nhánh code ⇒ hướng dẫn ghi đủ tên nhánh, và test gõ đúng các lệnh trong `docs/ssi_archive.md`; (4) gỡ một ý trên GitHub rồi mà
+  bản cũ ở máy này vẫn giữ lượt trong quỹ ⇒ nay theo bản trên GitHub; (5) ba cấu hình thử cùng ngày, cùng tên ở nhánh khác bị đếm là một lượt; (6) duyệt một ý khi hồ sơ ý khác chưa commit thì hiện
+  lỗi git khó hiểu; (7) lời khuyên gỡ một ý chưa nói phải gỡ ở mọi nhánh. Còn hở, biết trước: máy mới tinh, hoặc hai lần `git fetch` liền nhau mà giữa hai lần nhánh bị đẩy đè, thì không biết được;
+  luật bảo vệ nhánh trên GitHub (`docs/chay_thu.md`) mới chặn hẳn.
 - Máy từ chối đếm các phiên đang để dành (15/10/2026 → 31/03/2027) và bảo AI hỏi người dùng. Từ tối 31/03/2027 máy mới bắt đầu, đếm từ phiên kế tiếp sau hôm gõ lệnh.
 - `config/holidays.yaml` năm 2027 còn thiếu Giỗ Tổ, Quốc khánh và các ngày nghỉ bù: phải điền trước khi có ý chạy thử trên phiên của năm đó.
 - Mã hợp đồng năm 2028 chưa xác minh: `scripts/ssi_archive_plan.py` nay cảnh báo khi gặp.
-- Test: `tests/test_exam_forward.py`; 69 lỗi cài cố ý vào phần sửa sau vòng soát thứ hai, 19 cái lọt lần đầu; 75 lỗi vào phần sửa sau vòng soát cuối (kể cả `list` và quỹ), 5 cái lọt lần đầu.
-  Nay đều có test giữ.
+- Test: `tests/test_exam_forward.py`; 69 lỗi cài cố ý vào phần sửa sau vòng soát thứ hai, 19 cái lọt lần đầu; 75 lỗi vào phần sửa sau vòng soát cuối (kể cả `list` và quỹ), 5 cái lọt lần đầu;
+  48 lỗi vào phần sửa sau lượt soát chốt, 3 cái lọt lần đầu. Nay đều có test giữ (một lỗi cài không đổi hành vi nào của máy nên không tính).
 - CI: ba test xoá thư mục git bằng cách Windows không cho, một test ghi file theo kiểu xuống dòng của Windows, đã sửa; chia lại nhóm test chạy thử, giới hạn mỗi việc 30 phút (Windows đã tới 15 phút).
 
 ## 2026-12-24 — Sân tập (strategy/template.py, backtest/exam/practice.py) — bước 2 của "AI đề xuất, máy chấm"

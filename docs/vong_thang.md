@@ -49,7 +49,7 @@ python -m backtest.exam list
 
 - Quỹ đã 24/24, hoặc có dòng `Dừng:` thì không thử gì nữa, báo người dùng là chương trình tìm ý đã hết lượt (CLAUDE.md mục 6b).
 - Còn ý `chờ duyệt` hay `đã duyệt, chưa thi` từ tháng trước thì nhắc người dùng làm nốt ý đó. Xin thêm ý mới lúc này thì ý cũ phải đăng ký và duyệt lại, vì `strategy/` đã đổi.
-- Dòng `Quỹ:` còn nói "chưa kể ý … ở nhánh khác" hay "chưa kể … lần thử ở nhánh …" thì gộp nốt nhánh đó. Nhánh không còn thì máy nêu lệnh để chép lại dòng lần thử của ý.
+- Dòng `Quỹ:` còn nói "chưa kể ý … ở nhánh …" hay "chưa kể … lần thử ở nhánh …" thì gộp nốt nhánh đó. Nhánh không còn thì máy nêu lệnh để chép lại dòng lần thử của ý.
 - `No module named backtest.exam` là nhánh đang đứng chưa có phòng thi: chưa gộp, hoặc gộp nhầm nhánh. Tới 24/12/2026 `main` chưa có phòng thi, nó mới chỉ ở nhánh
   `claude/affectionate-meitner-axxu4b`.
 - Mã thoát 1 là có chỗ hỏng: sửa theo lời máy nói rồi mới đi tiếp. Riêng khoá trên GitHub bị xoá hay ghi đè thì **dừng, báo người dùng**, đừng tạo lại tag.

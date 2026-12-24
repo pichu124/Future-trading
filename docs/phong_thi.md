@@ -227,7 +227,7 @@ Tắt máy, mất điện hay Ctrl+C lúc nào cũng được: gõ lại đúng 
 | `đã có …bars_manifest.json và nó khác kho này` | bản kê chỉ lập một lần | chạy `bars check`, làm theo lời nó |
 | `không có dòng nào chứa … của ý đã khoá` | dòng lần thử của một ý đã khoá bị sửa chữ, hoặc còn nằm ở nhánh khác | làm theo lời báo (AI làm) |
 | `khác bản đăng ký` | code, cấu hình, lịch nghỉ hoặc bản kê nến đã đổi sau khi đăng ký | bảo AI đăng ký lại, rồi bạn duyệt lại; không tốn lượt |
-| `đã hết quỹ 24 ý` | 24 lượt đã dùng hết, kể cả lượt ở các nhánh chưa gộp về | không thi thêm ý mới. Hai nhánh cùng xin lượt cuối thì bạn chọn một ý, AI gỡ hồ sơ và dòng lần thử của ý kia |
+| `đã hết quỹ 24 ý` | 24 lượt đã dùng hết, kể cả lượt ở các nhánh chưa gộp về | không thi thêm ý mới. Hai nhánh cùng xin lượt cuối thì bạn chọn một ý, AI gỡ hồ sơ và dòng lần thử của ý kia ở mọi nhánh đang có nó |
 | `có … dòng lần thử của ý …, mỗi dòng trừ một lượt` | hai nhánh cùng ghi lời duyệt của một ý rồi gộp lại | nhờ AI xoá dòng thừa trong `research/log.md`, commit, push |
 | `chung một file luật` | ý này import file chính của một ý chưa có chữ, hoặc ngược lại, hoặc hai ý chỉ khác tên và số; ý nào có chữ trước thì ý kia mất lượt | cùng một luật thì chọn giữ một số rồi làm theo lời báo. Hai luật khác nhau thì chép hàm dùng chung vào file riêng của từng ý |
 | `bị hỏng, có thể vì gộp nhánh còn dở` | file nó nêu còn dấu xung đột của git | nhờ AI sửa hoặc xoá đúng file đó, ở đúng nhánh nó nêu; riêng `bars_manifest.json` thì nhờ AI lấy lại bản lành gần nhất trong lịch sử git |

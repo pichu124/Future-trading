@@ -1100,6 +1100,19 @@ class TestCommandLine:
         assert row["rule"] == registry.rule(w.place.root, "strategy.y_moi:FirstHour")            # để lần thử sau dưới tên khác vẫn được cộng vào
         assert row["code"] == hashlib.sha256((w.place.root / "strategy/y_moi.py").read_bytes()).hexdigest()       # để đo lại y nguyên thì không tính thêm
 
+    def test_two_ideas_can_be_approved_in_one_sitting(self, w, register, capfd):
+        """Người dùng duyệt một lượt hai ý, mà hồ sơ và lời duyệt vừa ghi còn chưa commit."""
+        root = w.place.root
+        (root / "strategy/y_khac.py").write_text(IDEA.replace("bar.close", "bar.open"), encoding="utf-8", newline="\n")
+        commit(root)
+        assert register(YARD) == 0
+        commit(root)
+        assert self.go(w, "register", "008", "--strategy", "strategy.y_khac:FirstHour", *asked()) == 0
+        for idea in ("006", "008"):
+            assert self.go(w, "approve", idea, "--words", "Duyệt cả hai") == 0, capfd.readouterr().err
+        assert registry.trials_used(root) == len(registry._logged(root)) - RULES.old_trials and registry.doubled(root) == []
+        assert all(registry.load(root, i)["approval"] for i in ("006", "008"))
+
     def test_an_idea_that_came_in_with_a_merge_is_compared_at_the_approval(self, w, register, capfd):
         """Lúc đăng ký thì ý kia còn ở nhánh khác. Hai ý chung một file luật mà cùng được duyệt là một ý sẽ mất lượt oan."""
         root = w.place.root

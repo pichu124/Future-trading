@@ -16,7 +16,6 @@ import hashlib
 import json
 import sys
 import tempfile
-from collections import Counter
 from datetime import date, datetime
 from pathlib import Path
 from typing import Mapping, Optional, Sequence
@@ -160,11 +159,9 @@ def _state(x: Optional[dict], note: Optional[dict], word: str, book: ledger.Book
 def _elsewhere(place: lock.Place, used: Mapping[str, Mapping]) -> str:
     """Những lượt đã trừ mà research/log.md ở đây chưa có dòng: ý và lần thử ở nhánh chưa gộp về, ý đã khoá hay đã chạy thử (`used`) mà nhánh không còn."""
     lost = registry.astray(place.root)
-    ideas = sorted(i for i in lost if lock.valid_id(i))
-    rest = Counter(branch.removeprefix(f"{place.remote}/") for i, branch in lost.items() if not lock.valid_id(i))
-    out = [f"ý {', '.join(ideas)} ở nhánh khác"] * bool(ideas) + [f"{n} lần thử ở nhánh {branch}" for branch, n in rest.items()]
+    out = [registry.where(lost)] * bool(lost)
     out += [f"ý {i}: không nhánh nào còn dòng lần thử của nó, chép lại từ git show {used[i]['commit'][:12]}:{registry.LOG}"
-            for i in registry.away(place.root, used) if i not in lost]
+            for i in registry.away(place.root, used) if i not in dict(lost)]
     return f", chưa kể {' và '.join(out)}" if out else ""
 
 

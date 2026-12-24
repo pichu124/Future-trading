@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import shlex
 import shutil
 import tempfile
 from collections import Counter
@@ -23,7 +24,7 @@ from core.calendar import TradingCalendar
 from core.models import Bar
 from core.settings import load_settings
 from tests.exam_idea import FirstHour
-from tests.exam_tools import IDEA, edit, local, small_tree
+from tests.exam_tools import IDEA, REPO, edit, local, small_tree
 from tests.test_exam_run import LOG, TEXT, YARD, asked, commit, enrol, git, with_archive
 
 # 30/04 là ngày nghỉ duy nhất trong các tuần của test; chín ngày cuối năm chỉ để lịch 2027 trông như đã khai đủ
@@ -33,6 +34,7 @@ LOOKS = (3, 5, 8)
 # thứ Sáu cuối tuần đã lưu nến, thứ Bảy chạy lệnh
 FRI = [date(2027, 4, 23) + timedelta(weeks=i) for i in range(5)]
 SAT = [d + timedelta(days=1) for d in FRI]
+ARCHIVE_GUIDE = (REPO / "docs/ssi_archive.md").read_text(encoding="utf-8")
 
 
 def days(first, last):
@@ -235,10 +237,27 @@ class World:
         """Sổ như thể chính máy đã ghi thế này: máy ghi sai, hoặc nay chơi lại ra khác."""
         self.meddle(text, idea, f"Sổ chạy thử ý {idea}: thêm tới phiên nào đó")
 
+    def forget(self):
+        """Máy đang gõ chưa từng thấy nhánh lưu nến."""
+        for ref in (R.KEPT, f"refs/remotes/origin/{forward.ARCHIVE}"):
+            git(self.root, "update-ref", "-d", ref)
+
+    def top(self):
+        """Những gì nằm ở gốc nhánh lưu nến."""
+        return {*git(self.bare, "ls-tree", "--name-only", forward.ARCHIVE).split("\n")}
+
+    def folder(self):
+        """Thư mục ssi-archive cạnh kho code, mở và cập nhật bằng đúng các lệnh ở bước 1 của docs/ssi_archive.md."""
+        out = self.root.parent / "ssi-archive"
+        for line in ARCHIVE_GUIDE.split("```bash\n")[1].split("```")[0].splitlines():
+            if not (line.startswith("[ -e ") and (out / ".git").exists()):
+                git(self.root, *shlex.split(line.split("|| ")[-1])[1:])
+        return out
+
     def forge(self, idea="001", **change):
         """Dòng đầu trên GitHub sai ở `change`, dù do máy ghi. Máy đang gõ chưa từng thấy dòng đúng, không thì nó đã báo nhánh bị đẩy đè."""
         head = {**self.rows(idea)[0], **change}
-        git(self.root, "update-ref", "-d", R.KEPT)
+        self.forget()
         git(self.saved, "push", "-qf", "origin", f"HEAD:refs/heads/{forward.ARCHIVE}")      # `saved` còn ở bản trước khi có sổ
         self.machine(json.dumps(head, ensure_ascii=False) + "\n", idea)
 
@@ -966,7 +985,7 @@ class TestNobodyRewritesTheLedger:
         w.add_bars(FRI[2], **changed)
         w.push_bars(FRI[2], push=False, subject=subject)
         git(w.saved, "push", "-qf", "origin", f"HEAD:refs/heads/{forward.ARCHIVE}")
-        git(w.root, "update-ref", "-d", R.KEPT)                    # máy chưa từng thấy bản cũ. Máy thấy rồi thì báo sớm hơn, xem dưới
+        w.forget()                                                 # máy thấy bản cũ rồi thì báo sớm hơn, xem dưới
         return w.text()
 
     def test_bars_that_were_replaced_by_rewriting_the_archive_are_noticed(self, w, capfd):
@@ -1020,7 +1039,7 @@ class TestNobodyRewritesTheLedger:
         for cmd in (["forward"], ["list"], ["forward"]):
             said(capfd)
             assert cli.main(cmd, place=w.place, now=datetime.combine(SAT[2], time(9))) == 1
-            [todo] = re.findall(rf"{forward.ARCHIVE}.*đẩy đè.*mất 3 commit.*[Bb]áo người dùng.*gõ (git pull .* {good[:12]}, rồi git push .*?)\. Đừng đẩy đè", said(capfd))
+            [todo] = re.findall(rf"{forward.ARCHIVE}.*đẩy đè.*mất 3 commit.*[Bb]áo người dùng.*gõ (git merge .* {good[:12]}, git pull .*, rồi git push .*?)\. Đừng đẩy đè", said(capfd))
             assert w.tip() == now
         git(w.saved, "fetch", "-q", w.root, R.KEPT)                # thư mục ssi-archive thật là worktree của kho code nên có sẵn commit cũ
         self.type(w, todo)
@@ -1040,13 +1059,88 @@ class TestNobodyRewritesTheLedger:
         git(w.saved, "push", "-qf", "origin", f"HEAD:refs/heads/{forward.ARCHIVE}")
         said(capfd)
         assert w.go(SAT[2]) == 1
-        [todo] = re.findall(rf"đẩy đè.*gõ (git pull .* {good[:12]}, rồi git push .*?)\. Đừng đẩy đè", said(capfd))
+        [todo] = re.findall(rf"đẩy đè.*gõ (git merge .* {good[:12]}, git pull .*, rồi git push .*?)\. Đừng đẩy đè", said(capfd))
         git(w.saved, "fetch", "-q", w.root, R.KEPT)
         git(w.saved, "commit", "-q", "--allow-empty", "-m", "để `type` bỏ đi")
         git(w.saved, "push", "-q", "origin", f"HEAD:refs/heads/{forward.ARCHIVE}")
         self.type(w, todo)
         assert git(w.bare, "rev-parse", f"{forward.ARCHIVE}:{bars}") == git(w.bare, "rev-parse", f"{good}:{bars}")
         assert w.go(SAT[2]) == 0 and w.text().startswith(text) and len(w.states()) == 15 + 8
+
+    @pytest.mark.parametrize("before", [True, False], ids=["đã gõ list", "chưa gõ lệnh nào"])
+    def test_a_longer_copy_that_came_with_a_plain_fetch_counts_as_seen(self, w, capfd, before):
+        """Bước 1 của docs/ssi_archive.md chỉ là git fetch: sổ máy khác ghi đã nằm ở máy này mà chưa lệnh nào của phòng thi chạy sau đó."""
+        w.pass_exam("001")
+        w.save(FRI[0])
+        old = w.tip()                                              # trước khi có sổ
+        if before:
+            assert cli.main(["list"], place=w.place, now=datetime.combine(SAT[0], time(9))) == 0
+        git(w.tmp, "clone", "-q", w.bare, w.tmp / "may2")
+        assert cli.main(["forward"], place=lock.Place(w.tmp / "may2", w.tmp / "state2", host="may2", wait=lambda s: None),
+                        now=datetime.combine(SAT[0], time(9))) == 0
+        assert (w.folder() / "forward/001.jsonl").is_file()
+        git(w.bare, "update-ref", f"refs/heads/{forward.ARCHIVE}", old)
+        for cmd in (["list"], ["forward"]):
+            said(capfd)
+            assert cli.main(cmd, place=w.place, now=datetime.combine(SAT[1], time(9))) == 1 and "đẩy đè" in said(capfd) and w.tip() == old
+
+    def test_the_user_may_accept_the_shorter_archive(self, w, capfd):
+        """Người dùng cố ý viết lại nhánh: máy báo rồi thì bỏ điều nó nhớ đi (bảng cuối docs/chay_thu.md)."""
+        w.pass_exam("001")
+        w.save(FRI[0])
+        old = w.tip()
+        assert w.go(SAT[0]) == 0
+        git(w.bare, "update-ref", f"refs/heads/{forward.ARCHIVE}", old)
+        assert w.go(SAT[0]) == w.go(SAT[0]) == 1
+        [step] = re.findall(r"`git (update-ref -d \S+)`", (REPO / "docs/chay_thu.md").read_text(encoding="utf-8"))
+        git(w.root, *step.split())
+        assert w.go(SAT[0]) == 0 and len(w.rows()) == 1
+
+    @pytest.mark.parametrize("anew", [False, True], ids=["bản cũ", "gốc mới"])
+    def test_the_way_back_when_git_no_longer_knows_the_old_copy(self, w, monkeypatch, capfd, anew):
+        """Nhánh bị xoá, máy này dọn bản tải về rồi người khác mới tạo lại nhánh: git hết biết commit nào ở thư mục ssi-archive đã đẩy. Sổ của ý không phải
+        thi giữ cả cây code, và cây đó không được rơi ra gốc nhánh lưu nến."""
+        TestIdeasThatSkipTheExam().enrolled(w, monkeypatch, capfd)
+        w.push()
+        w.save(FRI[0])
+        old = w.tip()
+        assert w.go(SAT[0]) == 0 and w.week(1) == 0
+        text, top, folder = w.text("004"), w.top(), w.folder()
+        git(w.bare, "update-ref", "-d", f"refs/heads/{forward.ARCHIVE}")
+        git(w.root, "fetch", "-q", "--prune", "origin")
+        git(w.saved, "checkout", "-q", *(["--orphan", "moi"] if anew else ["-B", "moi", old]))
+        bars = f"{forward.BARS}/{NEXT}/{WEEK[0][0]}.parquet"
+        if anew:
+            (w.saved / bars).unlink()
+        w.add_bars(FRI[2], d0426=lambda df: df.assign(low=df["low"] - 0.1))
+        w.push_bars(FRI[2])
+        said(capfd)
+        assert w.go(SAT[2]) == 1
+        [todo] = re.findall(r"đẩy đè.*gõ (git merge .*, git pull .*, rồi git push .*?)\. Đừng đẩy đè", said(capfd))
+        for step in re.split(", rồi |, ", todo):
+            git(folder, *step.removeprefix("git ").split())
+        assert w.top() == top and w.go(SAT[2]) == 0 and w.text("004").startswith(text) and len(w.states("004")) == 15 + 8
+
+    @pytest.mark.parametrize("which", [0, 1])
+    def test_the_guide_can_be_typed_in_a_clone_of_one_branch(self, w, monkeypatch, which):
+        """Phiên cloud chỉ tải một nhánh code: `git pull --rebase` trơn ở thư mục ssi-archive là dời nến lên đầu nhánh code, rồi không đẩy được nữa."""
+        w.started()
+        w.another_machine("--single-branch")
+        top, w.saved = w.top(), w.folder()
+        w.add_bars(FRI[1])
+        w.push_bars(FRI[1], push=False)                            # ở đây còn commit chưa đẩy, còn GitHub thì đi trước
+        other = w.tmp / "khac"
+        git(w.tmp, "clone", "-q", "-b", forward.ARCHIVE, w.bare, other)
+        (other / "ghi.txt").write_text("x", encoding="utf-8")
+        commit(other)
+        git(other, "push", "-q", "origin", forward.ARCHIVE)
+        steps = re.findall(r"`git (-C ../ssi-archive pull [^`]+)`", ARCHIVE_GUIDE)
+        assert len(steps) == 2
+        with monkeypatch.context() as m:
+            m.setenv("GIT_COMMITTER_DATE", f"{FRI[1]}T17:00:00+07:00")
+            git(w.root, *steps[which].split())
+        git(w.saved, "push", "-q", "origin", f"HEAD:refs/heads/{forward.ARCHIVE}")
+        assert w.top() == top | {"ghi.txt"} and w.go(SAT[1]) == 0 and len(w.states()) == 15 + 4
 
     def test_not_knowing_is_not_the_same_as_unchanged(self, w, monkeypatch, capfd):
         """Máy bận nên git không trả lời kịp: chưa biết nhánh có bị đẩy đè không thì chưa làm gì cả."""
@@ -1771,7 +1865,12 @@ class TestTheNumbersOfRunningIdeas:
         w.save(FRI[0])
         said(capfd)
         assert w.go(SAT[0]) == 1 and w.text("004") == ""
-        assert re.search("Ý 004: .*cùng một luật với ý 005.*Chưa ghi gì.*số 004 cho ý khác thì không mất thêm lượt", said(capfd))
+        assert re.search("Ý 004: .*cùng một luật với ý 005.*Chưa ghi gì.*số 004 cho ý khác thì không mất thêm lượt.*004.json ở mọi nhánh", said(capfd))
+        (w.root / registry.IDEAS / "004.json").unlink()            # gỡ ở một nhánh thôi thì nhánh kia vẫn xin chạy
+        w.push("may-khac")
+        assert w.go(SAT[0]) == 1 and w.text("004") == ""
+        w.push()
+        assert w.go(SAT[0]) == 0 and w.text("004") == ""
 
     def test_nor_is_it_approved(self, w, monkeypatch, capfd):
         """Hỏi lại lúc duyệt: đỡ tốn một lượt trong quỹ và một lời duyệt của người dùng."""
@@ -1824,9 +1923,17 @@ class TestTheNumbersOfRunningIdeas:
         said(capfd)
         assert w.go(SAT[0]) == 1 and w.text("004") == w.text("005") == ""
         text = said(capfd)
-        assert all(re.search(f"Ý {i}: đã hết quỹ 24 ý: .*[Hh]ỏi người dùng", text) for i in ("004", "005")), text
-        git(w.bare, "update-ref", "-d", "refs/heads/hai")          # người dùng chọn ý 004
+        assert re.search("Ý 004: đã hết quỹ 24 ý: .*có 24 lần thử mới.*[Hh]ỏi người dùng.*ở mọi nhánh", text), text      # đang đứng ở nhánh hai
+        assert re.search("Ý 005: đã hết quỹ 24 ý: .*chưa kể ý 004 ở nhánh mot.*[Hh]ỏi người dùng.*ở mọi nhánh", text), text
+        git(w.root, "branch", "-q", "hai")                         # máy này sẽ còn bản cũ của nhánh hai
         git(w.root, "reset", "-q", "--hard", before)
+        assert w.go(SAT[0]) == 1 and w.text("004") == "" and "chưa kể ý 005 ở nhánh hai. Chưa ghi gì" in said(capfd)
+        git(w.root, "switch", "-q", "--detach", "hai")             # người dùng chọn ý 004: gỡ ý 005 ở nhánh hai trên GitHub
+        (w.root / registry.IDEAS / "005.json").unlink()
+        log = w.root / registry.LOG
+        log.write_text("".join(ln for ln in log.read_text(encoding="utf-8").splitlines(True) if "ý 005: " not in ln), encoding="utf-8", newline="\n")
+        w.push("hai")
+        git(w.root, "switch", "-q", "main")
         assert w.go(SAT[0]) == 0 and len(w.rows("004")) == 1
 
     def test_a_rule_whose_code_broke_may_start_again(self, on, capfd):
@@ -1923,7 +2030,7 @@ class TestStatus:
         git(w.root, "reset", "-q", "--hard", before)
         lines = self.list(w, capfd)
         assert re.search(r"Ý mẫu.*\(nhánh phien-ai\): đã duyệt, không phải thi; chưa bắt đầu chạy thử$", lines["004"])
-        assert lines["Quỹ"] == (quota := "Quỹ: đã dùng 3/24 lượt, chưa kể ý 004 ở nhánh khác.")
+        assert lines["Quỹ"] == (quota := "Quỹ: đã dùng 3/24 lượt, chưa kể ý 004 ở nhánh phien-ai.")
         w.save(FRI[0])
         assert w.go(SAT[0]) == 0
         lines = self.list(w, capfd)
@@ -1957,9 +2064,9 @@ class TestStatus:
         TestIdeasThatSkipTheExam().enrolled(w, monkeypatch, capfd)
         w.push("phien-ai")
         git(w.root, "reset", "-q", "--hard", before)
-        assert self.list(w, capfd)["Quỹ"] == "Quỹ: đã dùng 3/24 lượt, chưa kể ý 004 ở nhánh khác và 2 lần thử ở nhánh nghien-cuu-2."
+        assert self.list(w, capfd)["Quỹ"] == "Quỹ: đã dùng 3/24 lượt, chưa kể 2 lần thử ở nhánh nghien-cuu-2, ý 004 ở nhánh phien-ai."
         add("| 2027-04-20 | Giữ qua đêm — cấu hình #16 | đã chạy, không đạt |", "main")               # đánh số lại, điền kết quả rồi thì vẫn là lần thử đó
-        assert self.list(w, capfd)["Quỹ"] == "Quỹ: đã dùng 4/24 lượt, chưa kể ý 004 ở nhánh khác và 1 lần thử ở nhánh nghien-cuu-2."
+        assert self.list(w, capfd)["Quỹ"] == "Quỹ: đã dùng 4/24 lượt, chưa kể 1 lần thử ở nhánh nghien-cuu-2, ý 004 ở nhánh phien-ai."
 
     def test_an_approved_idea_registered_again_elsewhere_has_still_used_its_turn(self, w, monkeypatch, capfd):
         """Tháng sau thêm file chiến lược nên ý đã duyệt phải đăng ký lại: hồ sơ quay về `chờ duyệt`, còn lượt thì đã trừ từ lời duyệt trước."""
@@ -1970,7 +2077,7 @@ class TestStatus:
         w.push("phien-ai")
         git(w.root, "reset", "-q", "--hard", before)
         lines = self.list(w, capfd)
-        assert lines["004"].endswith("(nhánh phien-ai): chờ duyệt") and lines["Quỹ"] == "Quỹ: đã dùng 3/24 lượt, chưa kể ý 004 ở nhánh khác."
+        assert lines["004"].endswith("(nhánh phien-ai): chờ duyệt") and lines["Quỹ"] == "Quỹ: đã dùng 3/24 lượt, chưa kể ý 004 ở nhánh phien-ai."
 
     def test_an_idea_counted_twice_is_said(self, w, monkeypatch, capfd):
         skip = TestIdeasThatSkipTheExam()
@@ -2033,7 +2140,7 @@ class TestStatus:
         git(w.root, "reset", "-q", "--hard", "HEAD~1")
         lines = self.list(w, capfd)
         assert lines["004"].endswith(" (nhánh duyet): đã duyệt, chưa thi")
-        assert lines["Quỹ"] == "Quỹ: đã dùng 3/24 lượt, chưa kể ý 004 ở nhánh khác."
+        assert lines["Quỹ"] == "Quỹ: đã dùng 3/24 lượt, chưa kể ý 004 ở nhánh duyet."
 
     def test_another_record_approved_under_the_same_number_is_not_this_one(self, w, monkeypatch, capfd):
         monkeypatch.setattr(R, "measure", lambda *a, **k: dict(YARD))
@@ -2044,7 +2151,7 @@ class TestStatus:
         assert skip.cli(w, "register", "004", "--strategy", "strategy.y_moi:FirstHour", *asked(title="Ý khác")) == 0
         lines = self.list(w, capfd)
         assert lines["004"] == "004  Ý khác: chờ duyệt"
-        assert lines["Quỹ"] == "Quỹ: đã dùng 3/24 lượt, chưa kể ý 004 ở nhánh khác."          # số đó đã mất một lượt, dù là cho bản kia
+        assert lines["Quỹ"] == "Quỹ: đã dùng 3/24 lượt, chưa kể ý 004 ở nhánh phien-ai."       # số đó đã mất một lượt, dù là cho bản kia
 
     def test_a_damaged_ledger_alone_is_trouble_too(self, w, capfd):
         w.started()

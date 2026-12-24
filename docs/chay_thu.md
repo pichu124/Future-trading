@@ -95,13 +95,13 @@ ghi rồi thì máy không ghi trùng.
 | `chưa khai đủ ngày nghỉ năm …` | điền `config/holidays.yaml` theo thông báo của sở, commit, push, gõ lại. Không push thì thứ Bảy sau phiên AI mới lại kẹt đúng chỗ này |
 | `đang để dành cho #12, P1 …: hỏi người dùng` | xem mục trên |
 | `ở nhánh đang đứng các phiên đó vẫn đang để dành` | người dùng đã cho dùng các phiên ấy, nhưng chỗ sửa `backtest/fence.py` nằm ở nhánh khác: gộp nhánh đó về rồi gõ lại |
-| `là cùng một luật với ý …` | luật này đã khoá để thi hay đã chạy thử dưới số khác, và mỗi luật chỉ được một lần. Làm theo lời báo, nói cho người dùng biết |
-| `đã hết quỹ 24 ý` | hai nhánh cùng xin lượt cuối. Hỏi người dùng giữ ý nào; ý kia thì gỡ hồ sơ và dòng lần thử của nó, commit, push |
+| `là cùng một luật với ý …` | luật này đã khoá để thi hay đã chạy thử dưới số khác, và mỗi luật chỉ được một lần. Làm theo lời báo (xoá hồ sơ thì xoá ở mọi nhánh đang có nó), nói cho người dùng biết |
+| `đã hết quỹ 24 ý` | hai nhánh cùng xin lượt cuối; máy nêu các lượt đang nằm ở nhánh khác. Hỏi người dùng giữ ý nào; ý kia thì gỡ hồ sơ và dòng lần thử của nó ở mọi nhánh đang có nó, commit, push. Lượt nằm ở một nhánh chưa đẩy lên của máy này thì đẩy nhánh đó, hoặc xoá nó nếu bỏ hẳn |
 | `có 2 dòng lần thử của ý …` | gộp nhánh nên một ý bị đếm hai lần: xoá dòng thừa trong `research/log.md`, commit, push, gõ lại |
 | `forward/… khác bản máy đã ghi`, `forward/… đã bị xoá`, `forward/… không đọc được` | có người đụng vào sổ: gõ đúng các lệnh máy nêu để trả bản đúng về, rồi báo người dùng |
 | `exam/… đã bị xoá`, `exam/… đã bị ghi đè` | có người đụng vào khoá của phòng thi, không phải sổ. **Dừng, đừng tạo lại tag**, báo người dùng. Chưa gỡ xong thì không ý nào được ghi thêm phiên |
 | `forward/… không phải do máy ghi, hoặc nhánh đó đã bị viết lại lịch sử` | báo người dùng trước. Ai đó chép nhầm một file vào thì xoá file đó đi. Lịch sử nhánh bị viết lại thì **đừng xoá**: đó có thể là bản duy nhất còn lại |
-| `GitHub không còn nhánh claude/ssi-bar-archive`, `… đã bị đẩy đè, hoặc bị xoá rồi tạo lại` | **dừng, đừng đẩy gì lên, đừng tạo nhánh mới**, dán nguyên lời báo cho người dùng. Tìm xem máy nào giữ bản mới nhất (thư mục `ssi-archive`). Người dùng đồng ý rồi mới gõ lệnh máy nêu, ở đúng máy đó. (Người dùng cố ý viết lại nhánh và chịu mất phần cũ thì mới gõ `git update-ref -d refs/phong-thi/nhanh-nen`, trên từng máy) |
+| `GitHub không còn nhánh claude/ssi-bar-archive`, `… đã bị đẩy đè, hoặc bị xoá rồi tạo lại` | **dừng, đừng đẩy gì lên, đừng tạo nhánh mới**, dán nguyên lời báo cho người dùng. Tìm xem máy nào giữ bản mới nhất (thư mục `ssi-archive`). Người dùng đồng ý rồi mới gõ lệnh máy nêu, ở đúng máy đó. (Người dùng cố ý viết lại nhánh và chịu mất phần cũ thì mới gõ `git update-ref -d refs/phong-thi/nhanh-nen`, trên từng máy, sau khi máy đó đã báo) |
 | `tính lại … ra khác sổ`, `… bị viết lại lịch sử?`, `Báo người dùng` | sổ bị sửa tay, hoặc máy chấm không ra lại đúng kết quả cũ. **Đừng sửa sổ cho khớp**, báo người dùng |
 | `ngày nghỉ vừa sửa đã dời ngày đáo hạn` | hợp đồng của một phiên đã ghi đổi theo. Đừng trả lịch về bản sai cho khớp sổ, báo người dùng |
 | `nơi khác vừa ghi`, `chưa ghi được`, `chưa chơi xong` | chưa ghi gì vào sổ: gõ lại |

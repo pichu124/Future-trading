@@ -1,6 +1,7 @@
 """Sổ ý của phòng thi: điều kiện được thi, quỹ 24, người dùng duyệt, đóng băng code. Kho git tạm, không có giá nào."""
 import json
 import os
+import re
 import subprocess
 from datetime import date, datetime
 from pathlib import Path
@@ -570,11 +571,75 @@ class TestQuota:
         _git(root, "checkout", "-q", "main")
         _registered(root)
         _commit(root)
-        with pytest.raises(G.NotAllowed, match="hết quỹ 24 ý: .* có 23 lần thử mới, các nhánh chưa gộp về đây có thêm 1"):
+        with pytest.raises(G.NotAllowed, match="hết quỹ 24 ý: .* có 23 lần thử mới, chưa kể ý 002 ở nhánh phien-khac ở máy này .*git (branch -D phien-khac)") as e:
             G.approve(root, "001", "ok", datetime(2027, 1, 5))
         assert not any("hết quỹ" in p for p in G.no_room(root, "002"))                                    # lượt của chính nó thì không tính
-        _git(root, "branch", "-qD", "phien-khac")
+        _git(root, *re.search(r"git (branch -D \S+?)\)", str(e.value))[1].split())
         G.approve(root, "001", "ok", datetime(2027, 1, 5))
+
+    def _elsewhere(self, root, *rows, branch="hai", name="origin/hai"):
+        """Các dòng `rows` có ở nhánh `branch`; bản tải về từ GitHub của nhánh đó đúng bằng bản ở máy này."""
+        _git(root, "config", "remote.origin.url", "x")
+        _git(root, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+        _git(root, "checkout", "-q", "-B", branch)
+        log = (root / "research/log.md").read_text(encoding="utf-8")
+        _write(root, "research/log.md", log.replace("\n## Mục sau", "".join(f"{r}\n" for r in rows) + "\n## Mục sau"))
+        _commit(root)
+        _git(root, "update-ref", f"refs/remotes/{name}", "HEAD")
+        _git(root, "checkout", "-q", "main")
+
+    def test_the_copy_on_github_decides(self, root):
+        """Người dùng gỡ dòng, hay xoá cả nhánh, trên GitHub: bản cũ còn nằm ở máy này không được giữ lượt nữa."""
+        row = "| 2027-02-01 | Phòng thi ý 005: thử — cấu hình #19 | x |"
+        self._elsewhere(root, row)
+        _git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/hai")
+        assert G.astray(root) == [("005", "nhánh hai")]                # đã đẩy lên thì chỉ kể một lần, theo tên trên GitHub
+        _git(root, "checkout", "-q", "hai")
+        _commit(root)
+        _git(root, "checkout", "-q", "main")
+        assert G.astray(root) == [("005", "nhánh hai")]                # ở máy này còn một commit chưa đẩy, không dính gì tới dòng đó
+        _git(root, "update-ref", "refs/remotes/origin/hai", _git(root, "commit-tree", "main^{tree}", "-p", "hai", "-m", "gỡ dòng"))
+        assert G.astray(root) == []
+        _git(root, "config", "branch.hai.remote", "origin")
+        _git(root, "config", "branch.hai.merge", "refs/heads/hai")
+        _git(root, "update-ref", "-d", "refs/remotes/origin/hai")
+        assert G.astray(root) == []
+
+    def test_what_this_machine_has_not_pushed_yet_counts(self, root):
+        """Duyệt ở nhánh kia, commit rồi mà chưa đẩy: trên GitHub chưa ai thấy, nhưng lượt thì đã trừ."""
+        self._elsewhere(root, "| 2027-02-01 | Phòng thi ý 005: thử — cấu hình #19 | x |")
+        _git(root, "update-ref", "refs/remotes/origin/hai", "main")
+        assert [t for t, _ in G.astray(root)] == ["005"]
+        _git(root, "config", "branch.hai.remote", "origin")            # `git switch -c hai origin/cu`: gắn với một nhánh khác, nhánh đó mất rồi
+        _git(root, "config", "branch.hai.merge", "refs/heads/cu")
+        _git(root, "update-ref", "-d", "refs/remotes/origin/hai")
+        assert [t for t, _ in G.astray(root)] == ["005"]
+
+    def test_trials_that_share_a_date_and_a_name_are_counted_one_by_one(self, root):
+        """Một chiến lược thử ba cấu hình cùng ngày: sổ thật có những dòng như thế."""
+        rows = [f"| 2027-02-01 | ORB (`strategy/orb.py`) — cấu hình #{19 + i} | biên {15 * i} phút |" for i in range(3)]
+        self._elsewhere(root, *rows)
+        assert len(G.astray(root)) == 3
+        self._elsewhere(root, *rows[:2], branch="ba", name="origin/ba")
+        assert [b for _, b in G.astray(root)] == ["nhánh hai"] * 3     # nhánh ba chỉ có lại hai trong ba lần đó
+        self._elsewhere(root, "| 2027-02-01 | ORB (`strategy/orb.py`) — cấu hình #16 | biên 0 phút |", branch="main", name="origin/main")
+        assert len(G.astray(root)) == 2
+
+    def test_a_name_may_contain_an_escaped_bar(self, root):
+        self._elsewhere(root, "| 2027-02-01 | Đà \\|m\\| sáng — cấu hình #19 | x |", "| 2027-02-01 | Đà \\|r\\| chiều — cấu hình #20 | x |")
+        assert len(G.astray(root)) == 2
+        self._elsewhere(root, "|2027-02-01|Đà \\|m\\| sáng — cấu hình #16|x|", branch="main", name="origin/main")          # vẫn dòng đó, gõ sát hơn
+        [(trial, _)] = G.astray(root)
+        assert "chiều" in trial
+
+    def test_a_row_kept_twice_by_a_merge_elsewhere_is_one_turn(self, root):
+        """Nhánh đó tự bị báo thừa dòng khi đứng ở đó; ở đây thì ý chỉ mất một lượt."""
+        self._elsewhere(root, *["| 2027-02-01 | Phòng thi ý 005: thử — cấu hình #19 | x |"] * 2)
+        assert len(G.astray(root)) == 1
+
+    def test_turns_elsewhere_are_said_branch_by_branch(self):
+        lost = [("a|b", "nhánh x"), ("004", "nhánh x"), ("a|c", "nhánh x"), ("003", "nhánh x"), ("a|d", "nhánh y")]
+        assert G.where(lost) == "ý 003, 004 và 2 lần thử khác ở nhánh x, 1 lần thử ở nhánh y"
 
     def test_a_row_smuggled_in_later_blocks_the_run(self, root):
         self._fill(root, 23)
@@ -676,6 +741,8 @@ class TestAgainstLockedIdeas:
         _git(root, "update-ref", "refs/remotes/origin/khac", "HEAD")
         _git(root, "checkout", "-q", "main")
         assert G.conflicts(root, spec, locks, {}) == [said + "nó đang ở nhánh khác, git merge origin/khac"]
+        _write(root, "research/log.md", (root / "research/log.md").read_text(encoding="utf-8").replace("\n## Mục sau", f"{row}\n\n## Mục sau"))
+        assert G.conflicts(root, spec, locks, {}) == []                                 # chép lại rồi, chưa commit: lệnh duyệt sắp ghi vào đúng file này
 
     def test_a_new_key_in_the_exam_section_is_not_a_new_ruler(self, root, locks):
         spec = self._new(root, other=IDEA.replace("bar.close", "bar.open"))
@@ -760,10 +827,24 @@ class TestIdeasThatShareARuleFile:
         spec = self._add(root, "second", self.BORROWER)
         (why,) = G.entangled(root, "002", spec, locks, {})
         assert "chép" in why and "giữ số" not in why and "xoá" not in why                                      # số đã khoá thì không đăng ký lại được
+        x = G.load(root, "001")
+        G.write_json_atomic({**x, "strategy": "strategy.base:StrategyContext"}, root / G.IDEAS / "001.json")
+        assert G.entangled(root, "002", spec, locks, {}) == [why]      # hồ sơ trên đĩa bị thay: so với bản đã khoá
         assert G.entangled(root, "002", spec, locks, {"001": "KHÔNG"}) == []                                 # đã có chữ: `twins` nói
         _write(root, "strategy/first_hour.py", IDEA.replace("half(bar.close)", "half(half(bar.close))"))      # viết lại file sau khi khoá
         _commit(root)
         assert G.entangled(root, "002", spec, locks, {}) == []         # thứ đã khoá là bản cũ, ý mới không chứa nó
+
+    def test_a_record_that_is_not_committed_yet(self, root):
+        """Vừa đăng ký ý 002, chưa commit hồ sơ, thì người dùng duyệt ý 001."""
+        spec = self._add(root, "second", IDEA.replace("bar.close", "bar.open"))
+        _approved(root)
+        G.register(root, "002", spec, TEXT, YARD, 0.56, datetime(2027, 1, 4, 8, 30), G.ready(root, "002", spec))
+        assert G.entangled(root, "001", SPEC, {}, {}) == []
+        (root / "research/exam/ideas/002.json").unlink()
+        spec = self._add(root, "second", self.BORROWER)
+        G.register(root, "002", spec, TEXT, YARD, 0.56, datetime(2027, 1, 4, 8, 30), G.ready(root, "002", spec))
+        assert "ý 002" in G.entangled(root, "001", SPEC, {}, {})[0]
 
     def test_an_idea_whose_file_is_gone(self, root):
         _approved(root)

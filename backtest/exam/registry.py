@@ -400,27 +400,60 @@ def trials_used(root: Path, rules: Rules = RULES) -> int:
     return len(_logged(root)) - rules.old_trials
 
 
-def _trial(row: str) -> str:
-    """Hai dòng ở hai nhánh có phải một lần thử không: số của ý; ngoài bộ này thì ngày và tên, trừ số cấu hình, vì gộp nhánh thường phải đánh số lại."""
-    idea = _IDEA_ROW.search(row)
-    return idea[1] if idea else re.sub(r"cấu hình #\d+", "", "|".join(row.split("|")[1:3]))
+def _trials(rows: Iterable[str]) -> Counter:
+    """{lần thử: số lượt}. Dòng ở hai nhánh là một lần thử khi cùng số ý; ngoài bộ này thì cùng ngày và tên, trừ số cấu hình, vì gộp nhánh thường phải đánh
+    số lại. Trong một nhánh, hai dòng cùng ngày cùng tên là hai lần thử; riêng dòng thừa của một ý thì `doubled` nói."""
+    out: Counter = Counter()
+    for row in rows:
+        idea = _IDEA_ROW.search(row)
+        out[idea[1] if idea else re.sub(r"cấu hình #\d+", "", "|".join(c.strip() for c in re.split(r"(?<!\\)\|", row)[1:3]))] += 1
+    return Counter({t: 1 if lock.valid_id(t) else n for t, n in out.items()})
 
 
-def astray(root: Path) -> dict[str, str]:
-    """{lần thử: nhánh} của các lần thử chỉ có ở nhánh chưa gộp về đây: chúng cũng trừ vào quỹ. Gọi sau khi tải mọi nhánh về (`run.branches`). Nhánh có
-    nhiều nhất được kể trước: nhánh tháng sau thường đi tiếp từ nhánh tháng trước."""
-    here, out = {_trial(ln) for ln in _logged(root)}, {}
-    more = {ref: {_trial(ln) for ln in _rows(root, ref)} - here for ref in _unmerged(root) if names(root, ref, LOG)}
-    for ref in sorted(more, key=lambda r: -len(more[r])):
-        out |= dict.fromkeys(more[ref] - {*out}, ref)
+def _open(root: Path) -> dict[str, str]:
+    """{ref: cách gọi} của các nhánh mà lần thử ở đó trừ vào quỹ: mọi nhánh trên GitHub chưa gộp về đây, rồi tới nhánh ở máy này còn commit chưa đẩy. Nhánh
+    đã đẩy thì theo bản trên GitHub: người dùng gỡ dòng hay xoá nhánh ở đó rồi thì bản cũ ở máy này không được giữ lượt nữa."""
+    github, mine = {}, {}
+    for ln in _git(root, "for-each-ref", "--format=%(refname)%09%(symref)%09%(upstream:lstrip=3)%09%(upstream:track)", "--no-merged", "HEAD",
+                   "refs/heads", "refs/remotes").splitlines():
+        ref, alias, pushed_as, track = ln.split("\t")
+        name = ref.split("/", 2)[2]
+        if ref.startswith("refs/remotes/") and not alias:
+            github[ref] = f"nhánh {name.split('/', 1)[1]}"
+        elif not alias and (pushed_as, track) != (name, "[gone]") and _git(root, "rev-list", "-1", ref, "--not", "--remotes"):
+            mine[ref] = f"nhánh {name} ở máy này (chưa đẩy lên; bỏ hẳn thì git branch -D {name})"
+    return github | mine
+
+
+def astray(root: Path) -> list[tuple[str, str]]:
+    """[(lần thử, cách gọi nhánh)] của các lần thử chỉ có ở nhánh chưa gộp về đây: chúng cũng trừ vào quỹ. Gọi sau khi tải mọi nhánh về (`run.branches`).
+    Nhánh có nhiều nhất được kể trước: nhánh tháng sau thường đi tiếp từ nhánh tháng trước."""
+    here, told, out = _trials(_logged(root)), Counter(), []
+    more = {said: _trials(_rows(root, ref)) - here for ref, said in _open(root).items() if names(root, ref, LOG)}
+    for said in sorted(more, key=lambda s: -more[s].total()):
+        out += [(trial, said) for trial in (more[said] - told).elements()]
+        told |= more[said]
     return out
+
+
+def where(lost: Iterable[tuple[str, str]]) -> str:
+    """`astray` nói thành lời: "ý 004 và 2 lần thử khác ở nhánh x, 1 lần thử ở nhánh y"."""
+    by: dict[str, list[str]] = {}
+    for trial, branch in lost:
+        by.setdefault(branch, []).append(trial)
+    out = []
+    for branch, trials in by.items():
+        ideas = sorted(filter(lock.valid_id, trials))
+        rest = len(trials) - len(ideas)
+        out.append(" và ".join([f"ý {', '.join(ideas)}"] * bool(ideas) + [f"{rest} lần thử{' khác' * bool(ideas)}"] * bool(rest)) + f" ở {branch}")
+    return ", ".join(out)
 
 
 def no_room(root: Path, idea: str, rules: Rules = RULES) -> list[str]:
     """[] khi quỹ còn chỗ cho ý này. Dòng của chính nó không tính: duyệt lại thì không tốn thêm lượt."""
-    here, away = sum(_marker(idea) not in ln for ln in _logged(root)) - rules.old_trials, len({*astray(root)} - {idea})
-    more = f", các nhánh chưa gộp về đây có thêm {away}" if away else ""
-    return [f"đã hết quỹ {rules.quota} ý: {LOG} có {here} lần thử mới{more}"] if here + away >= rules.quota else []
+    here, lost = sum(_marker(idea) not in ln for ln in _logged(root)) - rules.old_trials, [x for x in astray(root) if x[0] != idea]
+    more = f", chưa kể {where(lost)}" if lost else ""
+    return [f"đã hết quỹ {rules.quota} ý: {LOG} có {here} lần thử mới{more}"] if here + len(lost) >= rules.quota else []
 
 
 def away(root: Path, locks: Iterable[str]) -> list[str]:
@@ -549,7 +582,7 @@ def entangled(root: Path, idea: str, spec: str, locks: Mapping[str, Mapping], wo
         i, commit = f.stem, locks[f.stem]["commit"] if f.stem in locks else "HEAD"
         if i == idea or i in words:
             continue
-        x = as_locked(root, i, {"commit": commit})
+        x = as_locked(root, i, locks[i]) if i in locks else load(root, i)                  # hồ sơ vừa đăng ký có thể chưa commit
         try:
             theirs = _bones(root, x["strategy"], commit)
         except NotAllowed:                                         # file của ý đó không còn ở đây, hoặc đang hỏng: nó tự bị chặn, sửa xong mới
@@ -592,8 +625,9 @@ def _config(root: Path, commit: str) -> dict:
 
 def conflicts(root: Path, spec: str, locks: Mapping[str, Mapping], words: Mapping[str, str]) -> list[str]:
     """So ý mới (ở HEAD) với mọi ý đã khoá: sổ lần thử phải còn đủ, luật chấm không được đổi giữa chừng, và không phải một luật ĐÃ THI
-    mặc áo mới. Ý đã khoá mà chưa có chữ thì được đăng ký lại."""
-    now, exam, out = _rows(root, "HEAD"), _config(root, "HEAD").get("exam") or {}, []
+    mặc áo mới. Ý đã khoá mà chưa có chữ thì được đăng ký lại. Sổ lần thử đọc từ đĩa: `register` và `run` đòi cây git sạch, còn `approve` thì ghi thêm
+    vào chính file đó, nên một dòng vừa chép lại mà chưa commit cũng tính."""
+    now, exam, out = _logged(root), _config(root, "HEAD").get("exam") or {}, []
     for idea, x in sorted(locks.items()):
         was = _config(root, x["commit"]).get("exam") or {}
         if not any(_marker(idea) in ln for ln in now):

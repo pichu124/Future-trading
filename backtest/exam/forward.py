@@ -239,11 +239,13 @@ def _may_begin(place: lock.Place, idea: str, job: Job, locks: Mapping[str, Mappi
     """Ý bỏ qua phòng thi: dòng đầu của sổ là khoá của nó, nên phải qua hai phép thử mà `run` làm trước khi khoá. Lúc đăng ký và lúc duyệt đã hỏi rồi, nhưng
     một nhánh khác có thể vừa thi đúng luật đó dưới số khác, hoặc vừa dùng lượt cuối. Khoá mà chưa có chữ cũng tính: chữ có thể ra ngay sau đây."""
     if full := registry.no_room(place.root, idea):
-        raise NotAllowed(f"{full[0]}. Chưa ghi gì. Hỏi người dùng giữ ý nào; ý nào không giữ thì gỡ hồ sơ và dòng lần thử của nó, commit rồi push")
+        raise NotAllowed(f"{full[0]}. Chưa ghi gì. Hỏi người dùng giữ ý nào; ý nào không giữ thì gỡ hồ sơ và dòng lần thử của nó ở mọi nhánh, commit "
+                         "rồi push")
     begun, told = ledger.taken(books)
     if twins := registry.twins(place.root, job.x["strategy"], job.commit, {**begun, **locks}, {**told, **locks}):
         raise NotAllowed(f"{job.x['strategy']} là cùng một luật với ý {', '.join(twins)} đã khoá để thi hoặc đã chạy thử; mỗi luật một lần. Chưa ghi gì. "
-                         f"Đăng ký số {idea} cho ý khác thì không mất thêm lượt; chưa có ý khác thì xoá {registry.IDEAS}/{idea}.json rồi push")
+                         f"Đăng ký số {idea} cho ý khác thì không mất thêm lượt; chưa có ý khác thì xoá {registry.IDEAS}/{idea}.json ở mọi nhánh rồi "
+                         "push")
 
 
 def _changed(place: lock.Place, commit: str, x: Mapping) -> list[str]:
