@@ -14,15 +14,17 @@ from brokers.base import BrokerAdapter, LiveTradingNotAllowed
 from brokers.dnse import DnseBroker
 from brokers.ssi import SsiBroker
 from core.clock import FakeClock, MarketClock, SessionSchedule
-from core.models import AccountState
+from core.models import AccountState, StrategyTotal
 from core.settings import MissingSetting, Settings, load_settings
 from feeds.composite import CompositeFeed
+from live.instance_lock import InstanceLock, LockHeld
 from live.runner import Runner, RunnerConfig
+from live.strategy_file import Held
 from live.wiring import LiveSetup, build_live
 from risk.risk_manager import RiskManager
 from tests.test_broker_ssi import PRIVATE_KEY
 from tests.test_risk_manager import make_settings
-from tests.test_runner import FakeFeed, Plan, switched_on
+from tests.test_runner import FakeFeed, FakeLock, Plan, switched_on
 
 T0 = datetime(2026, 11, 9, 9, 30, 0)
 
@@ -224,6 +226,45 @@ def test_kill_while_waiting_for_otp(session_cfg, cal, tmp_path):
     r = AuthRig(session_cfg, cal, tmp_path, [["kill"]])
     assert asyncio.run(r.runner.startup()) == 0
     assert "positions" not in r.primary.calls
+
+
+def test_nobody_else_can_start_while_the_bot_waits_for_otp(session_cfg, cal, tmp_path):
+    """Chờ OTP tới 10 phút. Khoá để quá 2 phút không báo nhịp thì bản thứ hai mở được, rồi OTP tới và cả hai cùng vào lệnh."""
+    r = AuthRig(session_cfg, cal, tmp_path, [])
+    polls = []
+
+    def bot(pid):
+        return InstanceLock(tmp_path / "bot.lock", machine="M", pid=pid, now=r.clock.now, is_alive=lambda p: True)
+    r.runner.lock = bot(1).acquire()
+
+    async def fetch():
+        r.clock.set(r.clock.now() + timedelta(seconds=100))
+        with pytest.raises(LockHeld):
+            bot(2).acquire()
+        polls.append(r.clock.now())
+        return ["otp dnse 1234", "otp ssi 1234"] if len(polls) == 4 else []
+    r.runner.fetch_commands = fetch
+    assert asyncio.run(r.runner.startup()) is None and len(polls) == 4
+
+
+def test_a_lock_lost_while_waiting_for_otp_ends_the_start(session_cfg, cal, tmp_path):
+    r = AuthRig(session_cfg, cal, tmp_path, [["otp dnse 1234", "otp ssi 1234"]])
+    r.runner.lock = FakeLock()
+    r.runner.lock.lost = True
+    assert asyncio.run(r.runner.startup()) == 3
+    assert "positions" not in r.primary.calls and any("Mất khoá" in n for n in r.notes)
+
+
+def test_waiting_for_otp_does_not_forget_the_position_the_last_run_left(session_cfg, cal, tmp_path):
+    """Lúc chờ chưa hỏi broker nên chưa biết đang giữ gì. Ghi file lúc đó là xoá mất lệnh dở dang, lần sau không còn gì để tính."""
+    f = switched_on(tmp_path, mode="live")
+    f.load()
+    f.save(StrategyTotal(net=-30.0), (Held("dnse", "VN30F2611", 1, 1350.5, 1340.0),))
+    was = f.path.read_bytes()
+    r = AuthRig(session_cfg, cal, tmp_path, [], otp_wait_s=500)
+    r.runner.lock = FakeLock()
+    assert asyncio.run(r.runner.startup()) == 2
+    assert r.runner.lock.beats >= 4 and f.path.read_bytes() == was
 
 
 def test_paper_broker_needs_no_otp(session_cfg, cal, tmp_path):

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import json
 import logging
 import sys
 from contextlib import contextmanager
@@ -32,9 +33,11 @@ from live.instance_lock import InstanceLock, LockHeld, MachineNotAllowed, check_
 from live.strategy_file import LOG_PREFIX, MODES, NotNow, StrategyFile  # noqa: E402
 from monitoring.logger import setup_logging  # noqa: E402
 from recorder.tick_recorder import assert_not_in_sync_folder  # noqa: E402
+from risk.risk_manager import RiskLimits  # noqa: E402
 from utils.text import vn  # noqa: E402
 
-RESTART = 'Bot đọc số này lúc khởi động. Nếu hôm nay bot đã tự thoát thì cho nó chạy lại: Start-ScheduledTask -TaskName "VN30F Paper Runner"'
+RESTART = ('Bot đọc số này lúc khởi động. Đang trong giờ giao dịch thì cho bot chạy lại ngay: Start-ScheduledTask -TaskName "VN30F Paper Runner". '
+           "Ngoài giờ thì không cần, 08:40 phiên sau nó tự chạy.")
 
 
 @contextmanager
@@ -65,6 +68,8 @@ def _must_exist(spec: str) -> None:
         found = callable(getattr(getattr(importlib.import_module(module), cls), "on_bar", None))
     except (ImportError, AttributeError, TypeError, ValueError):
         found = False
+    except Exception as exc:
+        raise NotNow(f"Code của {spec} đang hỏng, có thể vì gộp nhánh còn dở ({type(exc).__name__}: {exc}). Dán nguyên lời này vào phiên AI.") from None
     if not found:
         raise NotNow(f"Không có chiến lược nào tên {spec}: chép lại đúng tên bot báo, vd strategy.morning_momentum:MorningMomentum")
 
@@ -89,7 +94,7 @@ def reopen(spec: str, settings: Settings, now: datetime, place=None) -> str:
     try:
         idea, rows = forward.second(place or here(settings), now, spec, since)
     except EXPECTED as exc:
-        offline = "Có mạng lại thì gõ lại đúng lệnh này, không mất gì. " if isinstance(exc, lock.Unsure) else ""
+        offline = "Hay gặp nhất là do mạng hoặc đăng nhập GitHub: kiểm hai thứ đó rồi gõ lại đúng lệnh này, không mất gì. " if isinstance(exc, lock.Unsure) else ""
         raise NotNow(f"{exc.args[0]}\n{offline}Chiến lược vẫn bị khoá. Không rõ phải làm gì thì dán nguyên lời trên vào phiên AI.") from None
     word, so_far = ledger.progress(rows)["word"], f"Lượt chạy thử thứ hai của ý {idea}: {ledger.status(rows)}."
     if not word:
@@ -101,27 +106,44 @@ def reopen(spec: str, settings: Settings, now: datetime, place=None) -> str:
     return f"Đã mở khoá, tổng lãi đếm lại từ 0. {so_far} Đây là lần mở lại duy nhất: chạm trần lần nữa thì chiến lược bị khoá hẳn.\n{RESTART}"
 
 
+def _open(path: Path) -> tuple[str, list[StrategyFile]]:
+    """(tên mà bot tìm khi chạy chiến lược ghi trong file, file này đọc theo từng chế độ). File không đọc được thì đoán chiến lược theo tên file."""
+    try:
+        spec = str(json.loads(path.read_text(encoding="utf-8"))["strategy"])
+    except (OSError, ValueError, KeyError, TypeError):
+        spec = path.stem.replace("-", ":")
+    files = [StrategyFile(path.parent.parent, spec, mode) for mode in MODES]
+    name = files[0].path.name
+    for f in files:
+        f.path = path
+    return name, files
+
+
 def status(state: Path, ceiling: float) -> tuple[str, bool]:
-    """(tổng lãi và khoá của mọi chiến lược đã bật, có file nào hỏng không)."""
+    """(tổng lãi và khoá của mọi chiến lược đã bật, có file nào hỏng hay sai tên không)."""
     lines, broken = [], False
     for path in sorted((state / "strategies").glob("*.json")):
         try:
-            files = [StrategyFile(state, path.stem.replace("-", ":"), mode) for mode in MODES]
-        except ValueError:                                         # vd "… (2).json", "… - Copy.json": Windows đặt tên thế khi chép trùng
+            name, files = _open(path)
+        except ValueError:
             broken = True
-            lines.append(f"{path.name}\n  Không phải file của bot, có lẽ là một bản chép thừa: dời nó ra khỏi {path.parent}.")
+            lines.append(f"{path.name}\n  Không phải file của bot: dời nó ra khỏi {path.parent}.")
             continue
-        read = [f.load() for f in files]
-        lines.append(files[0].spec)
+        read, misnamed = [f.load() for f in files], name != path.name           # chép trùng tên thì Windows thêm " (2)" hoặc " - Copy"
+        broken |= misnamed
+        lines.append(f"{path.name}\n  Bot không đọc file này vì sai tên. Số trong file:" if misnamed else files[0].spec)
         if not any(f.loaded for f in files):
             broken = True
-            lines.append(f"  {read[0][0].unusable}. Gõ lại lệnh bật (on) để lấy số cũ từ log.")
+            lines.append(f"  {read[0][0].unusable}. " + (f"Dời nó ra khỏi {path.parent}." if misnamed else "Gõ lại lệnh bật (on) để lấy số cũ từ log."))
             continue
         for f, (total, held) in zip(files, read):
             lines.append(f"  {f.line(total, ceiling)}" if f.loaded else f"  {MODES[f.mode].capitalize()}: chưa bật.")
             lines += [f"    Lúc ghi file lần cuối còn giữ {h.symbol} {h.qty:+d} giá {vn(h.price)}, stop {'chưa có' if h.stop is None else vn(h.stop)}." for h in held]
         if (total := read[0][0]).locked:
             lines.append(f"  Khoá từ {total.locked_at:%H:%M %d/%m/%Y}: {total.locked}")
+        if misnamed:
+            lines.append(f"  Nếu bạn chép nó từ máy cũ sang thì đây mới là số thật: tắt bot, dời file {name} đi chỗ khác, rồi đổi tên file này thành {name}. "
+                         f"Chỉ khi chắc nó là bản chép thừa thì mới dời chính nó ra khỏi {path.parent}.")
     return "\n".join(lines) or "Chưa bật chiến lược nào trên máy này.", broken
 
 
@@ -142,7 +164,7 @@ def main(argv: Optional[Sequence[str]] = None, *, settings: Optional[Settings] =
         elif a.what == "reopen":
             text = reopen(a.strategy, settings, now, place)
         else:
-            text, broken = status(settings.path("paths.state_dir"), settings.require("risk.max_strategy_drawdown_points"))
+            text, broken = status(settings.path("paths.state_dir"), RiskLimits.from_settings(settings).max_strategy_drawdown_points)
     except OSError as exc:
         print(f"chưa ghi được file: {type(exc).__name__}: {exc}. Đóng chương trình đang mở file đó rồi gõ lại.", file=sys.stderr)
         return 1
@@ -151,6 +173,9 @@ def main(argv: Optional[Sequence[str]] = None, *, settings: Optional[Settings] =
         return 1
     except MissingSetting as exc:
         print(exc.args[0], file=sys.stderr)                         # KeyError: print(exc) thì thêm dấu nháy
+        return 1
+    except TypeError as exc:
+        print(f"config/settings.yaml có ô điền sai kiểu, vd chữ ở chỗ cần số ({exc}). Dán nguyên lời này vào phiên AI.", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("Đã dừng. Làm tiếp: gõ lại đúng lệnh vừa rồi.", file=sys.stderr)

@@ -263,7 +263,7 @@ class Runner:
             await self._say(f"🚨 Chiến lược cần lịch sử {n_hist} phiên (ctx.history) nhưng runner chưa có nguồn "
                             "lịch sử — thoát, KHÔNG giao dịch")
             return 2
-        now = self.clock.now()
+        now = self._last_heartbeat = self.clock.now()         # khoá phiên vừa lấy xong
         if not self.clock.is_trading_day(now.date()):
             log.info("runner: %s không phải ngày giao dịch", now.date())
             return 0
@@ -326,14 +326,16 @@ class Runner:
             await self._say(f"⚠️ Khởi động thấy vị thế có sẵn trên broker: {', '.join(held)} — bot nhận "
                             "vị thế này; thiếu stop sẽ bị đóng sau stop_grace_seconds")
         await self._count_vanished(before, today=restored)
-        if off:
-            if self._flat():
-                self._save()
-                await self._say_queued()
+        if (off or now.time() >= self.clock.schedule.close) and self._flat():
+            self._save()
+            await self._say_queued()
+            if off:
                 return 2
+            await self._say("Hôm nay đã hết giờ giao dịch, bot không có gì để làm nên tự tắt")          # báo cáo của cả ngày đã có, đừng ghi đè
+            return 0
+        if off:
             await self._say("⚠️ Broker còn vị thế hoặc lệnh chờ: bot chạy tiếp chỉ để giữ và đóng nó, không mở lệnh mới")
         await self._warmup(self.clock.now())
-        self._last_heartbeat = now
         self.state.market_data_at = now                  # mốc chờ dữ liệu đầu tiên sau khởi động
         self._save()
         name = getattr(self.strategy, "TITLE", None) or type(self.strategy).__name__
@@ -358,9 +360,10 @@ class Runner:
             h = gone.pop(0)
             for i, other in enumerate(gone):
                 if h.symbol == other.symbol and h.qty * other.qty < 0:
-                    n = min(h.qty, -other.qty, key=abs)
+                    n, streak = min(h.qty, -other.qty, key=abs), self.state.consecutive_losses
                     await count(f"{h.symbol} {n:+d} giá {vn(h.price)} ({h.broker}) và {-n:+d} giá {vn(other.price)} ({other.broker})",
                                 "hai lệnh ngược chiều nên lãi lỗ đã cố định", n, h.price, other.price)
+                    self.state.consecutive_losses = streak         # cả vụ đối ứng là một lượt thua, đã đếm lúc đối ứng
                     h, gone[i] = replace(h, qty=h.qty - n), replace(other, qty=other.qty + n)
             if h.qty:
                 how = "coi như lỗ bằng ngưỡng lỗ ngày (không biết stop ở đâu)" if h.stop is None else f"tính như đã thoát ở stop {vn(h.stop)}"
@@ -391,6 +394,8 @@ class Runner:
                         f"(tối đa {self.config.otp_wait_s:.0f}s)")
         while True:
             await self._commands(self.clock.now())
+            if not await self._beat(self.clock.now(), save=False):         # chưa hỏi broker đang giữ gì: ghi lúc này là xoá mất lệnh dở dang
+                return 3
             if self.state.kill_reason:
                 await self._say("🛑 Dừng theo /kill trước khi giao dịch")
                 return 0
@@ -438,6 +443,23 @@ class Runner:
         except Exception:
             return False
 
+    async def _beat(self, now: datetime, save: bool = True) -> bool:
+        """Tới nhịp thì báo vào khoá phiên và ghi file. False: bản khác đã chiếm khoá, phải dừng ngay."""
+        if self.lock is None or self._last_heartbeat is None or (now - self._last_heartbeat).total_seconds() < self.config.heartbeat_s:
+            return True
+        try:
+            self.lock.heartbeat()
+        except (LockHeld, RuntimeError) as exc:
+            self._halted = True
+            self.execution.halted = True
+            await self._say(f"🚨 Mất khoá phiên ({exc}) — DỪNG NGAY, không gửi thêm lệnh. "
+                            "Kiểm tra máy còn lại và vị thế trên app.")
+            return False
+        self._last_heartbeat = now
+        if save:
+            self._save()
+        return True
+
     # ------------------------------------------------------------------ một vòng ----
 
     async def step(self) -> Optional[int]:
@@ -451,24 +473,13 @@ class Runner:
             await self._say(stall_message(gap, now, "Bot", icon="🚨" if exposed else "⚠️")
                             + (" Đang có vị thế ⇒ risk đóng hết nếu khoảng treo rơi vào phiên liên tục."
                                if exposed else ""))
-        if self.lock is not None and self._last_heartbeat is not None and \
-                (now - self._last_heartbeat).total_seconds() >= self.config.heartbeat_s:
-            try:
-                self.lock.heartbeat()
-            except (LockHeld, RuntimeError) as exc:
-                self._halted = True
-                self.execution.halted = True
-                await self._say(f"🚨 Mất khoá phiên ({exc}) — DỪNG NGAY, không gửi thêm lệnh. "
-                                "Kiểm tra máy còn lại và vị thế trên app.")
-                return 3
-            self._last_heartbeat = now
-            self._save()
-
         await self._check_background()
         # trạng thái kết nối/feed cập nhật TRƯỚC khi ra quyết định trong vòng này
         for name, b in self.brokers.items():
             if await self._ping(b):
                 self.state.broker_last_seen[name] = now
+        if not await self._beat(self.clock.now()):             # sau mọi chỗ chờ mạng, trước khi đụng tới lệnh: treo lúc đang chờ thì bản khác đã lên thay
+            return 3
 
         new_bars: list[Bar] = []
         while self._ticks:

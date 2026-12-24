@@ -78,10 +78,11 @@ def test_live_is_switched_on_only_when_asked(w):
     assert w.total(mode="live").unusable == "" and "chưa bật" in w.total().unusable
 
 
-def test_it_says_how_to_start_a_bot_that_already_quit_today(w):
-    """Bot đọc file lúc khởi động; sáng nay nó đã thoát vì chưa bật thì phải khởi động lại."""
-    _, said = w.type("on", SPEC)
-    assert 'Start-ScheduledTask -TaskName "VN30F Paper Runner"' in said
+def test_it_says_when_the_bot_must_be_started_again(w):
+    """Bot đọc file lúc khởi động. Đang giờ giao dịch thì phải chạy lại nó, dù nó tự thoát hay vừa bị tắt để gõ lệnh này; gõ buổi tối thì khỏi."""
+    last = w.type("on", SPEC)[1].splitlines()[-1]
+    assert 'Đang trong giờ giao dịch thì cho bot chạy lại ngay: Start-ScheduledTask -TaskName "VN30F Paper Runner"' in last
+    assert "Ngoài giờ thì không cần" in last and "08:40" in last
 
 
 def test_typing_it_again_keeps_the_count(w):
@@ -132,6 +133,13 @@ def test_a_misspelt_strategy_is_refused(w, spec):
     """Gõ sai tên mà vẫn báo đã bật thì sáng mai bot vẫn không chạy, mà người dùng tưởng là xong."""
     code, said = w.type("on", spec)
     assert code == 1 and spec in said and "Đã bật" not in said and not (w.state / "strategies").exists()
+
+
+def test_a_strategy_file_left_half_merged_is_one_sentence(w, tmp_path, monkeypatch):
+    (tmp_path / "gop_do.py").write_text("<<<<<<< HEAD\nclass Lop:\n    pass\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(tmp_path)
+    code, said = w.type("on", "gop_do:Lop")
+    assert code == 1 and "gop_do:Lop" in said and "gộp nhánh" in said and "SyntaxError" in said and "phiên AI" in said and "Traceback" not in said
 
 
 @pytest.mark.parametrize("folder", ["state_dir", "log_dir"])
@@ -203,14 +211,35 @@ def test_status_says_a_damaged_file(w):
     assert f.read_bytes() == b"\0" * 40
 
 
-@pytest.mark.parametrize("name", ["{} (2).json", "{} - Copy.json", "ghi chú.json"])
-def test_a_spare_copy_does_not_hide_the_others(w, name):
-    """Đổi máy thì người dùng tự chép thư mục này sang. Trùng tên thì Windows giữ cả hai, bản sau thêm " (2)" hoặc " - Copy"."""
+@pytest.mark.parametrize("name", ["{} (2).json", "{} - Copy.json", "{}_cu.json", "máy cũ.json"])
+def test_a_copy_under_another_name_is_read_out_before_anyone_moves_it(w, name):
+    """Đổi máy: người dùng bật ở máy mới trước, rồi mới chép file của máy cũ sang và chọn giữ cả hai. Windows thêm số vào tên bản vừa chép, mà chính nó mới giữ
+    số thật và khoá thật. Bảo người dùng dời nó đi như một bản thừa là xoá mất trần sụt giảm."""
     w.type("on", SPEC)
     f = StrategyFile(w.state, SPEC, "paper").path
-    (spare := f.with_name(name.format(f.stem))).write_bytes(f.read_bytes())
+    fresh = f.read_bytes()
+    w.locked()
+    (copy := f.with_name(name.format(f.stem))).write_bytes(f.read_bytes())
+    f.write_bytes(fresh)
     code, said = w.type("status")
-    assert code == 1 and spare.name in said and "dời" in said and "từ 25/12/2026 (chạy giấy): 0 điểm" in said and spare.exists()
+    blocks = dict(b.split("\n", 1) for b in said.rstrip().replace("\n  ", "\f").replace("\n", "\v").replace("\f", "\n  ").split("\v"))
+    assert code == 1 and set(blocks) == {SPEC, copy.name} and "(chạy giấy): 0 điểm" in blocks[SPEC]
+    mine = blocks[copy.name]
+    assert "không đọc file này" in mine and "−60 điểm" in mine and "ĐANG KHOÁ" in mine and "Khoá từ 10:31 12/01/2027" in mine
+    assert "máy cũ" in mine and "tắt bot" in mine and f"đổi tên file này thành {f.name}" in mine and "bản chép thừa" in mine and str(copy.parent) in mine
+    f.rename(w.state / "dem_tu_0.json"), copy.rename(f)            # làm đúng như lời dặn
+    code, said = w.type("status")
+    assert code == 0 and "ĐANG KHOÁ" in said and "không đọc" not in said
+
+
+@pytest.mark.parametrize("name, text", [("ghi chú.json", "[1, 2]"), ("ghi chú.json", "{"), ("ghi chú.json", '{"a": 1}'), ("ghi chú.json", '{"strategy": 5}'),
+                                        ("x (2).json", '{"strategy": "strategy.morning_momentum:MorningMomentum", "paper": 5}')])
+def test_a_file_that_holds_no_count_does_not_hide_the_others(w, name, text):
+    w.type("on", SPEC)
+    (other := w.state / "strategies" / name).write_text(text, encoding="utf-8")
+    code, said = w.type("status")
+    assert code == 1 and other.name in said and f"ời nó ra khỏi {other.parent}" in said and "từ 25/12/2026 (chạy giấy): 0 điểm" in said
+    assert "(on)" not in said and "máy cũ" not in said and other.read_text(encoding="utf-8") == text
 
 
 # ------------------------------------------------------------------ mở lại ----
@@ -293,7 +322,7 @@ def test_what_the_new_run_refuses_is_said(shut, run, why):
     code, said = shut.type("reopen", SPEC, now=EVENING)
     assert code == 1 and why.args[0] in said and "Traceback" not in said and shut.total().locked
     assert "phiên AI" in said                                      # người không biết lập trình phải biết làm gì tiếp
-    assert ("mạng" in said and "gõ lại" in said) == isinstance(why, lock.Unsure)
+    assert ("mạng" in said.lower() and "đăng nhập GitHub" in said and "gõ lại" in said) == isinstance(why, lock.Unsure)
 
 
 def test_a_misspelt_strategy_is_not_taken_for_a_lost_file(shut, run):
@@ -365,11 +394,19 @@ def test_a_broken_settings_file_is_one_sentence(w, monkeypatch, args):
     assert w.capfd.readouterr() == ("", "config/settings.yaml: gõ sai ở dòng 287\n")
 
 
-def test_an_empty_ceiling_is_one_sentence_too(w):
+@pytest.mark.parametrize("group, key, value, says", [
+    ("risk", "max_strategy_drawdown_points", None, "Chưa điền 'risk.max_strategy_drawdown_points'"),
+    ("risk", "max_strategy_drawdown_points", "200,5", "risk.max_strategy_drawdown_points phải là số, nhận '200,5'"),        # dấu phẩy thập phân kiểu Việt Nam
+    ("paths", "state_dir", 5, "config/settings.yaml có ô điền sai kiểu"),
+])
+@pytest.mark.parametrize("args", [["status"], ["on", SPEC]])
+def test_a_wrong_setting_is_one_sentence_too(w, args, group, key, value, says):
     w.type("on", SPEC)
-    risk = {**w.settings._data["risk"], "max_strategy_drawdown_points": None}
-    code, said = w.type("status", settings=Settings({**w.settings._data, "risk": risk}))
-    assert code == 1 and said.startswith("Chưa điền 'risk.max_strategy_drawdown_points'")
+    code, said = w.type(*args, settings=Settings({**w.settings._data, group: {**w.settings._data[group], key: value}}))
+    if args == ["status"] or group == "paths":
+        assert code == 1 and said.startswith(says) and len(said.splitlines()) == 1
+    else:
+        assert code == 0                                           # lệnh bật không cần biết trần là bao nhiêu
 
 
 def test_output_survives_a_windows_pipe():

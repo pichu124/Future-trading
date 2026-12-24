@@ -116,6 +116,7 @@ ghi rồi thì máy không ghi trùng.
 | `tính lại … ra khác sổ`, `… bị viết lại lịch sử?`, `Báo người dùng` | sổ bị sửa tay, hoặc máy chấm không ra lại đúng kết quả cũ. **Đừng sửa sổ cho khớp**, báo người dùng |
 | `ngày nghỉ vừa sửa đã dời ngày đáo hạn` | hợp đồng của một phiên đã ghi đổi theo. Đừng trả lịch về bản sai cho khớp sổ, báo người dùng |
 | `nơi khác vừa ghi`, `chưa ghi được`, `chưa chơi xong` | chưa ghi gì vào sổ: gõ lại |
+| `git … lỗi: …`, hoặc gõ lại mấy lần vẫn `chưa ghi được` | mạng, hoặc đăng nhập GitHub (hay gặp: `could not read Username`, `403`), hoặc đồng hồ của máy sai xa quá (`certificate`). Trên máy của bạn thì gõ lệnh thử đăng nhập ở `docs/phong_thi.md`, mục "Chuẩn bị", bước 2, đăng nhập xong rồi gõ lại lệnh cũ. Trên cloud thì đợi vài phút rồi gõ lại |
 | `chưa commit: …` | thư mục đang đứng có file sửa dở: commit chúng, hoặc bỏ chỗ sửa, rồi gõ lại |
 | `chỉ ý đã được XÁC NHẬN mới mở lại được`, `không có sổ chạy thử nào` | lệnh `reopen` từ chối: ý chưa qua xong lượt đầu, hoặc chưa bao giờ chạy thử. Không có đường vòng nào khác |
 | `… ở đây khác bản đã được XÁC NHẬN` | code chiến lược đã sửa sau khi được xác nhận. Trả file đó về bản cũ (nhờ AI), hoặc đăng ký bản mới như một ý mới trong file mang tên khác |

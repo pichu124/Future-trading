@@ -20,7 +20,12 @@
   mười lỗi, đã sửa hết, viết test trước. Đáng kể: (1) bot bị treo lâu rồi tỉnh dậy ghi đè số cũ lên số của bản đã lên thay; (2) cặp lệnh ngược chiều do đối ứng khẩn cấp, người dùng tự đóng cả
   hai, thì bị tính lỗ 30,5 điểm thay vì 4,6, có thể khoá oan chiến lược; (3) chiến lược trả về tín hiệu vô nghĩa (giá NaN) thì không được tính là code hỏng, và làm bot chết lúc khởi động lại;
   (4) đồng hồ của máy sai lúc gõ `reopen` là mất luôn lượt chạy thử thứ hai, lượt duy nhất.
-- Test: `tests/test_runner_switch_off.py`, `test_strategy_file.py`, `test_strategy_switch.py`, `test_exam_forward.py::TestASecondRun`, `test_risk_manager.py`. Gần 250 lỗi cài cố ý; cái nào lọt nay
+- Hai người khác soát riêng các chỗ vừa sửa, nêu thêm bảy lỗi nhẹ hơn, đã sửa hết: (1) `status` bảo dời một file mang tên lạ đi, mà đó có khi mới là bản thật chép từ máy cũ sang; (2) lời dặn “cho
+  bot chạy lại” đúng cả buổi tối, làm theo thì báo cáo của cả ngày bị ghi đè bằng “0 lệnh”; (3) lúc chờ OTP bot không báo nhịp vào khoá phiên nên sau 2 phút mở được bản thứ hai; (4) bot bị treo
+  đúng lúc chờ mạng, tỉnh dậy còn gửi lệnh rồi mới biết đã có bản khác lên thay; (5) cặp lệnh đối ứng khẩn cấp bị đếm hai lần vào chuỗi thua sau khi khởi động lại; (6) GitHub từ chối đăng nhập
+  mà máy chỉ nói chờ có mạng; (7) hai kiểu điền sai làm lệnh hiện một trang lỗi tiếng Anh. (3) và (4) có từ trước, chỉ gặp khi chạy thật.
+- Khởi động bot sau 14:45 mà không còn vị thế thì nó nhắn một câu rồi tắt, không ghi báo cáo.
+- Test: `tests/test_runner_switch_off.py`, `test_strategy_file.py`, `test_strategy_switch.py`, `test_exam_forward.py::TestASecondRun`, `test_risk_manager.py`. Hơn 280 lỗi cài cố ý; cái nào lọt nay
   đã có test giữ, hoặc là đoạn code thừa đã bỏ.
 - **Chưa thử được từ đây:** laptop Windows thật; broker thật (DNSE, SSI) khi lệnh khớp lúc bot đang tắt; quyền đẩy lên nhánh lưu nến từ laptop.
 

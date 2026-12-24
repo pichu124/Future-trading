@@ -3,7 +3,7 @@
 Runner chạy bằng `step()` (một vòng) để test tất định với đồng hồ giả; `run()` = startup + lặp step.
 """
 import asyncio
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 import pytest
 
@@ -118,6 +118,17 @@ class Rig:
 
     def step(self):
         return self.run(self.runner.step())
+
+    def whole_run(self):
+        """Mã thoát của cả vòng đời: khởi động, chạy vòng lặp, rồi phiên hết ngay."""
+        start = self.runner.startup
+
+        async def startup():
+            code = await start()
+            self.at(datetime.combine(self.clock.now().date(), time(14, 45)))
+            return code
+        self.runner.startup = startup
+        return self.run(self.runner.run())
 
     def at(self, ts):
         self.clock.set(ts)
@@ -249,6 +260,33 @@ def test_status_and_pnl_commands(rig):
     assert "P&L" in text and "/kill" in text
 
 
+@pytest.mark.parametrize("again", [time(14, 45), time(20)])
+def test_starting_after_the_close_leaves_the_day_alone(session_cfg, cal, tmp_path, again):
+    """Bot chạy trọn ngày, tối người dùng cho nó chạy lại: nó từng báo "đã lỡ" chính lệnh đã vào buổi sáng, rồi ghi "0 lệnh" đè lên báo cáo của cả ngày."""
+    plan = {"10:00": (1340.0, 1351.0)}
+    r = Rig(session_cfg, cal, tmp_path, plan=plan)
+    r.start(), r.open_position()
+    r.at(T0 + timedelta(seconds=80)), r.trade(1352.0), r.step()
+    r.at(datetime(2026, 11, 9, 14, 45))
+    assert r.step() == 0
+    report = tmp_path / "reports" / "daily_2026-11-09.txt"
+    was = report.read_bytes()
+    e = Rig(session_cfg, cal, tmp_path, start=datetime.combine(T0.date(), again), plan=plan)
+    e.runner.today_bars_loader = lambda day, sym: [("recorder", lambda: _bars(time(9), 150))]
+    assert e.start() == 0 and report.read_bytes() == was
+    assert "đã hết giờ giao dịch" in e.notes[-1] and not [n for n in e.notes if "đã lỡ" in n or "📊" in n or "🤖" in n]
+
+
+def test_a_position_left_over_after_the_close_is_still_told(session_cfg, cal, tmp_path):
+    r = Rig(session_cfg, cal, tmp_path)
+    r.run(r.broker.place(Order("PRE1", SYM, Side.BUY, 1, OrderType.MARKET, T0, broker="dnse")))
+    r.at(T0 + timedelta(seconds=1))
+    r.broker.on_tick(Tick(SYM, r.clock.now(), last=1350, bid=1349.9, ask=1350.1))
+    r.state.positions.clear(), r.state.working_orders.clear()
+    r.at(datetime(2026, 11, 9, 14, 50))
+    assert r.start() is None and r.step() == 1 and "CÒN VỊ THẾ" in r.notes[-1]
+
+
 # ------------------------------------------------------------------ khoá phiên ----
 
 def test_lock_lost_halts_immediately(rig):
@@ -257,7 +295,7 @@ def test_lock_lost_halts_immediately(rig):
     rig.lock.lost = True
     rig.at(T0 + timedelta(seconds=95))                       # quá heartbeat_s ⇒ heartbeat
     placed_before = len(rig.runner.execution.orders)
-    assert rig.step() == 3
+    assert rig.step() == 3 and rig.runner.execution.halted
     assert any("khoá" in n.lower() for n in rig.notes)
     assert len(rig.runner.execution.orders) == placed_before  # không gửi thêm lệnh nào
     rig.lock.lost = False                                    # kể cả khi khoá "có vẻ" ổn trở lại
@@ -266,6 +304,45 @@ def test_lock_lost_halts_immediately(rig):
     rig.trade(1351.0)
     assert rig.step() == 3
     assert len(rig.runner.execution.orders) == placed_before
+
+
+def test_the_lock_is_refreshed_once_per_heartbeat(rig):
+    rig.start()
+    for s in range(1, 65):
+        rig.at(T0 + timedelta(seconds=s))
+        rig.step()
+    assert rig.lock.beats == 2                               # giây 30 và 60
+
+
+def test_waking_up_in_the_middle_of_a_step_does_not_finish_that_step(rig):
+    """Treo đúng lúc đang chờ mạng, bản khác lên thay và đã đóng lệnh. Tỉnh dậy mà xử lý nốt các tick đang chờ thì stop cũ bắn thêm một lệnh vào cùng tài khoản."""
+    rig.start()
+    rig.open_position()
+    ping = rig.broker.ping
+
+    async def frozen():
+        rig.at(rig.clock.now() + timedelta(seconds=150))
+        rig.lock.lost = True
+        return await ping()
+    rig.broker.ping = frozen
+    rig.trade(1330.0)                                        # thủng stop 1340
+    assert rig.step() == 3
+    assert rig.state.net_qty(SYM) == 1 and rig.run(rig.broker.positions())[SYM].qty == 1      # chưa một lệnh nào khớp thêm
+    assert any("Mất khoá" in n for n in rig.notes)
+
+
+def test_a_slow_network_alone_does_not_skip_the_step(rig):
+    """Khoá vẫn là của mình thì vòng đó phải làm nốt: mạng chậm là lúc cần quy trình khẩn cấp nhất."""
+    rig.start()
+    rig.open_position()
+    ping = rig.broker.ping
+
+    async def slow():
+        rig.at(rig.clock.now() + timedelta(seconds=35))
+        return await ping()
+    rig.broker.ping = slow
+    rig.trade(1330.0)
+    assert rig.step() is None and rig.state.last_prices[SYM] == 1330.0
 
 
 def test_heartbeat_saves_state_and_restart_restores(session_cfg, cal, tmp_path):
@@ -314,9 +391,9 @@ def test_report_lists_trades_after_fees(session_cfg, cal, tmp_path):
 
 
 def test_run_loop_end_to_end(session_cfg, cal, tmp_path):
-    r = Rig(session_cfg, cal, tmp_path, start=datetime(2026, 11, 9, 14, 46))
+    r = Rig(session_cfg, cal, tmp_path)
     r.runner.config = RunnerConfig(tick_s=0.001, heartbeat_s=30, command_poll_s=0)
-    assert r.run(r.runner.run()) == 0
+    assert r.whole_run() == 0
     assert r.feed.stopped
 
 

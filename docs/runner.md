@@ -83,7 +83,7 @@ risk → paper broker; heartbeat khoá mỗi `monitoring.heartbeat_seconds`; t�
 ## Tự khởi động hằng ngày (Task Scheduler, thêm 12/11/2026)
 
 Runner tự lo phần lịch: ngày nghỉ ⇒ thoát 0 ngay; trước 09:00 chờ (feed không bị coi là im lặng ngoài phiên liên
-tục); sau 14:45 gửi báo cáo rồi thoát. Nên chỉ cần Task Scheduler gọi nó **08:40 thứ Hai–Sáu**. Chiến lược #3
+tục); sau 14:45 gửi báo cáo rồi thoát; khởi động sau 14:45 thì chỉ nhắn một câu rồi tắt. Nên chỉ cần Task Scheduler gọi nó **08:40 thứ Hai–Sáu**. Chiến lược #3
 cần nến 09:00 ⇒ khởi động sau 09:00 thì hôm đó không vào lệnh (đúng thiết kế).
 
 PowerShell **Run as administrator** (sửa `$repo` nếu cần; `pythonw.exe` ⇒ không có cửa sổ để lỡ tay đóng —
@@ -127,11 +127,13 @@ Mỗi chiến lược bật một lần. Chưa bật thì bot không giao dịch
 .venv\Scripts\python.exe scripts\strategy_switch.py on strategy.morning_momentum:MorningMomentum
 ```
 
-Nếu hôm đó bot đã tự thoát thì cho nó chạy lại:
+Đang trong giờ giao dịch thì cho bot chạy lại ngay. Ngoài giờ thì không cần, 08:40 phiên sau nó tự chạy:
 
 ```bash
 Start-ScheduledTask -TaskName "VN30F Paper Runner"
 ```
+
+Windows báo `Access is denied` ở lệnh tắt hay chạy lại bot thì mở PowerShell bằng Run as administrator rồi gõ lại.
 
 Gõ lại lệnh `on` không làm mất số cũ. Chạy giấy và chạy thật có hai tổng lãi riêng; muốn chạy thật thì bật thêm một lần, có `--live` ở cuối. Bật ở đây chỉ là mở sổ
 đếm: muốn giao dịch thật vẫn phải qua đủ các chốt ở mục "Live".
@@ -143,6 +145,8 @@ Gõ lại lệnh `on` không làm mất số cũ. Chạy giấy và chạy thậ
 ```
 
 Bot đang chạy cũng gõ được. Dòng tổng lãi còn nằm trong tin khởi động, `/status`, `/pnl` và báo cáo cuối ngày.
+Có file sai tên trong thư mục (vd thêm ` (2)` vì lúc chép từ máy cũ sang bạn chọn giữ cả hai) thì lệnh đọc luôn số và khoá trong đó ra: đọc rồi hãy dời, vì bản mang
+tên lạ có khi mới là bản thật.
 
 ### Khi chiến lược bị khoá
 
@@ -160,8 +164,8 @@ Mỗi chiến lược chỉ được mở lại **một lần**, và chỉ sau k
 - Sổ ra **KHÔNG XÁC NHẬN** hay **CODE HỎNG**, hoặc chiến lược chạm trần lần thứ hai, thì không mở lại được nữa.
 - Chiến lược chưa từng qua chạy thử, như paper #3 và ORB, thì cũng không mở lại được. Muốn dùng tiếp phải đăng ký nó như một ý mới, trong file mang tên khác
   (`docs/phong_thi.md`).
-- Lệnh này cần mạng, và cần thư mục code không có file nào sửa dở. Máy từ chối thì chiến lược vẫn khoá như cũ, không mất gì: làm theo lời máy nói
-  (bảng cuối `docs/chay_thu.md`) rồi gõ lại.
+- Lệnh này cần mạng, cần đăng nhập GitHub với quyền ghi (thử trước bằng lệnh ở `docs/phong_thi.md`, mục "Chuẩn bị", bước 2), và cần thư mục code không có file nào
+  sửa dở. Máy từ chối thì chiến lược vẫn khoá như cũ, không mất gì: làm theo lời máy nói (bảng cuối `docs/chay_thu.md`) rồi gõ lại.
 
 ### Khi bot nhắn về tổng lãi
 
@@ -176,6 +180,7 @@ Mỗi chiến lược chỉ được mở lại **một lần**, và chỉ sau k
 ### Điều cần nhớ
 
 - **Đổi máy chạy bot thì chép cả thư mục `state\strategies` sang máy mới trước khi bật.** Không chép thì máy mới đếm lại từ 0 và không biết chiến lược từng bị khoá.
+  Windows hỏi trùng tên thì chọn thay thế, đừng giữ cả hai.
 - Đừng đặt lệnh tay trong tài khoản bot đang chạy: bot nhận vị thế đó làm của chiến lược, và lãi lỗ của nó vào tổng lãi.
 - Sửa tham số của chiến lược mà giữ tên file và tên lớp thì tổng lãi vẫn đếm tiếp.
 

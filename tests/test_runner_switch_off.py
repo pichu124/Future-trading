@@ -3,6 +3,7 @@
 Luật nằm ở risk_manager (tests/test_risk_manager.py), file tổng ở live/strategy_file.py. Ở đây kiểm phần nối: bot đọc file lúc khởi động, ghi sau mỗi lần
 khớp, khoá, báo Telegram, và sống qua lần chết giữa chừng.
 """
+import asyncio
 import json
 from datetime import datetime, time, timedelta
 
@@ -199,14 +200,14 @@ def test_a_write_that_fails_on_the_way_out_is_told(make, tmp_path):
 
 
 def test_the_last_write_is_told_when_it_fails(make):
-    r = make(start=CLOSE)
+    r = make()
     end = r.runner._finish
 
     async def finish(*a):                                          # ổ đĩa hỏng ngay sau báo cáo cuối ngày
         await end(*a)
         r.runner.strategy_file.save = broken
     r.runner._finish = finish
-    assert r.run(r.runner.run()) == 0
+    assert r.whole_run() == 0
     assert "Báo cáo" in r.notes[-2] and "Không ghi được" in r.notes[-1]
 
 
@@ -234,7 +235,7 @@ def test_a_bot_that_lost_its_lock_leaves_the_files_to_the_other_one(make, saved,
             r.run(r.runner.run())
     else:
         r.at(T0 + timedelta(hours=1))
-        assert r.run(r.runner.run()) == 3 and said(r, "🚨", "Mất khoá")
+        assert r.run(asyncio.wait_for(r.runner.run(), 30)) == 3 and said(r, "🚨", "Mất khoá")          # không thấy mất khoá thì nó chạy mãi
     assert saved()["net"] == -22.0 and saved()["held"] == []
     assert (tmp_path / "state.json").read_text(encoding="utf-8") == "của bản kia"
 
@@ -351,6 +352,15 @@ def test_a_position_lost_on_an_earlier_day_stays_out_of_todays_book(make):
     assert r2.state.realized_points_today == 0.0 and r2.state.consecutive_losses == 0
 
 
+def test_a_position_lost_during_the_day_is_counted_by_a_start_after_the_close(make, saved):
+    r = make()
+    r.start(), r.open_position()
+    r2 = make(start=CLOSE + timedelta(hours=4))
+    r2.runner.queue_alert("việc báo dở")
+    assert r2.start() == 0 and said(r2, "⚠️", "không còn") and "việc báo dở" in r2.notes
+    assert saved()["net"] == pytest.approx(-10.6) and saved()["held"] == []
+
+
 def test_a_lost_position_can_hit_the_ceiling(make, saved, tmp_path):
     put(tmp_path, net=-195.0, held=(Held("dnse", SYM, 1, 1350.5, 1340.0),))
     r = make()
@@ -389,6 +399,7 @@ def test_a_lost_position_without_a_known_stop_counts_as_the_daily_limit(make, tm
     ((-1, 1345.9, None), (1, 1350.5, 1340.0), -4.6),
     ((2, 1350.5, 1340.0), (-1, 1345.9, None), -4.6 - 10.5),        # đối ứng được một nửa: nửa kia như đã thoát ở stop
     ((1, 1350.5, 1340.0), (-2, 1345.9, None), -4.6 - 20.0),        # 20 = ngưỡng lỗ ngày của cấu hình test
+    ((-1, 1350.5, 1360.0), (2, 1352.0, None), -1.5 - 20.0),
 ])
 def test_two_opposite_legs_that_are_both_gone_count_at_their_own_prices(make, saved, tmp_path, one, other, net):
     """Broker mất kết nối, bot đối ứng bên broker kia: lãi lỗ cố định từ lúc đó. Người dùng tự đóng cả hai chân trên app lúc bot tắt thì đúng khoản đó vào
@@ -399,6 +410,19 @@ def test_two_opposite_legs_that_are_both_gone_count_at_their_own_prices(make, sa
     [pair] = said(r, "⚠️", "không còn", "ngược chiều")
     assert "(dnse)" in pair and "(ssi)" in pair and ("−4,6 điểm" in pair or "−1,5 điểm" in pair)
     assert len(said(r, "⚠️", "không còn")) == (1 if one[0] == -other[0] else 2)
+
+
+@pytest.mark.parametrize("hedge, points", [(1345.9, -4.6), (1352.0, 1.5)])
+def test_an_emergency_stays_one_loss_after_a_restart(make, tmp_path, hedge, points):
+    """Người dùng đã quyết: cả vụ đối ứng khẩn cấp là đúng một lượt thua, lãi hay lỗ cũng vậy. Lượt thua đó đã đếm từ lúc đối ứng."""
+    r = make()
+    r.start()
+    r.state.consecutive_losses = 1
+    r.runner._save()
+    put(tmp_path, held=(Held("dnse", SYM, 1, 1350.5, 1340.0), Held("ssi", SYM, -1, hedge, None)))
+    r2 = make(start=T0 + timedelta(minutes=10))
+    r2.start()
+    assert r2.state.consecutive_losses == 1 and r2.state.realized_points_today == pytest.approx(points)
 
 
 def test_legs_of_two_contracts_do_not_cancel_out(make, tmp_path):
