@@ -184,3 +184,24 @@ Register-ScheduledTask -TaskName "VN30F Morning OI" -Action $act -Trigger $trg -
   from monitoring.logger import read_events
   for e in read_events("logs/bot_2026-11-09.jsonl", event="fill"): print(e["ts"], e["side"], e["qty"], e["price"])
   ```
+
+## So paper với bản phát lại (thêm 24/12/2026)
+Kiểm xem bot có làm đúng như chiến lược nói không. Lệnh đọc log của từng phiên, cho chính chiến lược đó chạy lại trên nến đã lưu, rồi so **tín hiệu vào, giờ và giá khớp**.
+Chạy trên máy chạy bot, sau khi task "VN30F Download History" (15:30) tải xong nến hôm đó:
+```bat
+.venv\Scripts\python.exe scripts\paper_check.py
+```
+Mặc định là mọi phiên từ ngày có log đầu tiên; thêm `--from 2026-12-21 --to 2026-12-21` để xem riêng một phiên. Lệnh chỉ đọc file: không kết nối đâu, không đặt lệnh, không đổi gì.
+Mỗi phiên một dòng:
+
+| Chữ | Nghĩa |
+|---|---|
+| `KHỚP` | hai bên như nhau, kể cả khi cả hai đều không vào lệnh |
+| `LỆCH` | có chỗ khác; các dòng dưới nói khác ở đâu, dòng thụt vào là lời bot báo quanh lúc đó |
+| `KHÔNG SO ĐƯỢC` | thiếu nến, hoặc log không ghi bot chạy chiến lược nào |
+
+- Lệch dưới 90 giây hoặc dưới 1 điểm thì coi như khớp: nến 1 phút không biết giá từng giây.
+- Đây là phép soát lỗi kỹ thuật, không phải phép đo chiến lược: lệnh không tính lãi lỗ và không in giá nào của bản phát lại.
+- Bản phát lại dùng code và `config/settings.yaml` của **hôm nay**. Đổi tham số chiến lược hay giới hạn rủi ro rồi thì các phiên trước lúc đổi có thể ra `LỆCH` mà bot không sai gì.
+- Nến trống quá 5 phút trong phiên thì không so: bản phát lại có thể lỡ đúng quyết định của chiến lược.
+- Mã thoát: `0` không phiên nào lệch · `1` có phiên lệch · `2` không có gì để so (chưa có log, hoặc trong khoảng ngày đó không có phiên nào đã xong).

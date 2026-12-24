@@ -151,6 +151,7 @@ idempotency — cấm tự retry lệnh đặt, phải tra sổ lệnh trước 
 1. ~~Sửa #1–#14~~ ✅. ~~P4.1/P4.2 adapter, stop do bot giữ, nối composite + broker dự phòng~~ ✅ (live còn khoá).
 2. Bạn: điền settings còn null, lịch nghỉ 2026–2027; có khoá ⇒ chạy `dnse_history_probe.py`, `dnse_trading_probe.py`, `ssi_trading_probe.py`, gửi kết quả ⇒ mình chốt các ❓; chạy `download_history.py` (P1.6, code đã có) 1–2 ngày rồi cả dải.
 3. Tải lịch sử thật ⇒ `backtest.robustness` cho ORB (kết luận theo luật đã đăng ký trước).
-4. Paper trade ≥ vài tuần, so với backtest cùng kỳ; rồi mới cân nhắc live (hỏi người dùng trước khi bật).
+4. Paper trade ≥ vài tuần, so với backtest cùng kỳ bằng `scripts/paper_check.py` (`docs/runner.md`, mục "So paper với bản phát lại"): phiên nào `LỆCH` cũng phải biết vì sao;
+   rồi mới cân nhắc live (hỏi người dùng trước khi bật).
 5. Trước khi bật live DNSE: cho bot xét stop **ngay khi tick tới**. Hiện vòng lặp của runner xử lý tick mỗi giây một lần (`RunnerConfig.tick_s`), mà stop DNSE do bot
    giữ, nên lệnh cắt lỗ gửi đi trễ thêm 0–1 giây. Kiểm toán chi phí lần 2 và phòng thi đã tính phần trễ này (0,5 giây trung bình, `backtest/stop_audit.py:LOOP_S`).

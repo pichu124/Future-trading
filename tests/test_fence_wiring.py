@@ -51,6 +51,11 @@ class TestBars:
         with pytest.raises(F.SealedDates):
             load_bars_parquet(tmp_path / name)
 
+    def test_the_bot_against_its_own_replay_reads_the_day_it_ran(self, tmp_path):
+        """So lệnh giấy với bản phát lại là kiểm máy, không phải đo chiến lược: phải đọc được phiên bot vừa chạy, kể cả phiên để dành."""
+        from scripts.paper_check import _bars
+        assert {b.start.date() for b in _bars([*store(tmp_path, good=(C, NEW_DAY), junk=()).rglob("*.parquet")])} == {C, NEW_DAY}
+
     def test_operations_still_read_everything(self, tmp_path):
         from backtest.engine import load_bars_parquet
         got, _ = load_bars_parquet(store(tmp_path, good=(YARD, OOS_A, C, NEW_DAY), junk=()), purpose="ops")
@@ -190,7 +195,8 @@ MAY_READ = {
     "scripts/compare_bars.py", "scripts/import_dashboard_bars.py", "scripts/check_history.py", "scripts/download_history.py",
     "scripts/audit_revisions.py",
 }
-MAY_SAY_OPS = {"backtest/fence.py", "live/history.py", "scripts/validate_day.py"}
+# paper_check: phát lại chính chiến lược mà bot chạy hôm đó để tìm lỗi kỹ thuật, không in lãi lỗ và không in giá của bản phát lại
+MAY_SAY_OPS = {"backtest/fence.py", "live/history.py", "scripts/validate_day.py", "scripts/paper_check.py"}
 
 
 def sources():
