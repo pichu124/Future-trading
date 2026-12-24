@@ -559,6 +559,23 @@ class TestQuota:
         with pytest.raises(G.NotAllowed, match="hết quỹ"):
             G.approve(root, "001", "ok", datetime(2027, 1, 5))
 
+    def test_turns_spent_on_a_branch_not_merged_here_count_too(self, root):
+        """Hai phiên AI ở hai nhánh không biết nhau: nhánh nào cũng tưởng mình được lượt cuối."""
+        self._fill(root, 23)
+        _git(root, "checkout", "-q", "-b", "phien-khac")
+        _registered(root, "002")
+        _commit(root)
+        G.approve(root, "002", "ok", datetime(2027, 1, 5))
+        _commit(root)
+        _git(root, "checkout", "-q", "main")
+        _registered(root)
+        _commit(root)
+        with pytest.raises(G.NotAllowed, match="hết quỹ 24 ý: .* có 23 lần thử mới, các nhánh chưa gộp về đây có thêm 1"):
+            G.approve(root, "001", "ok", datetime(2027, 1, 5))
+        assert not any("hết quỹ" in p for p in G.no_room(root, "002"))                                    # lượt của chính nó thì không tính
+        _git(root, "branch", "-qD", "phien-khac")
+        G.approve(root, "001", "ok", datetime(2027, 1, 5))
+
     def test_a_row_smuggled_in_later_blocks_the_run(self, root):
         self._fill(root, 23)
         _approved(root)

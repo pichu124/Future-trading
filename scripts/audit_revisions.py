@@ -235,7 +235,7 @@ def git_parquet_revisions(repo: Path, pathspec: str = "ssi") -> list[dict]:
     files = [p for p in _git(repo, "ls-files", "--", pathspec).splitlines() if p.endswith(".parquet")]
     out = []
     for path in files:
-        shas = _git(repo, "log", "--format=%H", "--", path).split()[::-1]      # cũ → mới
+        shas = _git(repo, "log", "--diff-filter=AMT", "--format=%H", "--", path).split()[::-1]      # cũ → mới; bỏ commit xoá file
         if len(shas) < 2:
             continue
         frames = [pd.read_parquet(io.BytesIO(_git(repo, "show", f"{s}:{path}", text=False))) for s in shas]

@@ -400,16 +400,40 @@ def trials_used(root: Path, rules: Rules = RULES) -> int:
     return len(_logged(root)) - rules.old_trials
 
 
+def _trial(row: str) -> str:
+    """Hai dòng ở hai nhánh có phải một lần thử không: số của ý; ngoài bộ này thì ngày và tên, trừ số cấu hình, vì gộp nhánh thường phải đánh số lại."""
+    idea = _IDEA_ROW.search(row)
+    return idea[1] if idea else re.sub(r"cấu hình #\d+", "", "|".join(row.split("|")[1:3]))
+
+
+def astray(root: Path) -> dict[str, str]:
+    """{lần thử: nhánh} của các lần thử chỉ có ở nhánh chưa gộp về đây: chúng cũng trừ vào quỹ. Gọi sau khi tải mọi nhánh về (`run.branches`). Nhánh có
+    nhiều nhất được kể trước: nhánh tháng sau thường đi tiếp từ nhánh tháng trước."""
+    here, out = {_trial(ln) for ln in _logged(root)}, {}
+    more = {ref: {_trial(ln) for ln in _rows(root, ref)} - here for ref in _unmerged(root) if names(root, ref, LOG)}
+    for ref in sorted(more, key=lambda r: -len(more[r])):
+        out |= dict.fromkeys(more[ref] - {*out}, ref)
+    return out
+
+
 def no_room(root: Path, idea: str, rules: Rules = RULES) -> list[str]:
     """[] khi quỹ còn chỗ cho ý này. Dòng của chính nó không tính: duyệt lại thì không tốn thêm lượt."""
-    others = sum(_marker(idea) not in ln for ln in _logged(root)) - rules.old_trials
-    return [f"đã hết quỹ {rules.quota} ý: {LOG} có {others} lần thử mới"] if others >= rules.quota else []
+    here, away = sum(_marker(idea) not in ln for ln in _logged(root)) - rules.old_trials, len({*astray(root)} - {idea})
+    more = f", các nhánh chưa gộp về đây có thêm {away}" if away else ""
+    return [f"đã hết quỹ {rules.quota} ý: {LOG} có {here} lần thử mới{more}"] if here + away >= rules.quota else []
 
 
 def away(root: Path, locks: Iterable[str]) -> list[str]:
     """Các ý đã trừ một lượt mà research/log.md ở đây không có dòng: duyệt hay thi ở nhánh khác, chưa gộp về."""
     rows = _logged(root)
     return [i for i in sorted(locks) if not any(_marker(i) in ln for ln in rows)]
+
+
+def doubled(root: Path, commit: str = "") -> list[str]:
+    """Các ý có hơn một dòng lần thử, trên đĩa hay ở `commit`: gộp hai nhánh cùng duyệt một ý thì hay giữ cả hai. Khoá rồi thì `conflicts` cấm bớt dòng,
+    nên dòng thừa phải bỏ trước."""
+    n = Counter(m[1] for ln in (_rows(root, commit) if commit else _logged(root)) if (m := _IDEA_ROW.search(ln)))
+    return [f"{LOG} có {k} dòng lần thử của ý {i}, mỗi dòng trừ một lượt: xoá bớt, chỉ giữ một dòng" for i, k in sorted(n.items()) if k > 1]
 
 
 def _marker(idea: str) -> str:
@@ -464,12 +488,8 @@ def obstacles(root: Path, idea: str, rules: Rules = RULES) -> list[str]:
     elif x["approval"].get("of") != content_hash(x):
         out.append(f"ý {idea} bị sửa sau khi duyệt")
     out += _outdated(root, x) + yard_problems(x["yard"], x["min_per_day"]) + code_problems(root, x["strategy"])
-    rows = Counter(m[1] for ln in _logged(root) if (m := _IDEA_ROW.search(ln)))
-    if not rows[idea]:
-        out.append(f"{LOG} chưa có dòng lần thử của ý {idea}")
-    # khoá rồi thì `conflicts` cấm bớt dòng, nên dòng thừa (gộp hai nhánh cùng duyệt một ý) phải bỏ trước
-    out += [f"{LOG} có {n} dòng lần thử của ý {i}, mỗi dòng trừ một lượt: xoá bớt, chỉ giữ một dòng" for i, n in sorted(rows.items()) if n > 1]
-    return out + no_room(root, idea, rules)
+    out += [f"{LOG} chưa có dòng lần thử của ý {i}" for i in away(root, [idea])]
+    return out + doubled(root) + no_room(root, idea, rules)
 
 
 def _bones(root: Path, spec: str, commit: str) -> tuple[str, set[str]]:
@@ -552,10 +572,15 @@ def has_row(root: Path, commit: str, idea: str) -> bool:
     return any(_marker(idea) in ln for ln in _rows(root, commit))
 
 
+def _unmerged(root: Path) -> list[str]:
+    """Các nhánh, ở máy này và đã tải từ GitHub, có commit mà HEAD chưa có."""
+    return _git(root, "for-each-ref", "--format=%(if)%(symref)%(then)%(else)%(refname:short)%(end)", "--no-merged", "HEAD", "refs/heads",
+                "refs/remotes").split()
+
+
 def _row_back(root: Path, idea: str, commit: str) -> str:
     """Lấy lại dòng lần thử của một ý đã khoá: gộp nhánh đang có nó, hoặc chép từ commit đã khoá (dòng ở đây bị sửa, hay nhánh kia không còn)."""
-    for ref in _git(root, "for-each-ref", "--format=%(if)%(symref)%(then)%(else)%(refname:short)%(end)", "--no-merged", "HEAD", "refs/heads",
-                    "refs/remotes").split():
+    for ref in _unmerged(root):
         if names(root, ref, LOG) and has_row(root, ref, idea):
             return f"nó đang ở nhánh khác, git merge {ref}"
     return f"trả lại nguyên dòng đó, lấy từ git show {commit[:12]}:{LOG}"

@@ -131,6 +131,18 @@ def _new_day(d: date, first: Mapping[Key, str], read: Mapping[Key, Optional[list
                "; ".join(f"{s}: {w}" for s, w in why.items()), gone)
 
 
+def _cost_of_giving_up(absent: Sequence[Key], cal: TradingCalendar, roll_days: int) -> str:
+    """Bỏ các file này thì mất những phiên nào: người dùng phải biết trước khi đồng ý."""
+    out = ["sổ sẽ ghi các phiên đó là thiếu dữ liệu"]
+    for d in sorted({d for _, d in absent}):
+        must, extra = _wanted(d, cal, roll_days)
+        if extra:
+            plays = "" if any((s, d) in absent for s in must) else "phiên đó vẫn được chơi, nhưng "
+            out.append(f"riêng {vn(d)} là phiên cuối trước khi đổi hợp đồng: {plays}không đo được chênh giá thì ít nhất {RULES.adr_days} phiên đầu của "
+                       "hợp đồng mới không được đếm")
+    return "; ".join(out)
+
+
 def _new_days(week: Week, new: Sequence[date], cal: TradingCalendar, settings: Settings) -> list[Day]:
     """Các phiên chưa có trong sổ. File chưa bao giờ được lưu thì tải lại được, nên dừng lại hỏi trước khi ghi là thiếu, và chỉ bỏ đúng ngày đã hỏi."""
     files, roll = week.files, settings.require("contract.roll_days_before_expiry")
@@ -142,8 +154,8 @@ def _new_days(week: Week, new: Sequence[date], cal: TradingCalendar, settings: S
         names = ", ".join(f"{s}/{d}{early * ((s, d) in files.now)}" for s, d in absent[:6])
         raise NotAllowed(f"nhánh {ARCHIVE} thiếu {len(absent)} file: {names}{' …' if len(absent) > 6 else ''}. Tải lại tuần đó "
                          f"(docs/ssi_archive.md) rồi gõ lại. SSI không trả về nến thì hỏi người dùng hôm đó sàn có nghỉ không: có nghỉ thì thêm ngày đó vào "
-                         f"{HOLIDAYS}, commit rồi gõ lại; không nghỉ thì gõ lại kèm --gone {' '.join(sorted({str(d) for _, d in absent}))}, sổ sẽ ghi các "
-                         "phiên đó là thiếu dữ liệu")
+                         f"{HOLIDAYS}, commit, push rồi gõ lại; không nghỉ thì gõ lại kèm --gone {' '.join(sorted({str(d) for _, d in absent}))}, "
+                         f"{_cost_of_giving_up(absent, cal, roll)}")
     read = _read(week.place, [(k, files.first[k]) for k in keys if k in files.first])
     return [_new_day(d, files.first, read, cal, settings) for d in new]
 
@@ -216,9 +228,22 @@ def _home(place: lock.Place, there: Mapping[str, str], branch: str, idea: str, x
             why.append(f"thư mục {', '.join(other)} ở commit {commit[:12]} khác bản đã đo ở sân tập: đăng ký và duyệt lại")
         elif not registry.has_row(place.root, commit, idea):
             why.append(f"{registry.LOG} ở commit {commit[:12]} chưa có dòng lần thử của ý (lệnh approve ghi nó vào đó): commit cả file ấy rồi push")
+        elif twice := registry.doubled(place.root, commit):
+            why.append(f"ở nhánh {branch}, {'; '.join(twice)}, rồi commit và push")
         else:
             return commit
     raise NotAllowed(why[0])
+
+
+def _may_begin(place: lock.Place, idea: str, job: Job, locks: Mapping[str, Mapping], books: Mapping[str, ledger.Book]) -> None:
+    """Ý bỏ qua phòng thi: dòng đầu của sổ là khoá của nó, nên phải qua hai phép thử mà `run` làm trước khi khoá. Lúc đăng ký và lúc duyệt đã hỏi rồi, nhưng
+    một nhánh khác có thể vừa thi đúng luật đó dưới số khác, hoặc vừa dùng lượt cuối. Khoá mà chưa có chữ cũng tính: chữ có thể ra ngay sau đây."""
+    if full := registry.no_room(place.root, idea):
+        raise NotAllowed(f"{full[0]}. Chưa ghi gì. Hỏi người dùng giữ ý nào; ý nào không giữ thì gỡ hồ sơ và dòng lần thử của nó, commit rồi push")
+    begun, told = ledger.taken(books)
+    if twins := registry.twins(place.root, job.x["strategy"], job.commit, {**begun, **locks}, {**told, **locks}):
+        raise NotAllowed(f"{job.x['strategy']} là cùng một luật với ý {', '.join(twins)} đã khoá để thi hoặc đã chạy thử; mỗi luật một lần. Chưa ghi gì. "
+                         f"Đăng ký số {idea} cho ý khác thì không mất thêm lượt; chưa có ý khác thì xoá {registry.IDEAS}/{idea}.json rồi push")
 
 
 def _changed(place: lock.Place, commit: str, x: Mapping) -> list[str]:
@@ -301,9 +326,13 @@ def _name(idea: str, job: Job) -> str:
 
 
 def _nothing_new(idea: str, job: Job, rows: Rows) -> str:
-    """Sổ đang ở đâu, và lệnh xem lại lần nhìn gần nhất: lần gõ trước có thể đã ghi xong mà chưa kịp in ra."""
+    return f"{_name(idea, job)}: {ledger.status(rows)}.{_see_again(idea, rows)}"
+
+
+def _see_again(idea: str, rows: Rows) -> str:
+    """Lệnh xem lại lần nhìn gần nhất đã nằm trong sổ: lần gõ trước có thể đã ghi xong mà chưa kịp in ra."""
     looks = [r["look"] for r in rows if "look" in r]
-    return f"{_name(idea, job)}: {ledger.status(rows)}." + (f" Xem lại lần nhìn sau {looks[-1]} phiên: python -m backtest.exam forward --report {idea}" if looks else "")
+    return f" Xem lại lần nhìn sau {looks[-1]} phiên: python -m backtest.exam forward --report {idea}" if looks else ""
 
 
 def _load_from(start: date, history: int, cal: TradingCalendar) -> date:
@@ -316,7 +345,7 @@ def _load_from(start: date, history: int, cal: TradingCalendar) -> date:
     return first
 
 
-def _begin(week: Week, idea: str, job: Job) -> None:
+def _begin(week: Week, idea: str, job: Job) -> Rows:
     """Dòng đầu: đếm từ phiên giao dịch đầu tiên mà chưa ai thấy giá."""
     cal = week.cal
     start = free = cal.next_trading_day(max([week.today, *(d for _, d in week.files.first)]))
@@ -335,6 +364,7 @@ def _begin(week: Week, idea: str, job: Job) -> None:
     rows = _rows(str(start), str(_load_from(start, got["history"], cal)), runner.PYTHON, job, [], got)
     ledger.append(week.place, idea, [], rows, keep)
     week.say(f"{_name(idea, job)}: đếm từ phiên {vn(start)}. Đã ghi lên GitHub.")
+    return rows
 
 
 def _more(week: Week, idea: str, job: Job, rows: Rows) -> None:
@@ -350,14 +380,18 @@ def _more(week: Week, idea: str, job: Job, rows: Rows) -> None:
                          f"{ARCHIVE}. Commit, push rồi gõ lại")
     if not (new := [d for d in todo if d not in old]):
         return week.say(_nothing_new(idea, job, rows))
-    fence.check(new, "forward", "kho nến SSI")
+    try:
+        fence.check(new, "forward", "kho nến SSI")
+    except fence.SealedDates:
+        raise NotAllowed(f"sổ đếm từ {vn(rows[0]['start'])}, mà ở nhánh đang đứng các phiên đó vẫn đang để dành. Người dùng đã cho dùng chúng thì gộp nhánh có chỗ "
+                         "sửa backtest/fence.py về đây rồi gõ lại; chưa cho thì báo người dùng") from None
     with _tree(place, job.commit, cal) as (tree, out):
         settings, was = load_settings(tree / "config" / "settings.yaml"), [_old_day(r, files) for r in old.values()]
         _check_contracts(was, cal, settings.require("contract.roll_days_before_expiry"))
         mine = _replay(place, idea, job, rows, [*was, *_new_days(week, new, cal, settings)], tree, out)
         pages = _keep(week, idea, mine[len(rows):], out)           # ghi được báo cáo rồi mới ghi sổ
     ledger.append(place, idea, rows, mine[len(rows):])
-    week.say(f"{name}: {ledger.status(mine)}. Đã ghi lên GitHub.")
+    week.say(f"{name}: {ledger.status(mine)}. Đã ghi lên GitHub.{_see_again(idea, rows)}")
     for x in mine[len(rows):]:
         if x.get("why"):
             week.say(f"  Phiên {vn(x['day'])}: {x['why']}.")
@@ -427,7 +461,9 @@ def run(place: lock.Place, now: datetime, reports: Path, gone: Iterable[date] = 
             if again:
                 _again(week, idea, job, book.rows)
             elif not book.rows:
-                _begin(week, idea, job)
+                if registry.skips_exam(job.x):
+                    _may_begin(place, idea, job, locks, books)
+                books[idea] = replace(book, rows=_begin(week, idea, job))
             elif ledger.progress(book.rows)["word"]:
                 say(_nothing_new(idea, job, book.rows))
             else:
@@ -435,6 +471,7 @@ def run(place: lock.Place, now: datetime, reports: Path, gone: Iterable[date] = 
         except _TROUBLE as e:
             print(f"Ý {idea}: {e.args[0]}", file=sys.stderr)
             trouble = 1
+    runner.archive_only_grows(place)                               # các dòng vừa ghi cũng phải còn đó ở lần gõ sau
     if not busy and not trouble:
         say("Chưa có ý nào ở bước chạy thử.")
     if busy and not again:

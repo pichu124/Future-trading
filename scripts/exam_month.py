@@ -60,7 +60,6 @@ def _cost(settings: Settings) -> tuple[str, bool]:
 
 def message(place: lock.Place, settings: Settings, month: str, now: datetime) -> tuple[str, bool]:
     """(tin, có chỗ nào hỏng không)."""
-    registry.must_be_settled(place.root)
     ideas, trouble = overview(place, now)                          # tải luôn mọi nhánh trên GitHub về
     if n := _behind(place.root):
         raise registry.NotAllowed(f"bản ở máy này cũ hơn GitHub {n} commit, nên số đếm sẽ sai: chạy git pull --rebase rồi gõ lại")
@@ -74,10 +73,11 @@ def main(argv: Optional[Sequence[str]] = None, *, place: Optional[lock.Place] = 
     ap.add_argument("--month", type=_month, help="YYYY-MM; mặc định: tháng này")
     ap.add_argument("--telegram", action="store_true", help="gửi vào Telegram, ngoài việc in ra")
     a = ap.parse_args(argv)
-    settings, now = settings or load_settings(), now or SystemClock().now()
-    place = place or here(settings)
+    root, now = place.root if place else REPO_ROOT, now or SystemClock().now()
     try:
-        text, trouble = message(place, settings, a.month or f"{now:%Y-%m}", now)
+        registry.must_be_settled(root)                             # gộp dở thì chính settings.yaml cũng có thể đang đọc không được
+        settings = settings or load_settings(root / "config" / "settings.yaml")
+        text, trouble = message(place or here(settings), settings, a.month or f"{now:%Y-%m}", now)
     except EXPECTED as e:
         print(e.args[0], file=sys.stderr)
         return 1

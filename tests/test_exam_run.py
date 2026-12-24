@@ -48,6 +48,8 @@ def git(root, *args, ok=True):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k == "GIT_COMMITTER_DATE"}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@x",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@x")
+    if "GIT_COMMITTER_DATE" in env:
+        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"]          # commit thường thì hai giờ này là một; rebase tự giữ giờ tác giả của commit cũ
     r = subprocess.run(["git", "-C", str(root), *map(str, args)], capture_output=True, encoding="utf-8", env=env)
     assert (r.returncode == 0) is ok, r.stderr
     return r.stdout.strip()
@@ -433,7 +435,7 @@ class TestANumberIsUsedOnce:
         (done.place.root / registry.IDEAS / "001.json").unlink()
         commit(done.place.root)
         assert TestCommandLine().go(done, "list") == 0
-        assert re.search(rf"^001  Ý mẫu \(nhánh main\): {DAT}$", capfd.readouterr().out, re.M)
+        assert re.search(rf"^001  Ý mẫu \(nhánh main\): {DAT}; chưa bắt đầu chạy thử$", capfd.readouterr().out, re.M)
 
     def test_a_tag_made_by_hand_stops_everything_and_is_named(self, w, capfd):
         git(w.bare, "tag", "exam/006", "main")
@@ -1097,6 +1099,19 @@ class TestCommandLine:
         assert (row["idea"], row["net_adr"], row["title"], row["kind"]) == ("006", 3.2, TEXT["title"], TEXT["kind"])
         assert row["rule"] == registry.rule(w.place.root, "strategy.y_moi:FirstHour")            # để lần thử sau dưới tên khác vẫn được cộng vào
         assert row["code"] == hashlib.sha256((w.place.root / "strategy/y_moi.py").read_bytes()).hexdigest()       # để đo lại y nguyên thì không tính thêm
+
+    def test_an_idea_that_came_in_with_a_merge_is_compared_at_the_approval(self, w, register, capfd):
+        """Lúc đăng ký thì ý kia còn ở nhánh khác. Hai ý chung một file luật mà cùng được duyệt là một ý sẽ mất lượt oan."""
+        root = w.place.root
+        (root / "strategy/y_vay.py").write_text(IDEA.replace("bar.close", "bar.open").replace(
+            "from strategy.indicators", "from strategy.y_moi import FirstHour as Cu\nfrom strategy.indicators", 1), encoding="utf-8", newline="\n")
+        commit(root)
+        assert register(YARD) == 0
+        commit(root)
+        enrol(root, "007", "strategy.y_vay:FirstHour")
+        capfd.readouterr()
+        assert self.go(w, "approve", "006", "--words", "Duyệt") == 1
+        assert re.search("ý 007 .*chung một file luật", capfd.readouterr().err) and not registry.load(root, "006")["approval"]
 
     def test_registering_again_is_the_newest_version_too(self, w, register, capfd):
         """Bản cũ đã duyệt ở máy có đồng hồ chạy nhanh: đăng ký bản mới ở đây rồi thì `run` ở máy kia phải biết bản đó đã cũ. Còn người đăng ký

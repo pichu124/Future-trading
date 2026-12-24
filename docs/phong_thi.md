@@ -227,6 +227,7 @@ Tắt máy, mất điện hay Ctrl+C lúc nào cũng được: gõ lại đúng 
 | `đã có …bars_manifest.json và nó khác kho này` | bản kê chỉ lập một lần | chạy `bars check`, làm theo lời nó |
 | `không có dòng nào chứa … của ý đã khoá` | dòng lần thử của một ý đã khoá bị sửa chữ, hoặc còn nằm ở nhánh khác | làm theo lời báo (AI làm) |
 | `khác bản đăng ký` | code, cấu hình, lịch nghỉ hoặc bản kê nến đã đổi sau khi đăng ký | bảo AI đăng ký lại, rồi bạn duyệt lại; không tốn lượt |
+| `đã hết quỹ 24 ý` | 24 lượt đã dùng hết, kể cả lượt ở các nhánh chưa gộp về | không thi thêm ý mới. Hai nhánh cùng xin lượt cuối thì bạn chọn một ý, AI gỡ hồ sơ và dòng lần thử của ý kia |
 | `có … dòng lần thử của ý …, mỗi dòng trừ một lượt` | hai nhánh cùng ghi lời duyệt của một ý rồi gộp lại | nhờ AI xoá dòng thừa trong `research/log.md`, commit, push |
 | `chung một file luật` | ý này import file chính của một ý chưa có chữ, hoặc ngược lại, hoặc hai ý chỉ khác tên và số; ý nào có chữ trước thì ý kia mất lượt | cùng một luật thì chọn giữ một số rồi làm theo lời báo. Hai luật khác nhau thì chép hàm dùng chung vào file riêng của từng ý |
 | `bị hỏng, có thể vì gộp nhánh còn dở` | file nó nêu còn dấu xung đột của git | nhờ AI sửa hoặc xoá đúng file đó, ở đúng nhánh nó nêu; riêng `bars_manifest.json` thì nhờ AI lấy lại bản lành gần nhất trong lịch sử git |
@@ -243,7 +244,7 @@ Tắt máy, mất điện hay Ctrl+C lúc nào cũng được: gõ lại đúng 
 | `đã khoá cho một hồ sơ KHÁC` | số này đã khoá cho bản mà lời báo nêu tên | bản đó chưa có chữ thì gõ lệnh `git checkout …` nó nêu rồi gõ lại lệnh thi để chấm nốt. Bản ở đây muốn thi thì đăng ký bằng số chưa dùng |
 | `Đây không phải chữ KHÔNG` | máy chấm hỏng, hoặc tiến trình của ý lúc chết lúc không | gõ lại một lần; vẫn vậy thì dán dòng đó vào phiên AI (không có giá nào trong đó) |
 | `đã bị xoá` / `đã bị ghi đè` | có người đụng vào khoá | dừng, đừng thi thêm ý nào, báo trong phiên AI |
-| `GitHub không còn nhánh claude/ssi-bar-archive` | có người đã xoá nhánh giữ nến SSI và sổ của các ý đang chạy thử | dừng, đừng tạo nhánh mới, dán nguyên lời báo vào phiên AI |
+| `GitHub không còn nhánh claude/ssi-bar-archive`, `… đã bị đẩy đè, hoặc bị xoá rồi tạo lại` | có người đụng vào nhánh giữ nến SSI và sổ của các ý đang chạy thử | dừng, đừng đẩy gì lên, đừng tạo nhánh mới, dán nguyên lời báo vào phiên AI (`docs/chay_thu.md`, bảng cuối) |
 
 Máy chấm hỏng mà phải sửa code thì AI hỏi bạn trước. Sửa xong, ý đó đăng ký lại bằng **số mới** và mất thêm một lượt; số cũ nằm lại là "đã khoá, chưa có kết quả".
 

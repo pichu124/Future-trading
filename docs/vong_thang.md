@@ -23,8 +23,8 @@ Vòng này nằm ở một phiên AI riêng. Đừng làm trong phiên gom gói 
 
 ## 1. Xem còn được làm không
 
-Phiên AI mới đứng ở một nhánh mới, chưa có gì của tháng trước. Gộp nhánh đó vào trước, không thì quỹ và sổ sân tập đếm thiếu. Còn làm tiếp ở đúng nhánh cũ thì thay hai lệnh đầu
-bằng `git pull --rebase`.
+Phiên AI mới đứng ở một nhánh mới, chưa có gì của tháng trước. Gộp nhánh của tháng trước vào đây trước, không thì quỹ và sổ sân tập đếm thiếu. Còn làm tiếp ở đúng nhánh cũ thì
+chỉ cần `git pull --rebase` rồi gõ lệnh cuối cùng (`list`).
 
 ```bash
 git fetch --unshallow origin '+refs/heads/*:refs/remotes/origin/*' || git fetch origin '+refs/heads/*:refs/remotes/origin/*'
@@ -32,8 +32,15 @@ git fetch --unshallow origin '+refs/heads/*:refs/remotes/origin/*' || git fetch 
 
 (Phiên cloud chỉ tải vài chục commit gần nhất của một nhánh, thiếu lịch sử thì không gộp được. Kho đã đủ thì vế đầu báo lỗi và vế sau chạy thay, vậy là đúng.)
 
+Lệnh dưới đây in ra nhánh có lần sửa mới nhất ở phần phòng thi, kể cả khi tháng trước chỉ thử ở sân tập: đó là nhánh của tháng trước. Ra nhiều tên thì chọn nhánh nào cũng
+được, không chắc thì hỏi người dùng:
+
 ```bash
-git merge origin/<nhánh tháng trước>
+git branch -r --contains $(git log --exclude=origin/claude/ssi-bar-archive --remotes -1 --format=%h -- research/exam backtest/exam)
+```
+
+```bash
+git merge <tên vừa in ra>
 ```
 
 ```bash
@@ -42,9 +49,9 @@ python -m backtest.exam list
 
 - Quỹ đã 24/24, hoặc có dòng `Dừng:` thì không thử gì nữa, báo người dùng là chương trình tìm ý đã hết lượt (CLAUDE.md mục 6b).
 - Còn ý `chờ duyệt` hay `đã duyệt, chưa thi` từ tháng trước thì nhắc người dùng làm nốt ý đó. Xin thêm ý mới lúc này thì ý cũ phải đăng ký và duyệt lại, vì `strategy/` đã đổi.
-- Dòng `Quỹ:` còn nói "chưa kể ý … ở nhánh khác" thì gộp nốt nhánh có ý đó.
-- `No module named backtest.exam` là nhánh đang đứng chưa có phòng thi: gộp nhầm nhánh, hoặc chưa gộp. Tới 24/12/2026 phòng thi mới có ở nhánh
-  `claude/affectionate-meitner-axxu4b`, chưa có ở `main`.
+- Dòng `Quỹ:` còn nói "chưa kể ý … ở nhánh khác" hay "chưa kể … lần thử ở nhánh …" thì gộp nốt nhánh đó. Nhánh không còn thì máy nêu lệnh để chép lại dòng lần thử của ý.
+- `No module named backtest.exam` là nhánh đang đứng chưa có phòng thi: chưa gộp, hoặc gộp nhầm nhánh. Tới 24/12/2026 `main` chưa có phòng thi, nó mới chỉ ở nhánh
+  `claude/affectionate-meitner-axxu4b`.
 - Mã thoát 1 là có chỗ hỏng: sửa theo lời máy nói rồi mới đi tiếp. Riêng khoá trên GitHub bị xoá hay ghi đè thì **dừng, báo người dùng**, đừng tạo lại tag.
 
 ## 2. Nghĩ và thử
@@ -111,7 +118,8 @@ Chi phí khớp: 0,1 điểm mỗi chiều, như đã đo.
 ```
 
 - Tin **không bao giờ có lãi lỗ**. Phần chạy thử chỉ được xem ở ba lần nhìn, còn ý trượt thì không ai được xem.
-- Việc đang đợi bạn: `chờ duyệt` (đợi bạn trả lời) và `đã duyệt, chưa thi` (đợi bạn gõ `run`). `đã khoá, chưa có kết quả` là lần thi bị ngắt giữa chừng: gõ lại đúng lệnh `run` đó.
+- Việc đang đợi bạn: `chờ duyệt` (đợi bạn trả lời) và `đã duyệt, chưa thi` (đợi bạn gõ `run`). `đã khoá, chưa có kết quả` là lần thi bị ngắt giữa chừng: gõ lại đúng lệnh
+  `run` đó, **trên chính máy đã thi**. Riêng ý đã đăng ký lại bằng số mới vì máy chấm hỏng thì số cũ nằm ở chữ này mãi, không phải làm gì.
 - Việc của phiên AI: `chưa bắt đầu chạy thử` (chậm một tuần là mất năm phiên) và `chạy thử đang kẹt, chưa ghi phiên …`. Cả hai đều gõ `python -m backtest.exam forward` rồi làm theo
   lời máy.
 - `trong tháng` tính theo ngày đo. Muốn xem tháng khác thì thêm `--month 2027-03`. Các dòng còn lại luôn là tình trạng lúc gõ lệnh.

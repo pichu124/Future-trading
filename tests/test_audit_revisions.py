@@ -141,6 +141,23 @@ def test_git_parquet_revisions_keyed_on_start(tmp_path):
     assert r["only_old"] == 0 and r["only_new"] == 0
 
 
+def test_a_file_deleted_and_saved_again_is_compared_across_the_gap(tmp_path):
+    """Chạy thử bảo xoá file lưu trước giờ đóng cửa rồi tải lại: ở commit xoá thì không có file nào để đọc."""
+    repo = tmp_path / "r"
+    f = repo / "ssi/ohlc1m/X/2026-12-04.parquet"
+    f.parent.mkdir(parents=True)
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "t@t")
+    _git(repo, "config", "user.name", "t")
+    full = pd.DataFrame({"start": pd.to_datetime(["2026-12-04 09:00", "2026-12-04 14:44"]), **{k: [1.0, 2.0] for k in A.PARQUET_FIELDS}})
+    for text, write in (("lưu sớm", lambda: full[:1].to_parquet(f)), ("xoá", f.unlink), ("tải lại", lambda: full.to_parquet(f))):
+        write()
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", text)
+    [r] = A.git_parquet_revisions(repo, "ssi")
+    assert (r["n_rows"], r["n_changed_rows"], r["only_old"], r["only_new"]) == ((1, 2), 0, 0, 1)
+
+
 def test_render_mentions_descriptive_only(tmp_path):
     txt = A.render({"ssi_daily": A.audit_archive(tmp_path)["ssi_daily"]}, git=[])
     assert "CHỈ MÔ TẢ" in txt

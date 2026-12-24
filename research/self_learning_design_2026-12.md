@@ -234,8 +234,8 @@ trong hay ngoài thị trường theo chế độ biến động, khung ngày. N
 Hiện các giới hạn chỉ tính trong một ngày (lỗ 15 điểm, 2 lệnh, thua 2 lượt liền). Chưa có gì chặn một chiến lược lỗ đều trong nhiều tháng.
 
 1. **Trần sụt giảm.** Mỗi chiến lược có tổng lãi ròng riêng, cộng dồn từ lúc bật. Tổng đó tụt **200 điểm (20 triệu đồng, 1 hợp đồng)** dưới mức cao nhất từng có thì bot
-   đóng hết, khoá chiến lược và báo Telegram. Chỉ bạn mở lại được, kèm một lượt chạy thử mới trên phiên mới, mỗi ý tối đa một lần (§5). Áp dụng cả khi chạy
-   giấy. File ghi tổng lãi mất hoặc hỏng thì chiến lược không được mở lệnh mới.
+   đóng hết, khoá chiến lược và báo Telegram. Chỉ bạn mở lại được, và chỉ sau khi nó qua xong một lượt chạy thử mới trên phiên mới: sớm nhất là 120 phiên (nửa
+   năm), có khi tới hai năm. Mỗi ý được mở lại tối đa một lần (§5). Áp dụng cả khi chạy giấy. File ghi tổng lãi mất hoặc hỏng thì chiến lược không được mở lệnh mới.
 2. **Code của chiến lược báo lỗi khi đang giữ lệnh.** Lỗi 3 nến liền (3 phút) thì bot đóng hết và khoá tới hết ngày. Hiện nay bot chỉ báo Telegram rồi bỏ qua nến đó, nên
    lệnh thoát do chiến lược tính bị lỡ và vị thế chờ tới stop hoặc 14:25.
 
@@ -253,7 +253,9 @@ Kèm một sửa nhỏ, không phải luật: chiến lược lỗi lúc nạp l
 | 25 triệu | 1 % / 4 % | 256 lệnh, 16,8 triệu |
 
 Trần là mức lỗ bạn chấp nhận trước khi máy tự dừng, không phải cách phát hiện sớm: đợi tới lúc tắt vẫn mất 4–13 tháng. 20 triệu là 20 % của vốn 100 triệu. Nếu số
-đó quá lớn với bạn thì chọn 15 triệu, đổi lại khoảng một phần sáu chiến lược tốt bị tắt oan ngay trong năm đầu.
+đó quá lớn với bạn thì chọn 15 triệu, đổi lại khoảng một phần sáu chiến lược tốt bị tắt oan ngay trong năm đầu. Tắt oan một chiến lược tốt là mất nó ít nhất nửa năm.
+
+Máy hiện từ chối cho một ý chạy thử lần thứ hai, nên phần mở lại phải viết thêm code cùng lúc với hai luật này.
 
 ## 8. Cần bạn duyệt: bốn chỗ sửa luật
 

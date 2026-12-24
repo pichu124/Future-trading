@@ -76,12 +76,12 @@ def books(place: lock.Place, there: Mapping[str, str]) -> dict[str, Book]:
     for idea in sorted({file.removeprefix(f"{FORWARD}/").removesuffix(".jsonl") for file in (*now, *(x[3] for x in past))}):
         if lock.valid_id(idea):
             mine = [(commit, at, parse(data[sha])) for commit, at, said, file, sha in past if file == name(idea) and said.startswith(_said(idea))]
-            if book := _book(idea, mine, data[now[name(idea)]] if name(idea) in now else None):
+            if book := _book(idea, mine, data[now[name(idea)]] if name(idea) in now else None, place.remote):
                 out[idea] = book
     return out
 
 
-def _book(idea: str, past: Sequence[tuple[str, str, Optional[Rows]]], now: Optional[bytes]) -> Optional[Book]:
+def _book(idea: str, past: Sequence[tuple[str, str, Optional[Rows]]], now: Optional[bytes], remote: str = "origin") -> Optional[Book]:
     """`past`: các lần máy ghi, cũ trước mới sau. `now`: file đang nằm trên nhánh."""
     best: Rows = []
     began = commit = ""
@@ -96,8 +96,9 @@ def _book(idea: str, past: Sequence[tuple[str, str, Optional[Rows]]], now: Optio
         return Book(best, began)
     what = "đã bị xoá" if now is None else "không đọc được" if mine is None else \
         f"khác bản máy đã ghi, từ {where(next(a or b for a, b in zip_longest(best, mine) if a != b))}"
-    return Book(best, began, f"{name(idea)} trên nhánh {ARCHIVE} {what}. Bản máy đã ghi là bản đúng. Trả nó lại: trong thư mục của nhánh đó gõ git pull, "
-                             f"git checkout {commit[:12]} -- {name(idea)}, rồi commit và push")
+    return Book(best, began, f"{name(idea)} trên nhánh {ARCHIVE} {what}. Bản máy đã ghi là bản đúng. Trả nó lại: trong thư mục của nhánh đó gõ "
+                             f"git pull --rebase {remote} {ARCHIVE}, git checkout {commit[:12]} -- {name(idea)}, git commit -m tra-lai-so, "
+                             f"rồi git push {remote} HEAD:{ARCHIVE}")
 
 
 def progress(rows: Sequence[Mapping]) -> dict:

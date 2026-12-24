@@ -19,6 +19,7 @@ dev = ["pytest>=7.0"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+faulthandler_timeout = 300      # test nào chạy quá 5 phút thì in ra nó đang đứng ở dòng nào (CI treo thì còn biết chỗ)
 
 [tool.setuptools]
 packages = ["core", "feeds", "recorder", "strategy", "risk", "brokers",

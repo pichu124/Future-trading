@@ -66,11 +66,34 @@ def branches(place: lock.Place) -> dict[str, str]:
         raise lock.Tampered(_archive_is_gone(place))
     whole = ["--unshallow"] * (_text(place, "rev-parse", "--is-shallow-repository") == "true")
     lock.must(place, "fetch", "-q", "--prune", "--no-tags", *whole, place.remote, f"+refs/heads/*:refs/remotes/{place.remote}/*", timeout=600)
-    return {n: f"refs/remotes/{place.remote}/{n}" for n in names}
+    there = {n: f"refs/remotes/{place.remote}/{n}" for n in names}
+    archive_only_grows(place)
+    return there
+
+
+KEPT = "refs/phong-thi/nhanh-nen"      # nhánh lưu nến, đúng như lần gần nhất máy này thấy. `git fetch`, `git pull` thay bản tải về thường, không thay ref này
+
+
+def archive_only_grows(place: lock.Place) -> None:
+    """Nhánh lưu nến chỉ được dài thêm. Ai đẩy đè một bản cũ lên, hay xoá rồi tạo lại, thì sổ chạy thử biến mất như chưa từng có, và ý đã bị loại lại
+    được đếm từ đầu."""
+    ref, name = f"refs/remotes/{place.remote}/{registry.ARCHIVE}", registry.ARCHIVE
+    if kept := _text(place, "for-each-ref", "--format=%(objectname)", KEPT):
+        rc, _, err = lock.git(place.root, "merge-base", "--is-ancestor", kept, ref)
+        if rc not in (0, 1):
+            raise lock.Unsure(f"git merge-base lỗi: {err}")
+        if rc:
+            raise lock.Tampered(
+                f"nhánh {name} trên GitHub đã bị đẩy đè, hoặc bị xoá rồi tạo lại: mất {_text(place, 'rev-list', '--count', f'{ref}..{kept}')} commit, trong đó có "
+                f"thể có sổ chạy thử. Báo người dùng. Máy này còn giữ đủ: trong thư mục của nhánh đó gõ git pull --rebase {place.remote} {name}, "
+                f"git merge --no-edit --allow-unrelated-histories -X theirs {kept[:12]}, rồi git push {place.remote} HEAD:{name}. Đừng đẩy đè lần nữa")
+    lock.must(place, "update-ref", KEPT, ref)
 
 
 def _archive_is_gone(place: lock.Place) -> str:
     ref = f"refs/remotes/{place.remote}/{registry.ARCHIVE}"
+    if _text(place, "for-each-ref", KEPT) and lock.git(place.root, "merge-base", "--is-ancestor", KEPT, ref)[0] != 0:
+        ref = KEPT                                                 # `git fetch` đã dọn bản tải về thường, hoặc đã thay nó bằng bản bị đẩy đè
     rc, at, _ = lock.git(place.root, "log", "-1", "--format=%cd", "--date=format:%d/%m/%Y %H:%M", ref)
     back = (f"Máy này còn bản tải về, commit cuối lúc {at.decode().strip()}; không máy nào có bản mới hơn thì đẩy lại bằng git push {place.remote} "
             f"{ref}:refs/heads/{registry.ARCHIVE}") if rc == 0 else "Tìm bản mới nhất ở các máy khác (thư mục ssi-archive) rồi đẩy lại từ đó"

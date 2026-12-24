@@ -67,7 +67,9 @@ class Bot:
                              state=self.state, lock=FakeLock(), notify=lambda text: None, state_path=w.tmp / "state.json", config=RunnerConfig(),
                              mode="paper@may", today_bars_loader=lambda day, sym: [("recorder", lambda: w.bars[day])],
                              history_loader=lambda today: load_live_history(w.dirs, today, 10, CAL, self.mclock.trading_contract))
-        assert asyncio.run(self.runner.startup()) is None
+        # một vòng lặp cho cả phiên, như bot thật: Windows tốn cổng mạng cho mỗi vòng lặp, mở lại từng tick thì vài chục test là hết cổng và treo
+        self.loop = asyncio.Runner()
+        assert self.loop.run(self.runner.startup()) is None
 
     def _stamp(self, record):
         record.created = self.clock.now().replace(tzinfo=VN_TZ).timestamp()
@@ -76,7 +78,10 @@ class Bot:
     def tick(self, at, symbol, px):
         self.clock.set(at)
         self.feed.emit(Tick(symbol, at, last=px, last_qty=1, bid=round(px - 0.1, 1), ask=round(px + 0.1, 1)))
-        return asyncio.run(self.runner.step())
+        return self.step()
+
+    def step(self):
+        return self.loop.run(self.runner.step())
 
     def play(self, until=time(14, 50), after=time(0), each=lambda at: None):
         for b in self.w.bars[self.day]:
@@ -89,10 +94,11 @@ class Bot:
                     return self.stop()
         if until >= time(14, 45):
             self.clock.set(datetime.combine(self.day, time(14, 45, 1)))
-            assert asyncio.run(self.runner.step()) == 0
+            assert self.step() == 0
         self.stop()
 
     def stop(self):
+        self.loop.close()
         self.log.removeHandler(self.handler)
         self.handler.close()
 
@@ -294,7 +300,7 @@ def test_a_feed_that_went_silent_while_holding_is_found(w, capsys):
     def silent(at):
         if at.time() == time(13, 44, 0, 500000):
             bot.clock.set(datetime.combine(DAY, time(13, 41)))
-            asyncio.run(bot.runner.step())
+            bot.step()
     bot.play(each=silent)
     assert w.check() == 1
     out = capsys.readouterr().out

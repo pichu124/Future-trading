@@ -121,18 +121,19 @@ def blobs(place: Place, shas: Sequence[str]) -> list[bytes]:
 
 
 def history(place: Place, refs: Sequence[str], path: str) -> list[tuple[str, str, str, str, str]]:
-    """[(commit, giờ commit, lời commit, file, dấu nội dung)] của mọi lần một file dưới `path` được thêm, sửa hay xoá (dấu toàn số 0), cũ trước mới sau.
+    """[(commit, giờ ghi, lời commit, file, dấu nội dung)] của mọi lần một file dưới `path` được thêm, sửa hay xoá (dấu toàn số 0), cũ trước mới sau.
     `--full-history`: không có thì git bỏ qua cả một nhánh đã gộp khi nó thấy nhánh đó không đổi gì ở kết quả cuối. `--root`: kể cả commit đầu tiên, dù cấu
-    hình git của máy bảo đừng."""
+    hình git của máy bảo đừng. Giờ ghi là giờ sớm hơn trong hai giờ của commit: rebase đóng giờ mới cho một commit cũ, còn giờ tác giả thì giữ nguyên."""
     log = must(place, "log", "--full-history", "--date-order", "--reverse", "--root", "--raw", "--no-abbrev", "--no-renames", "--encoding=UTF-8",
-               "--format=%H %cI %s", *refs, "--", path)
+               "--format=%H %aI %cI %s", *refs, "--", path)
     out, at = [], ("", "", "")
     for line in filter(None, log.decode("utf-8", "replace").split("\n")):
         if line.startswith(":"):
             meta, file = line.split("\t", 1)
             out.append((*at, file, meta.split()[3]))
         else:
-            at = tuple(line.split(" ", 2))
+            commit, wrote, committed, said = line.split(" ", 3)
+            at = commit, min(wrote, committed, key=datetime.fromisoformat), said
     return out
 
 

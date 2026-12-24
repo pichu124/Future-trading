@@ -13,17 +13,19 @@ Giới hạn: chỉ ĐỌC dữ liệu thị trường qua `mcp__SSI_MCP__market
 trong `ssi/` của nhánh `claude/ssi-bar-archive`; không sửa code, không đụng nhánh code hay `main`, không mở pull request. Riêng khi bước 6 báo
 thiếu nến thì theo đúng chỗ dặn ở bước đó. Thư mục `forward/` của nhánh lưu trữ là sổ chạy thử do máy tự ghi: không sửa, không xoá. Không
 force-push và không xoá nhánh lưu trữ: sổ và bản đầu tiên của mỗi file nến nằm trong lịch sử của nó. Không gộp nhánh này vào nhánh code (merge,
-pull, pull request): ở đây không có file code nào. Lệnh nào báo GitHub không còn nhánh này ⇒ dừng, báo người dùng, đừng đẩy gì lên và đừng tạo
-nhánh mới.
+pull, pull request): ở đây không có file code nào. Lệnh nào báo GitHub không còn nhánh này, hay nó đã bị đẩy đè ⇒ dừng, báo người dùng, đừng đẩy
+gì lên và đừng tạo nhánh mới (bảng cuối `docs/chay_thu.md`).
 
 1. Thư mục làm việc: repo code (có `scripts/`). Mở worktree nhánh lưu trữ cạnh đó:
 
 ```bash
-git fetch origin claude/ssi-bar-archive
+git fetch origin '+refs/heads/claude/ssi-bar-archive:refs/remotes/origin/claude/ssi-bar-archive'
 git worktree prune
 [ -e ../ssi-archive/.git ] || git worktree add --force -B claude/ssi-bar-archive ../ssi-archive origin/claude/ssi-bar-archive
 git -C ../ssi-archive merge --ff-only origin/claude/ssi-bar-archive
 ```
+
+   Lệnh cuối bị từ chối là ở đây còn commit chưa đẩy lên: `git -C ../ssi-archive pull --rebase` rồi làm tiếp.
 
 2. Danh sách lệnh tải cho tuần vừa xong (`--to` = thứ Sáu vừa qua, YYYY-MM-DD):
 
@@ -68,11 +70,11 @@ python scripts/audit_revisions.py --archive ../ssi-archive --git
 python -m backtest.exam forward
 ```
 
-   `Chưa có ý nào ở bước chạy thử.` ⇒ xong bước này. Có báo cáo ⇒ gửi file cho người dùng mà không mở. Mã thoát 1 ⇒ tra lời báo ở bảng cuối
-   `docs/chay_thu.md`. Hay gặp nhất là thiếu file nến: tải lại đúng tuần đó (bước 2–5 với `--to` = thứ Sáu của tuần đó) rồi gõ lại; vẫn thiếu
-   thì **dừng và hỏi người dùng** hôm đó sàn có nghỉ không. Chỉ sau khi người dùng trả lời mới thêm ngày nghỉ vào `config/holidays.yaml` (commit
-   trên nhánh code đang làm việc) hoặc gõ lại kèm `--gone <ngày đó>`. Máy bảo hỏi người dùng về các phiên 15/10/2026 → 31/03/2027 ⇒ hỏi, chưa trả lời
-   thì cứ để vậy.
+   `Chưa có ý nào ở bước chạy thử.` ⇒ xong bước này. Có báo cáo ⇒ gửi file cho người dùng mà không mở. Mã thoát 1, hoặc thấy
+   `Kho nến mới lưu tới …; các phiên tới … chưa lưu` ⇒ tra lời báo ở bảng cuối `docs/chay_thu.md`. Hay gặp nhất là thiếu file nến:
+   tải lại đúng tuần đó (bước 2–5 với `--to` = thứ Sáu của tuần đó) rồi gõ lại; vẫn thiếu thì **dừng và hỏi người dùng** hôm đó sàn có
+   nghỉ không. Chỉ sau khi người dùng trả lời mới thêm ngày nghỉ vào `config/holidays.yaml` (commit và push nhánh code đang làm việc) hoặc gõ
+   lại kèm `--gone <ngày đó>`. Máy bảo hỏi người dùng về các phiên 15/10/2026 → 31/03/2027 ⇒ hỏi, chưa trả lời thì cứ để vậy.
 
 7. Báo 3–5 dòng: mỗi mã bao nhiêu tick / ngày; ngày giao dịch trong tuần thiếu nến chỉ số hoặc thiếu HĐ F1M; push có
    thành công không; `audit_revisions` có lần sửa MỚI nào (file, số nến, lệch lớn nhất) — chỉ báo, không sửa

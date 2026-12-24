@@ -146,6 +146,17 @@ class TestOldCopies:
         assert tell(w, code=1) and "git merge --continue" in capfd.readouterr().err
 
 
+def test_settings_that_cannot_be_read_end_in_one_line(w, capfd):
+    """Gộp dở mà đụng đúng settings.yaml: phải nghe chuyện gộp dở, không phải một trang lỗi Python."""
+    f = w.root / "config/settings.yaml"
+    f.write_text("<<<<<<< HEAD\n" + f.read_text(encoding="utf-8"), encoding="utf-8")
+    assert M.main([], place=w.place, now=NOW) == 1
+    out = capfd.readouterr()
+    assert "settings.yaml" in out.err and out.out == ""
+    (w.root / ".git/MERGE_HEAD").write_text(git(w.root, "rev-parse", "HEAD") + "\n", encoding="utf-8")
+    assert M.main([], place=w.place, now=NOW) == 1 and "merge" in capfd.readouterr().err
+
+
 def test_output_survives_a_windows_pipe():
     root = Path(M.__file__).resolve().parents[1]
     p = subprocess.run([sys.executable, "scripts/exam_month.py", "--help"], cwd=root, capture_output=True, timeout=60,

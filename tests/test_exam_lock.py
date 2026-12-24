@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -33,7 +34,7 @@ def template(tmp_path_factory):
     bare, seed = tmp / "origin.git", tmp / "seed"
     _git(tmp, "init", "-q", "--template=", "--bare", "-b", "main", bare)
     _git(tmp, "init", "-q", "--template=", "-b", "main", seed)
-    (seed / "a.txt").write_text("a\n")
+    (seed / "a.txt").write_text("a\n", newline="\n")
     _git(seed, "add", ".")
     _git(seed, "commit", "-qm", "đăng ký")
     _git(seed, "push", "-q", bare, "main")
@@ -499,6 +500,18 @@ class TestOddMachines:
         assert [(said, file) for _, _, said, file, _ in got] == [("đăng ký", "a.txt"), ("Sổ ý 001:\u2028thêm\x85nữa", "a.txt"), ("\ufffd xoa", "a.txt")]
         assert [L.blobs(a, [x[4]])[0] for x in got[:2]] == [b"a\n", b"b\n"] and not got[2][4].strip("0")
         assert [x[0] for x in got] == _git(a.root, "rev-list", "--reverse", "HEAD").split()
+
+    @pytest.mark.parametrize("wrote, committed, at", [
+        ("2027-04-27T11:02:00+07:00", "2027-04-27T09:00:00+00:00", "2027-04-27T11:02:00+07:00"),      # rebase lúc 16 giờ, máy để giờ UTC
+        ("2027-04-27T16:00:00+07:00", "2027-04-27T04:02:00+00:00", "2027-04-27T04:02:00+00:00"),      # đồng hồ hai máy lệch nhau
+    ])
+    def test_a_commit_is_as_old_as_the_older_of_its_two_times(self, origin, wrote, committed, at):
+        a = origin.machine("may1")
+        who = [f"t <t@x> {int((t := datetime.fromisoformat(x)).timestamp())} {t:%z}" for x in (wrote, committed)]
+        raw = f"tree {_git(a.root, 'rev-parse', 'HEAD^{tree}')}\nauthor {who[0]}\ncommitter {who[1]}\n\nlưu nến\n"
+        _, sha, _ = L.git(a.root, "hash-object", "-t", "commit", "-w", "--stdin", data=raw.encode())
+        [got] = L.history(a, [sha.decode().strip()], "a.txt")
+        assert datetime.fromisoformat(got[1]) == datetime.fromisoformat(at) and got[2] == "lưu nến"
 
     def test_two_ideas_locked_in_the_same_second_differ(self, origin):
         a, b = origin.machine("may1"), origin.machine("may2")

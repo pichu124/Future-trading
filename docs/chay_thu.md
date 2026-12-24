@@ -16,24 +16,28 @@ Phiên AI làm việc này sau khi lưu nến SSI (`docs/ssi_archive.md`, bướ
 python -m backtest.exam forward
 ```
 
-Lệnh đọc code, nến và sổ thẳng từ GitHub rồi tự ghi các dòng mới lên đó: không phải commit hay push gì, đứng ở nhánh nào cũng được, trên cloud hay trên máy của bạn cũng ra
-cùng kết quả. Chỉ lịch nghỉ (`config/holidays.yaml`) là lấy ở thư mục đang đứng, nên `git pull` trước. Hai máy gõ cùng lúc cũng không ghi trùng.
+Lệnh đọc code, nến và sổ thẳng từ GitHub rồi tự ghi các dòng mới lên đó: không phải commit hay push gì, trên cloud hay trên máy của bạn cũng ra cùng kết quả. Chỉ hai thứ lấy ở
+thư mục đang đứng là lịch nghỉ (`config/holidays.yaml`) và các ngày để dành (`backtest/fence.py`), nên hãy đứng ở nhánh code mới nhất và `git pull --rebase` trước. Hai máy gõ
+cùng lúc cũng không ghi trùng.
 
 **Ý vừa ĐẠT, hoặc vừa duyệt xong mà không phải thi, thì gõ lệnh này ngay hôm đó, đừng đợi thứ Bảy.** Máy chỉ đếm các phiên sau dòng đầu của sổ, nên mỗi tuần chưa có dòng đầu là
-mất hẳn khoảng năm phiên. Có dòng đầu rồi thì quên vài tuần không sao: lần sau máy ghi bù đủ.
+mất hẳn khoảng năm phiên. Có dòng đầu rồi thì quên gõ vài tuần không sao, miễn là nến các tuần đó đã lưu: lần sau máy ghi bù đủ. Còn nếu việc lưu nến cũng bị bỏ thì tải bù
+ngay (`docs/ssi_archive.md`), vì SSI không giữ nến lâu.
 
 ## Ý vào bước này thế nào
 
 - Ý có chữ **ĐẠT** ở phòng thi thì tự vào. Mỗi lần nhìn cần p < 0,033.
 - Ý trả lời `yes` ở một trong hai câu lúc đăng ký (`docs/phong_thi.md`) thì không vào phòng thi. Bạn duyệt và lời duyệt đã lên GitHub, ở nhánh nào cũng được, thì nó vào thẳng
-  đây. Nhưng mỗi lần nhìn cần p < 0,00085: chặt hơn 39 lần, vì nó chưa qua lần lọc nào.
+  đây. Nhưng mỗi lần nhìn cần p < 0,00085: chặt hơn 39 lần, vì nó chưa qua lần lọc nào. Trước khi ghi dòng đầu cho ý loại này, máy hỏi lại hai điều: luật đó đã khoá để thi
+  hay đã chạy thử dưới số khác chưa, và quỹ 24 lượt có còn chỗ không. Vướng một điều thì nó chưa ghi gì.
 
 Lần chạy đầu tiên máy chỉ ghi một dòng: đếm từ phiên nào, code nào, mức nào. Phiên đó luôn nằm sau hôm ghi và sau phiên mới nhất đã lưu. Từ lúc đó số, luật và lượt trong quỹ
 của ý coi như đã dùng, y như ý đã thi. Sửa hay xoá hồ sơ, gộp hay xoá nhánh code sau đó đều không đụng được vào ý đang chạy, vì sổ chỉ tới đúng bản code đã duyệt.
 
 **Các phiên từ 15/10/2026 tới hết 31/03/2027 đang để dành** cho #12, P1 và kiểm toán chi phí. Có ý vào bước này trước ngày đó thì máy chưa ghi gì mà bảo AI hỏi bạn: có cho chạy
-thử trên các phiên ấy không? Bạn cho thì phải sửa luật trong `research/log.md` và `backtest/fence.py` trước. Bạn không cho, hoặc chưa trả lời, thì từ tối 31/03/2027 máy mới bắt
-đầu, và đếm từ phiên kế tiếp sau hôm gõ lệnh. Gõ đúng tối 31/03 thì được từ 01/04/2027, đợi tới thứ Bảy 03/04 thì chỉ được từ 05/04/2027.
+thử trên các phiên ấy không? Bạn cho thì AI phải sửa luật trước, ở cả ba chỗ: CLAUDE.md mục 6b, `research/log.md` và `backtest/fence.py`. Sửa xong thì commit và push; từ đó
+lệnh này phải gõ ở nhánh có chỗ sửa. Bạn không cho, hoặc chưa trả lời, thì từ tối 31/03/2027 máy mới bắt đầu, và đếm từ phiên kế tiếp sau hôm gõ lệnh. Gõ đúng tối 31/03 thì
+được từ 01/04/2027, đợi tới thứ Bảy 03/04 thì chỉ được từ 05/04/2027.
 
 ## Sổ nằm ở đâu
 
@@ -41,6 +45,8 @@ Mỗi ý một file `forward/<số>.jsonl` trên nhánh `claude/ssi-bar-archive`
 
 - **Đừng xoá nhánh đó, đừng force-push, đừng gộp nó vào nhánh code, đừng sửa sổ bằng tay.** Chỉ những gì máy tự ghi mới tính. Ai sửa, xoá hay thêm dòng thì lần chạy sau máy
   thấy, dừng ý đó lại và nêu cách trả bản đúng về.
+- Có ai đẩy đè một bản cũ lên nhánh đó, hay xoá nó rồi tạo lại, thì máy nào từng gõ một lệnh của phòng thi trước đó sẽ nhận ra và dừng. Máy mới tinh thì không biết được, nên
+  vẫn cần nhờ GitHub giữ hộ (đoạn dưới).
 - Tuần nào máy cũng chơi lại từ dòng đầu rồi so với sổ. Khác một dòng là dừng và báo, không ghi thêm gì.
 - SSI thỉnh thoảng sửa ngược nến cũ, nên máy luôn dùng bản đầu tiên được lưu sau khi phiên đó xong.
 
@@ -83,18 +89,25 @@ ghi rồi thì máy không ghi trùng.
 
 | Máy nói | Làm gì |
 |---|---|
-| `nhánh … thiếu … file` | tải lại đúng tuần đó theo `docs/ssi_archive.md` rồi gõ lại. SSI vẫn không có thì dừng lại hỏi người dùng hôm đó sàn có nghỉ không. Có nghỉ: AI thêm ngày đó vào `config/holidays.yaml`, commit, gõ lại. Không nghỉ và người dùng đồng ý bỏ phiên đó: gõ lại kèm `--gone` và đúng ngày đó, ví dụ `--gone 2027-04-27`. Sổ ghi `thiếu dữ liệu` và từ đó không đổi được nữa; ngày khác còn thiếu thì máy vẫn dừng lại hỏi |
+| `nhánh … thiếu … file` | tải lại đúng tuần đó theo `docs/ssi_archive.md` rồi gõ lại. SSI vẫn không có thì dừng lại hỏi người dùng hôm đó sàn có nghỉ không. Có nghỉ: AI thêm ngày đó vào `config/holidays.yaml`, commit, push, gõ lại. Không nghỉ: cho người dùng biết cái giá máy nêu. Thường là mất đúng phiên đó; riêng phiên cuối trước khi đổi hợp đồng thì ít nhất mười phiên sau nó cũng không được đếm. Người dùng đồng ý bỏ thì gõ lại kèm `--gone` và đúng ngày đó, ví dụ `--gone 2027-04-27`. Ghi vào sổ rồi là không đổi được nữa; ngày khác còn thiếu thì máy vẫn dừng lại hỏi |
+| `Kho nến mới lưu tới …; các phiên tới … chưa lưu` | gõ giữa tuần thì câu này bình thường, không phải làm gì. Gõ sau khi lưu nến thứ Bảy mà vẫn thấy nó thì nến tuần đó chưa lên GitHub, dù mã thoát là 0: làm lại bước 2–5 của `docs/ssi_archive.md` rồi gõ lại |
 | `kho có nến ngày … mà … hôm đó không có phiên` | lịch nghỉ sai thì sửa lịch; file đặt sai ngày thì xoá nó khỏi nhánh lưu nến |
-| `chưa khai đủ ngày nghỉ năm …` | điền `config/holidays.yaml` theo thông báo của sở, commit, gõ lại |
+| `chưa khai đủ ngày nghỉ năm …` | điền `config/holidays.yaml` theo thông báo của sở, commit, push, gõ lại. Không push thì thứ Bảy sau phiên AI mới lại kẹt đúng chỗ này |
 | `đang để dành cho #12, P1 …: hỏi người dùng` | xem mục trên |
-| `forward/… khác bản máy đã ghi`, `đã bị xoá`, `không đọc được` | có người đụng vào sổ: gõ đúng các lệnh máy nêu để trả bản đúng về, rồi báo người dùng |
+| `ở nhánh đang đứng các phiên đó vẫn đang để dành` | người dùng đã cho dùng các phiên ấy, nhưng chỗ sửa `backtest/fence.py` nằm ở nhánh khác: gộp nhánh đó về rồi gõ lại |
+| `là cùng một luật với ý …` | luật này đã khoá để thi hay đã chạy thử dưới số khác, và mỗi luật chỉ được một lần. Làm theo lời báo, nói cho người dùng biết |
+| `đã hết quỹ 24 ý` | hai nhánh cùng xin lượt cuối. Hỏi người dùng giữ ý nào; ý kia thì gỡ hồ sơ và dòng lần thử của nó, commit, push |
+| `có 2 dòng lần thử của ý …` | gộp nhánh nên một ý bị đếm hai lần: xoá dòng thừa trong `research/log.md`, commit, push, gõ lại |
+| `forward/… khác bản máy đã ghi`, `forward/… đã bị xoá`, `forward/… không đọc được` | có người đụng vào sổ: gõ đúng các lệnh máy nêu để trả bản đúng về, rồi báo người dùng |
+| `exam/… đã bị xoá`, `exam/… đã bị ghi đè` | có người đụng vào khoá của phòng thi, không phải sổ. **Dừng, đừng tạo lại tag**, báo người dùng. Chưa gỡ xong thì không ý nào được ghi thêm phiên |
 | `forward/… không phải do máy ghi, hoặc nhánh đó đã bị viết lại lịch sử` | báo người dùng trước. Ai đó chép nhầm một file vào thì xoá file đó đi. Lịch sử nhánh bị viết lại thì **đừng xoá**: đó có thể là bản duy nhất còn lại |
-| `GitHub không còn nhánh claude/ssi-bar-archive` | có ai đã xoá nhánh lưu nến. Báo người dùng, rồi đẩy lại bản mới nhất còn giữ ở một máy, bằng đúng lệnh máy nêu. Đừng tạo nhánh mới |
+| `GitHub không còn nhánh claude/ssi-bar-archive`, `… đã bị đẩy đè, hoặc bị xoá rồi tạo lại` | **dừng, đừng đẩy gì lên, đừng tạo nhánh mới**, dán nguyên lời báo cho người dùng. Tìm xem máy nào giữ bản mới nhất (thư mục `ssi-archive`). Người dùng đồng ý rồi mới gõ lệnh máy nêu, ở đúng máy đó. (Người dùng cố ý viết lại nhánh và chịu mất phần cũ thì mới gõ `git update-ref -d refs/phong-thi/nhanh-nen`, trên từng máy) |
 | `tính lại … ra khác sổ`, `… bị viết lại lịch sử?`, `Báo người dùng` | sổ bị sửa tay, hoặc máy chấm không ra lại đúng kết quả cũ. **Đừng sửa sổ cho khớp**, báo người dùng |
 | `ngày nghỉ vừa sửa đã dời ngày đáo hạn` | hợp đồng của một phiên đã ghi đổi theo. Đừng trả lịch về bản sai cho khớp sổ, báo người dùng |
 | `nơi khác vừa ghi`, `chưa ghi được`, `chưa chơi xong` | chưa ghi gì vào sổ: gõ lại |
+| `chưa commit: …` | thư mục đang đứng có file sửa dở: commit chúng, hoặc bỏ chỗ sửa, rồi gõ lại |
 | `chưa biết đã ghi được chưa` | mất mạng ngay sau khi đẩy: gõ lại. Đã ghi xong mà lần nhìn chưa kịp in ra thì máy chỉ lệnh xem lại (`--report`) |
-| `lời duyệt chưa có trên GitHub`, `hồ sơ bị sửa sau khi duyệt`, `khác bản đã đo ở sân tập` | làm đúng như lời báo. Chưa có dòng đầu nên chưa mất gì |
+| `lời duyệt chưa có trên GitHub`, `hồ sơ bị sửa sau khi duyệt`, `khác bản đã đo ở sân tập` | làm đúng như lời báo rồi gõ lại **ngay hôm đó**. Sổ chưa có dòng đầu nên chưa hỏng gì, nhưng mỗi ngày chậm là mất hẳn một phiên |
 
 ## Điều cần nhớ
 
