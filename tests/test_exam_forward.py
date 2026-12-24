@@ -320,6 +320,11 @@ class TestTheStart:
         assert w.go(date(2027, 4, 28)) == 0
         assert w.rows()[0]["start"] == "2027-04-29"
 
+    def test_an_archive_without_a_single_bar_is_not_a_wrong_clock(self, w):
+        w.pass_exam("001")
+        assert w.go(SAT[0]) == 0
+        assert w.rows()[0]["start"] == "2027-04-26"
+
     def test_running_again_before_the_first_session_changes_nothing(self, w, capfd):
         w.started()
         was = w.tip()
