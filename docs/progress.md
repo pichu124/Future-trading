@@ -1,12 +1,14 @@
 # Tiến độ
 
-## 2026-12-24 — Đề xuất luật tự tắt qua nhiều ngày (chưa viết code) — bước 5 của "AI đề xuất, máy chấm"
+## 2026-12-24 — Luật tự tắt qua nhiều ngày (người dùng duyệt, đang viết code) — bước 5 của "AI đề xuất, máy chấm"
 
-- Đề xuất nằm ở cuối mục 7 của `research/self_learning_design_2026-12.md`: (1) trần sụt giảm 200 điểm (20 triệu đồng) tính từ đỉnh lãi của từng chiến lược, chạm là đóng hết và khoá, chỉ người
-  dùng mở lại; (2) code của chiến lược báo lỗi 3 nến liền khi đang giữ lệnh thì đóng hết, khoá tới hết ngày. Đề xuất bỏ CUSUM.
+- **Người dùng duyệt 24/12/2026: “Đồng ý cả ba, trần 20 triệu, làm đi”**, tức là khuôn vào/ra chung cho mọi ý ở sân tập, hai luật tự tắt dưới đây, và lời dặn mới của việc lưu nến SSI
+  sáng thứ Bảy (đã sửa cùng ngày).
+- Hai luật, chi tiết ở cuối mục 7 của `research/self_learning_design_2026-12.md`: (1) trần sụt giảm 200 điểm (20 triệu đồng) tính từ đỉnh lãi của từng chiến lược, chạm là đóng hết và khoá, chỉ người
+  dùng mở lại; (2) code của chiến lược báo lỗi 3 nến liền khi đang giữ lệnh thì đóng hết, khoá tới hết ngày. CUSUM bỏ khỏi kế hoạch.
 - Số chọn trần lấy từ mô phỏng `python research/self_learning_sim.py tu_tat` (13 giây): trần 20 triệu tắt oan 5 % chiến lược tốt trong 240 lệnh, trần 15 triệu tắt oan 16 %.
 - Chiến lược bị tắt chỉ được mở lại sau khi qua xong một lượt chạy thử mới, sớm nhất là nửa năm. Máy hiện chưa cho một ý chạy thử lần hai, nên phần đó phải viết cùng lúc với luật này.
-- **Chờ người dùng duyệt.** Đây là luật rủi ro mới (CLAUDE.md mục 5), nên chưa đụng vào code. Phải xong trước khi có ý nào chạy paper.
+- Đây là luật rủi ro mới: đã ghi vào CLAUDE.md mục 5 trước khi viết code. Phải xong trước khi có ý nào chạy paper.
 
 ## 2026-12-24 — Vòng tháng (scripts/exam_month.py, docs/vong_thang.md) — bước 3 của "AI đề xuất, máy chấm"
 
@@ -17,7 +19,7 @@
 - Tin và `list` nói thẳng khi việc chạy thử bị kẹt từ phiên nào, và khi ý đã ĐẠT mà chưa ai cho chạy thử (chậm một tuần là mất năm phiên). Người đọc không phải
   tự so ngày.
 - `python -m backtest.exam list` ghi tên ý trước, trạng thái sau, và nói số phiên còn lại tới mọi lần nhìn, không chỉ lần gần nhất, cùng phiên cuối đã ghi vào sổ.
-- **Vòng đầu tiên chờ người dùng ba việc:** kiểm toán chi phí lần 2, lời duyệt khuôn, máy thi cùng bản kê nến (việc này chỉ chặn đăng ký, không chặn sân tập). Chưa đặt lịch cho phiên AI
+- **Vòng đầu tiên chờ người dùng hai việc:** kiểm toán chi phí lần 2, và máy thi cùng bản kê nến (việc này chỉ chặn đăng ký, không chặn sân tập). Chưa đặt lịch cho phiên AI
   hằng tháng.
 - Hai người soát đi thử trọn hai tháng trên GitHub giả. Đã sửa: hướng dẫn thiếu bước gộp nhánh tháng trước (phiên AI mới nào cũng đứng ở nhánh mới, nên đếm thiếu); lời duyệt nằm ở nhánh khác
   thì tin vẫn nói `chờ duyệt`; điền sai ô chi phí thì tin nói là chưa có kết quả; không thấy được việc chạy thử đã kẹt mấy tuần; phiên cloud chỉ tải 50 commit gần nhất nên lệnh gộp
@@ -74,8 +76,8 @@
 
 ## 2026-12-24 — Sân tập (strategy/template.py, backtest/exam/practice.py) — bước 2 của "AI đề xuất, máy chấm"
 
-- `strategy/template.py`: khuôn vào/ra chung. Ý chỉ viết một hàm tín hiệu và bốn số (chiều, ngưỡng, số nến giữ, stop theo ADR). Không có chốt lời. **Chờ người dùng duyệt
-  khuôn** (bốn điều viết bằng lời ở đầu `docs/san_tap.md`).
+- `strategy/template.py`: khuôn vào/ra chung. Ý chỉ viết một hàm tín hiệu và bốn số (chiều, ngưỡng, số nến giữ, stop theo ADR). Không có chốt lời. Người dùng duyệt
+  khuôn 24/12/2026 (bốn điều viết bằng lời ở đầu `docs/san_tap.md`).
 - `python -m backtest.exam try <file hoặc thư mục>`: đo cả loạt ý ở `research/exam/yard/<YYYY-MM>/` bằng đúng máy chấm, song song, khoảng 11 giây một ý. File nào thiếu tên,
   kiểu, lý do, nguồn, hoặc phạm bộ soát code thì nêu hết lỗi và chưa đo ý nào. Mỗi lần đo một dòng ở `research/exam/yard_log.jsonl`; `n_trials` không đổi (15).
 - Người duyệt được báo luật này đã đo mấy lần, kể cả dưới tên hay tham số khác, trong tổng số bao nhiêu lần đo, bao nhiêu luật, bao nhiêu kiểu. Sổ tự gom dòng ở mọi nhánh.

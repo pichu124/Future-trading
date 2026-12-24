@@ -5,11 +5,10 @@ Luật: CLAUDE.md mục 6b. Vì sao làm thế này: `research/self_learning_des
 Mỗi tháng một phiên AI nghĩ khoảng 10 ý, thử ở sân tập, rồi xin thi **nhiều nhất một ý**. Bạn duyệt, máy của bạn chấm, cuối vòng có một tin tổng kết. Tháng nào không có ý
 đáng xin thì không xin: cả chương trình chỉ có 24 lượt.
 
-**Chưa chạy được ngay.** Còn chờ ba việc của bạn:
+**Chưa chạy được ngay.** Còn chờ hai việc của bạn:
 
 1. Chạy kiểm toán chi phí trên laptop (`docs/phong_thi.md`, bước 6).
-2. Duyệt khuôn vào/ra chung (bốn điều ở đầu `docs/san_tap.md`).
-3. Chuẩn bị máy sẽ thi và bản kê nến (`docs/phong_thi.md`, bước 1–5). Chưa xong việc này thì vẫn thử được ở sân tập, chỉ chưa đăng ký ý được.
+2. Chuẩn bị máy sẽ thi và bản kê nến (`docs/phong_thi.md`, bước 1–5). Chưa xong việc này thì vẫn thử được ở sân tập, chỉ chưa đăng ký ý được.
 
 | Bước | Ai làm |
 |---|---|

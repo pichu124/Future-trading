@@ -84,6 +84,13 @@ Người dùng có hai máy (desktop + laptop) và thư mục dữ liệu của 
 - Chống lệnh trùng: mỗi lệnh có `client_order_id` duy nhất, idempotent khi retry.
 - Mất kết nối broker > `broker_timeout_seconds` khi đang có vị thế → quy trình khẩn cấp (mục 3).
 - Kill-switch thủ công: file `KILL` trong thư mục gốc hoặc lệnh Telegram `/kill` → huỷ lệnh chờ, đóng vị thế, dừng.
+- **Trần sụt giảm của từng chiến lược** (người dùng duyệt 24/12/2026): mỗi chiến lược có tổng lãi ròng riêng, cộng dồn từ lúc
+  người dùng bật nó. Tổng đó tụt `max_strategy_drawdown_points` (200 điểm = 20 triệu đồng, 1 hợp đồng) dưới mức cao nhất từng
+  có → đóng hết, khoá chiến lược, báo Telegram. Áp dụng cả khi chạy giấy. File ghi tổng (trong `state_dir`) mất hoặc hỏng →
+  không mở lệnh mới. Chỉ người dùng mở lại được, sau khi chiến lược qua xong một lượt chạy thử mới trên phiên mới (mục 6b),
+  mỗi ý tối đa một lần.
+- Code của chiến lược báo lỗi `max_strategy_error_bars` (3) nến liền khi đang giữ lệnh → đóng hết, khoá tới hết ngày
+  (người dùng duyệt 24/12/2026).
 
 ## 5b. Chiến lược nhiều ngày (giữ qua đêm) — luật bổ sung
 

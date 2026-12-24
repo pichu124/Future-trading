@@ -11,7 +11,7 @@ người dùng chạy trên laptop (`docs/phong_thi.md`, bước 6). AI không t
 
 ## Khuôn vào/ra chung
 
-Mọi ý ở sân tập dùng chung một cách vào và ra lệnh. Ý chỉ khác nhau ở một hàm tín hiệu và bốn số: chiều, ngưỡng, số nến giữ, khoảng cách tới stop.
+Mọi ý ở sân tập dùng chung một cách vào và ra lệnh, người dùng duyệt 24/12/2026. Ý chỉ khác nhau ở một hàm tín hiệu và bốn số: chiều, ngưỡng, số nến giữ, khoảng cách tới stop.
 
 1. **Hỏi.** Cuối mỗi nến 1 phút, từ 09:16, khuôn hỏi ý một con số. Dấu dương nghĩa là giá đang mạnh lên, độ lớn thì so với ngưỡng `threshold`.
 2. **Vào.** Đang không giữ gì mà tín hiệu vừa tới ngưỡng thì vào 1 hợp đồng: `side` là 1 thì mua khi dấu dương và bán khi dấu âm, `side` là −1 thì ngược lại. Lần hỏi đầu tiên

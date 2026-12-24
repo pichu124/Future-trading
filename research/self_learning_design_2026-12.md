@@ -145,7 +145,7 @@ OOS-A (01/01 → 24/03/2026) vẫn niêm phong. Cửa sổ 15/10/2026 → 31/03/
 | 3. Thi | Máy | Luật ĐẠT ở §4, α = 0,1/39 mỗi ý; khoá bằng một tag trên GitHub, đẩy lên trước khi đọc dữ liệu, nên lần hai hay máy thứ hai đều bị từ chối; AI chỉ biết ĐẠT hay KHÔNG | **Đã xây 23/12/2026** (`docs/phong_thi.md`) |
 | 4. Chạy thử trên phiên mới | Máy | Phát lại phiên thật sau giờ, không có đường đặt lệnh; nhìn lãi lỗ đúng sau 120 / 240 / 480 phiên, mỗi lần α = 0,1/3 | **Đã xây 24/12/2026** (hướng dẫn: `docs/chay_thu.md`) |
 | 5. Paper rồi 1 hợp đồng | **Bạn quyết** | CLAUDE.md §7, luật 5 trong `research/log.md` | Có |
-| 6. Theo dõi, tắt | Máy tự tắt, **bạn mở lại** | CUSUM và trần sụt giảm. Mở lại cần bạn đồng ý và một lượt chạy thử mới trên phiên mới, mỗi ý tối đa một lần; không thi lại | Đề xuất ở cuối §7, chờ bạn duyệt |
+| 6. Theo dõi, tắt | Máy tự tắt, **bạn mở lại** | Trần sụt giảm 200 điểm và luật code báo lỗi (cuối §7). Mở lại cần bạn đồng ý và một lượt chạy thử mới trên phiên mới, mỗi ý tối đa một lần; không thi lại | **Bạn duyệt 24/12/2026**, đang viết code |
 
 - **LLM không vào đường ra lệnh.** AI chỉ viết ra luật; bot chạy bằng code đã đóng băng, như CLAUDE.md §8 yêu cầu.
 - **Mỗi ý chỉ là một hàm tín hiệu + 4 số** (chiều, ngưỡng, số nến giữ, stop theo ADR), chạy qua một khuôn vào/ra chung, không có chốt
@@ -188,7 +188,7 @@ và lỗi dữ liệu, không nêu lãi lỗ.
 
 **Tự tắt vừa trễ vừa có lần oan.** Với mức báo động giả một lần trong 720 lệnh, chiến lược đã hết lợi thế bị tắt sau khoảng 45–120 lệnh, tức 2–6 tháng ở
 1 lệnh/phiên và 4–11 tháng ở 0,56. Một chiến lược vẫn còn tốt có 25–27 % khả năng bị tắt oan trong 240 lệnh, 46–47 % trong 480 lệnh. Vì vậy lỗ tối đa phải do giới
-hạn lỗ ngày và trần sụt giảm quyết định, không trông vào CUSUM.
+hạn lỗ ngày và trần sụt giảm quyết định, không trông vào CUSUM. CUSUM đã bỏ khỏi kế hoạch (cuối §7, bạn duyệt 24/12/2026).
 
 ## 6. Tự điều chỉnh theo giai đoạn thị trường
 
@@ -213,10 +213,10 @@ trong hay ngoài thị trường theo chế độ biến động, khung ngày. N
 |---|---|---|
 | 0 | Kiểm toán chi phí lần 2 trên laptop. Luật đã chốt 28/11, cần ≥ 10 phiên sau 27/11 (tới 22/12 đã qua 16 phiên, không kể đáo hạn); sửa nhỏ để bỏ ngày đáo hạn như đã đề xuất 30/11. Chỉ dùng phí 0,66 và mức 0,56 lệnh/phiên nếu cận trên ≤ 0,1 điểm/chiều; không thì giữ phí 0,87 điểm và đòi ≥ 0,87 lệnh/phiên (hai số trùng nhau là ngẫu nhiên) | **Công cụ đã xây 24/12/2026** (`docs/phong_thi.md`, bước 6); chờ bạn chạy một lần trên laptop |
 | 1 | **Phòng thi.** Ghi luật đã duyệt vào CLAUDE.md và `research/log.md` trước. Rồi sổ đăng ký máy đọc được, hàng rào ngày, khoá mở một lần, chấm theo luật ĐẠT ở §4, thuế theo giá, lịch nghỉ 2018–2024, chênh roll. Test trên dữ liệu giả, chưa chạy ý nào | **Đã xây 23/12/2026** (hướng dẫn: `docs/phong_thi.md`) |
-| 2 | **Sân tập:** khuôn vào/ra chung, chạy hàng loạt, tự loại các cửa sổ để dành, ghi mọi lần thử vào file riêng (không ghi vào `research/log.md`, vì bộ đếm `n_trials` đếm dòng ở đó). Chạy thử máy bằng tín hiệu ngẫu nhiên | **Đã xây 24/12/2026** (hướng dẫn: `docs/san_tap.md`); còn chờ bạn duyệt khuôn |
-| 3 | Vòng tháng: AI đề xuất, bạn duyệt, máy chấm, một tin Telegram | **Đã xây 24/12/2026** (hướng dẫn: `docs/vong_thang.md`); vòng đầu tiên chờ bước 0, lời duyệt khuôn, và máy thi cùng bản kê nến (`docs/phong_thi.md`, bước 1–5) |
+| 2 | **Sân tập:** khuôn vào/ra chung, chạy hàng loạt, tự loại các cửa sổ để dành, ghi mọi lần thử vào file riêng (không ghi vào `research/log.md`, vì bộ đếm `n_trials` đếm dòng ở đó). Chạy thử máy bằng tín hiệu ngẫu nhiên | **Đã xây 24/12/2026** (hướng dẫn: `docs/san_tap.md`); bạn duyệt khuôn 24/12/2026 |
+| 3 | Vòng tháng: AI đề xuất, bạn duyệt, máy chấm, một tin Telegram | **Đã xây 24/12/2026** (hướng dẫn: `docs/vong_thang.md`); vòng đầu tiên chờ bước 0, và máy thi cùng bản kê nến (`docs/phong_thi.md`, bước 1–5) |
 | 4 | Chạy thử trên phiên mới, mỗi tuần một lần sau khi lưu nến SSI thứ Bảy | **Đã xây 24/12/2026** (`docs/chay_thu.md`); bắt đầu chạy khi có ý đầu tiên ĐẠT, hoặc ý đầu tiên được duyệt mà không phải thi |
-| 5 | Tự tắt qua nhiều ngày. Đây là luật rủi ro mới, cần thêm vào CLAUDE.md §5 | Đề xuất 24/12/2026 ở cuối mục này, **chờ bạn duyệt**, chưa viết code. Phải xong trước khi có ý nào chạy paper |
+| 5 | Tự tắt qua nhiều ngày. Đây là luật rủi ro mới, cần thêm vào CLAUDE.md §5 | **Bạn duyệt 24/12/2026** (cuối mục này), đang viết code. Phải xong trước khi có ý nào chạy paper |
 
 - **Test bắt buộc của bước 1:** hai máy cùng mở một ý thì đúng một máy được chấm; đẩy tag lỗi thì không đọc nến; đổi tên, đổi tham số, ý thứ 25 hay cây git bẩn
   đều bị từ chối; hash của nến, cấu hình, lịch nghỉ, code khác bản đăng ký thì từ chối; chết giữa chừng chạy lại ra đúng kết quả cũ; màn hình, log, traceback, mã
@@ -229,9 +229,9 @@ trong hay ngoài thị trường theo chế độ biến động, khung ngày. N
   Dùng nó cho paper #3 để bắt lỗi kiểu 02/12 và 21/12; chỉ so tín hiệu, giờ vào, giá khớp.
 - Bộ này chỉ nhận chiến lược trong ngày; chiến lược nhiều ngày theo CLAUDE.md §5b. Mỗi bước là một module, viết test trước, như CLAUDE.md §8.
 
-### Đề xuất bước 5: hai luật tự tắt (24/12/2026, chờ bạn duyệt)
+### Bước 5: hai luật tự tắt (bạn duyệt 24/12/2026: “Đồng ý cả ba, trần 20 triệu, làm đi”)
 
-Hiện các giới hạn chỉ tính trong một ngày (lỗ 15 điểm, 2 lệnh, thua 2 lượt liền). Chưa có gì chặn một chiến lược lỗ đều trong nhiều tháng.
+Trước khi có hai luật này, các giới hạn chỉ tính trong một ngày (lỗ 15 điểm, 2 lệnh, thua 2 lượt liền). Không có gì chặn một chiến lược lỗ đều trong nhiều tháng.
 
 1. **Trần sụt giảm.** Mỗi chiến lược có tổng lãi ròng riêng, cộng dồn từ lúc bật. Tổng đó tụt **200 điểm (20 triệu đồng, 1 hợp đồng)** dưới mức cao nhất từng có thì bot
    đóng hết, khoá chiến lược và báo Telegram. Chỉ bạn mở lại được, và chỉ sau khi nó qua xong một lượt chạy thử mới trên phiên mới: sớm nhất là 120 phiên (nửa
@@ -249,7 +249,7 @@ Kèm một sửa nhỏ, không phải luật: chiến lược lỗi lúc nạp l
 |---|---|---|
 | 10 triệu | 53 % / 80 % | 69 lệnh, 4,5 triệu |
 | 15 triệu | 16 % / 34 % | 127 lệnh, 8,3 triệu |
-| **20 triệu (đề xuất)** | 5 % / 12 % | 191 lệnh, 12,5 triệu |
+| **20 triệu (bạn chọn)** | 5 % / 12 % | 191 lệnh, 12,5 triệu |
 | 25 triệu | 1 % / 4 % | 256 lệnh, 16,8 triệu |
 
 Trần là mức lỗ bạn chấp nhận trước khi máy tự dừng, không phải cách phát hiện sớm: đợi tới lúc tắt vẫn mất 4–13 tháng. 20 triệu là 20 % của vốn 100 triệu. Nếu số
