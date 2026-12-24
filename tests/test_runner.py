@@ -331,6 +331,26 @@ def test_waking_up_in_the_middle_of_a_step_does_not_finish_that_step(rig):
     assert any("Mất khoá" in n for n in rig.notes)
 
 
+@pytest.mark.parametrize("where", ["_save", "on_tick", "fetch_commands", "maintain"])
+def test_waking_up_later_in_the_step_sends_no_order_either(rig, where):
+    """Treo ở nửa sau của vòng: tỉnh dậy, luật mất dữ liệu thấy đang giữ lệnh mà lâu không có giá nên đòi đóng ngay, trong khi bản khác đã lên thay."""
+    rig.start()
+    rig.open_position()
+    owner = {"on_tick": rig.broker, "maintain": rig.runner.execution}.get(where, rig.runner)
+    real = getattr(owner, where)
+
+    def frozen(*args):
+        if not rig.lock.lost:
+            rig.at(rig.clock.now() + timedelta(seconds=150))
+            rig.lock.lost = True
+        return real(*args)
+    setattr(owner, where, frozen)
+    rig.at(T0 + timedelta(seconds=95))                       # đúng vòng phải báo nhịp và ghi file
+    rig.trade(1350.0)
+    sent = len(rig.runner.execution.orders)
+    assert rig.step() == 3 and rig.lock.lost and len(rig.runner.execution.orders) == sent
+
+
 def test_a_slow_network_alone_does_not_skip_the_step(rig):
     """Khoá vẫn là của mình thì vòng đó phải làm nốt: mạng chậm là lúc cần quy trình khẩn cấp nhất."""
     rig.start()

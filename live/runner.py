@@ -508,6 +508,8 @@ class Runner:
         await self.execution.maintain()
         await self.execution.drain()
         await self._reping_if_slow(now)
+        if not await self._beat(self.clock.now()):             # treo ở nửa sau của vòng: giá đã cũ, risk sẽ đòi đóng lệnh mà bản kia đang giữ
+            return 3
         actions = self.risk.check(self.state)
         for a in actions:
             log_event(log, "risk_action", level=logging.WARNING, kind=a.kind, reason=a.reason, symbol=a.symbol,
