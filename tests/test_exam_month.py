@@ -42,7 +42,7 @@ class TestTheMessage:
             measured(w, day, rule, kind)
         w.pass_exam("002", KHONG)
         w.started("001")
-        assert w.week(1, "--gone", skip=[f"{NEXT}/{WEEK[0][0]}.parquet"]) == 0
+        assert w.week(1, "--gone", WEEK[0][0], skip=[f"{NEXT}/{WEEK[0][0]}.parquet"]) == 0
         registry.write_json_atomic(registry.load(w.root, "003") | {"approval": None}, w.root / registry.IDEAS / "003.json")
         w.push()
         capfd.readouterr()
@@ -51,7 +51,7 @@ class TestTheMessage:
         assert out.splitlines()[0] == "🧪 Tìm chiến lược, tháng 05/2027"
         assert "Sân tập: trong tháng 3 ý, 2 kiểu, 3 lần đo; từ đầu tới nay 4 ý, 2 kiểu, 4 lần đo." in out
         assert re.search(f"^001  .+: {DAT}; chạy thử từ 26/04/2027, đã chơi 3 phiên, 3 lệnh; thiếu dữ liệu 1 phiên; "
-                         "còn 2 phiên tới lần nhìn sau 5 phiên, 5 tới lần sau 8$", out, re.M)
+                         "còn 2 phiên tới lần nhìn sau 5 phiên, 5 tới lần sau 8; sổ ghi tới phiên 29/04/2027$", out, re.M)
         assert re.search(f"^002  .+: {KHONG}$", out, re.M) and re.search("^003  .+: chờ duyệt$", out, re.M)
         assert "Quỹ: đã dùng 3/24 lượt" in out and "Chi phí khớp: 0,1 điểm mỗi chiều" in out and "còn nguyên" in out
 
@@ -70,6 +70,13 @@ class TestTheMessage:
                                              ({"fill_cost": None, "stop_fill": None}, "chưa có kết quả"), ({"fill_cost": "measured", "stop_fill": None}, "chưa có kết quả")])
     def test_the_cost_in_use(self, w, capfd, cells, words):
         assert tell(w, **cells) and re.search(f"Chi phí khớp: .*{words}", capfd.readouterr().out)
+
+    @pytest.mark.parametrize("cells,words", [({"fill_cost": "rẻ", "stop_fill": 0.5}, "exam.fill_cost.*'rẻ'"), ({"fill_cost": "measured", "stop_fill": "0,25"}, "exam.stop_fill.*'0,25'")])
+    def test_a_cost_cell_filled_in_wrongly_is_named(self, w, capfd, cells, words):
+        """Gõ sai khác với chưa có kết quả: người dùng cần biết phải sửa ô nào."""
+        assert tell(w, code=1, **cells)
+        out = capfd.readouterr().out
+        assert re.search(f"Chi phí khớp: .*{words}", out) and "chưa có kết quả" not in out
 
     def test_a_month_without_any_trial(self, w, capfd):
         """Mặc định là tháng này."""
@@ -109,13 +116,18 @@ class TestTelegram:
         assert tell(w, "--telegram")
         assert sent == [(capfd.readouterr().out.strip(), "trading", "")]
 
+    def test_trouble_goes_out_too(self, w, capfd, sent):
+        w.started()
+        w.meddle("không phải sổ")
+        assert tell(w, "--telegram", code=1) and "forward/001.jsonl" in sent[0][0]
+
     def test_a_message_that_did_not_go_out_is_an_error(self, w, capfd, monkeypatch):
         def fails(*a, **k):
-            raise RuntimeError("Thiếu TELEGRAM_TRADING_BOT_TOKEN trong .env")
+            raise RuntimeError("Thiếu TELEGRAM_TRADING_BOT_TOKEN trong .env, https://api.telegram.org/bot12:MAT/sendMessage")
         monkeypatch.setattr(M, "send_message", fails)
         assert tell(w, "--telegram", code=1)
         out = capfd.readouterr()
-        assert "Sân tập" in out.out and re.search("chưa gửi được.*Thiếu TELEGRAM", out.err)
+        assert "Sân tập" in out.out and re.search("chưa gửi được.*Thiếu TELEGRAM", out.err) and "12:MAT" not in out.err
 
 
 class TestOldCopies:

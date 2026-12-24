@@ -105,7 +105,7 @@ nữa. Đo xong thì mỗi ý một dòng:
 | báo động giả | kiểu lãi lỗ của ý làm phép chấm dễ dãi hơn mấy lần | không quá 1,5; ý không vào phòng thi thì đo theo ba lần nhìn của bước chạy thử, dòng của ý nói riêng khi vướng số đó |
 
 Bảng xếp theo thứ tự đưa vào, không xếp theo lãi. Xong thì commit sổ `yard_log.jsonl` rồi đẩy lên, kể cả khi ý nào cũng hỏng: mỗi lần đo, máy tự gom vào sổ các dòng nằm ở
-mọi nhánh khác mà nó thấy, nên nhánh không gộp thì số lần thử vẫn đủ, miễn là đã đẩy lên GitHub.
+mọi nhánh khác mà nó thấy, nên nhánh không gộp thì số lần thử vẫn đủ, miễn là nhánh đó còn trên GitHub tới lần đo sau.
 
 **Đã thử máy đo bằng tín hiệu ngẫu nhiên** (24/12/2026): 108 ý tung xúc xắc qua đúng khuôn này, trên 27 kho nến giả dài bằng sân tập, 30.665 lệnh. Lãi ròng trung bình
 −0,042 ADR mỗi lệnh, 103 ý lỗ. Tách riêng 3.648 lệnh thì ngoài phí và trượt giá chỉ còn −0,002 ± 0,005 ADR mỗi lệnh, tức là máy không tặng lãi cho ý vô ích. Ý bắt đúng cái
@@ -122,4 +122,4 @@ git mv research/exam/yard/2027-01/gio_dau.py strategy/gio_dau.py
 Từ đây theo `docs/phong_thi.md`. `register` đo lại từ đầu và thêm hai phép soi mà bước thử bỏ qua cho nhanh: ý có nhìn trước tương lai không, và có nhớ một mức giá cũ
 không.
 
-Thêm file vào `strategy/` thì ý nào đã đăng ký mà chưa thi phải đăng ký và duyệt lại (miễn phí). Vì vậy nên chuyển các ý cùng một tháng sang một lượt.
+Thêm file vào `strategy/` thì ý nào đã đăng ký mà chưa thi phải đăng ký và duyệt lại (miễn phí).

@@ -484,6 +484,22 @@ class TestOddMachines:
         assert origin.ref("exam/001") == sha
         assert _git(a.root, "tag", "-l") == ""                           # không để lại tag cục bộ
 
+    def test_the_history_of_a_file_is_told_the_same_on_every_machine(self, origin):
+        """Cấu hình git giấu được commit đầu tiên và đổi được bảng mã; còn lời commit thì ai viết gì vào cũng được, kể cả byte không phải chữ."""
+        a = origin.machine("may1")
+        _git(a.root, "config", "log.showRoot", "false")
+        _git(a.root, "config", "i18n.logOutputEncoding", "UTF-16LE")
+        (a.root / "a.txt").write_text("b\n", newline="\n")
+        _git(a.root, "commit", "-qam", "Sổ ý 001:\u2028thêm\x85nữa")
+        _git(a.root, "rm", "-q", "a.txt")
+        _, sha, _ = L.git(a.root, "-c", "user.name=t", "-c", "user.email=t@x", "-c", "i18n.commitEncoding=VNI", "commit-tree", _git(a.root, "write-tree"),
+                          "-p", "HEAD", data=b"\xff xoa")
+        _git(a.root, "reset", "-q", "--hard", sha.decode().strip())
+        got = L.history(a, ["HEAD"], "a.txt")
+        assert [(said, file) for _, _, said, file, _ in got] == [("đăng ký", "a.txt"), ("Sổ ý 001:\u2028thêm\x85nữa", "a.txt"), ("\ufffd xoa", "a.txt")]
+        assert [L.blobs(a, [x[4]])[0] for x in got[:2]] == [b"a\n", b"b\n"] and not got[2][4].strip("0")
+        assert [x[0] for x in got] == _git(a.root, "rev-list", "--reverse", "HEAD").split()
+
     def test_two_ideas_locked_in_the_same_second_differ(self, origin):
         a, b = origin.machine("may1"), origin.machine("may2")
         x = L.acquire(a, "001", origin.commit, NOTE)

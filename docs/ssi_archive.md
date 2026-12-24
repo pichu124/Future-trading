@@ -12,7 +12,9 @@ dữ liệu một số HĐ cũ (VN30F2509, VN30F2512 trả rỗng dù ngày 11/1
 Giới hạn: chỉ ĐỌC dữ liệu thị trường qua `mcp__SSI_MCP__marketdata_list_intraday_stock_infor`; chỉ thêm / thay file
 trong `ssi/` của nhánh `claude/ssi-bar-archive`; không sửa code, không đụng nhánh code hay `main`, không mở pull request. Riêng khi bước 6 báo
 thiếu nến thì theo đúng chỗ dặn ở bước đó. Thư mục `forward/` của nhánh lưu trữ là sổ chạy thử do máy tự ghi: không sửa, không xoá. Không
-force-push và không xoá nhánh lưu trữ: sổ và bản đầu tiên của mỗi file nến nằm trong lịch sử của nó.
+force-push và không xoá nhánh lưu trữ: sổ và bản đầu tiên của mỗi file nến nằm trong lịch sử của nó. Không gộp nhánh này vào nhánh code (merge,
+pull, pull request): ở đây không có file code nào. Lệnh nào báo GitHub không còn nhánh này ⇒ dừng, báo người dùng, đừng đẩy gì lên và đừng tạo
+nhánh mới.
 
 1. Thư mục làm việc: repo code (có `scripts/`). Mở worktree nhánh lưu trữ cạnh đó:
 
@@ -51,7 +53,7 @@ git -C ../ssi-archive push -u origin claude/ssi-bar-archive
 ```
 
    Không có gì mới (cả tuần nghỉ) ⇒ không commit. Push bị từ chối vì nhánh trên GitHub đã đi trước ⇒ `git -C ../ssi-archive pull --rebase` rồi
-   push lại.
+   push lại, không bao giờ thêm `--force`.
 
    Sau commit, kiểm dữ liệu bị nguồn sửa ngược (chỉ đọc, thêm 12/12/2026):
 
@@ -69,7 +71,7 @@ python -m backtest.exam forward
    `Chưa có ý nào ở bước chạy thử.` ⇒ xong bước này. Có báo cáo ⇒ gửi file cho người dùng mà không mở. Mã thoát 1 ⇒ tra lời báo ở bảng cuối
    `docs/chay_thu.md`. Hay gặp nhất là thiếu file nến: tải lại đúng tuần đó (bước 2–5 với `--to` = thứ Sáu của tuần đó) rồi gõ lại; vẫn thiếu
    thì **dừng và hỏi người dùng** hôm đó sàn có nghỉ không. Chỉ sau khi người dùng trả lời mới thêm ngày nghỉ vào `config/holidays.yaml` (commit
-   trên nhánh code đang làm việc) hoặc gõ lại kèm `--gone`. Máy bảo hỏi người dùng về các phiên 15/10/2026 → 31/03/2027 ⇒ hỏi, chưa trả lời
+   trên nhánh code đang làm việc) hoặc gõ lại kèm `--gone <ngày đó>`. Máy bảo hỏi người dùng về các phiên 15/10/2026 → 31/03/2027 ⇒ hỏi, chưa trả lời
    thì cứ để vậy.
 
 7. Báo 3–5 dòng: mỗi mã bao nhiêu tick / ngày; ngày giao dịch trong tuần thiếu nến chỉ số hoặc thiếu HĐ F1M; push có

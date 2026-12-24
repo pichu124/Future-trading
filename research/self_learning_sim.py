@@ -443,9 +443,45 @@ def ro_ri():
         print(f"   kiểu lãi lỗ lệch, {name} điểm (0,56 lệnh/phiên): mỗi ý lọt {vn(100 * ok.mean())}%, mức định là {vn(100 * p)}%")
 
 
+# --------------------------- 13. tự tắt: trần sụt giảm hay CUSUM ----
+def tu_tat():
+    """1 hợp đồng, 1 điểm = 0,1 triệu. CUSUM với k = 0 chính là trần sụt giảm tính từ đỉnh, nên so hai luật là so hai giá trị của k ở cùng mức
+    tắt oan. Lợi thế mất hẳn sau 240 lệnh: còn đúng −chi phí."""
+    n, k = 20000, (1.0 - COST) / 2
+    late = lambda seed: np.random.default_rng(seed).normal(0, SD, (n, 960)).astype(np.float32)
+
+    def top(x, k):                                                # mức cao nhất của thống kê, tới từng lệnh
+        c, hi, out = np.zeros(n, np.float32), np.zeros(n, np.float32), np.empty_like(x)
+        for t in range(x.shape[1]):
+            c = np.maximum(0, c + k - x[:, t])
+            out[:, t] = hi = np.maximum(hi, c)
+        return out
+
+    def gone(edge, k, h):                                         # (TB số lệnh, TB triệu đồng lỗ thêm) từ lúc lợi thế mất tới lúc bị tắt
+        x = late(2) + np.r_[np.full(240, edge), np.full(720, -COST)].astype(np.float32)
+        p = top(x, k)
+        ok = p[:, 239] < h                                        # chưa bị tắt oan trước đó
+        off = np.where((p[ok] >= h).any(1), (p[ok] >= h).argmax(1), 959)
+        eq = x[ok].cumsum(1)
+        return (off - 239).mean(), (eq[np.arange(len(off)), off] - eq[:, 239]).mean() / 10
+
+    good = {e: top(late(1)[:, :480] + np.float32(e), 0.0) for e in (1.0, 1.5)}
+    print("13. Tự tắt theo trần sụt giảm tính từ đỉnh lãi (1 hợp đồng)")
+    for h in (100, 150, 200, 250):
+        a, b = gone(1.0, 0.0, h), gone(1.5, 0.0, h)
+        print(f"   trần {h // 10} triệu: chiến lược tốt bị tắt oan trong 240 / 480 lệnh "
+              + " · ".join(f"lợi thế {vn(e, 1, True)}: {100 * np.mean(p[:, 239] >= h):.0f}% / {100 * np.mean(p[:, 479] >= h):.0f}%" for e, p in good.items())
+              + f"; lợi thế +1,0 / +1,5 mất hẳn: tắt sau {a[0]:.0f} / {b[0]:.0f} lệnh, lỗ thêm {vn(-a[1], 1)} / {vn(-b[1], 1)} triệu")
+    c = top(late(1)[:, :480] + np.float32(1.0), k)
+    for h in (150, 200):
+        share = np.mean(good[1.0][:, 239] >= h)
+        same = np.quantile(c[:, 239], 1 - share)
+        print(f"   cùng mức tắt oan {100 * share:.0f}%: trần {h // 10} triệu lỗ thêm {vn(-gone(1.0, 0.0, h)[1], 1)} triệu, CUSUM {vn(-gone(1.0, k, same)[1], 1)} triệu")
+
+
 PARTS = {"chon": chon, "moi_dem": moi_dem, "mua": mua, "nhan_ra": nhan_ra, "nguoi_hoc": nguoi_hoc,
          "phong_thi": phong_thi, "xac_nhan": xac_nhan, "ca_bo_hoc": ca_bo_hoc,
-         "san_tap": san_tap, "sut_giam": sut_giam, "quy_trinh": quy_trinh, "ro_ri": ro_ri}
+         "san_tap": san_tap, "sut_giam": sut_giam, "quy_trinh": quy_trinh, "ro_ri": ro_ri, "tu_tat": tu_tat}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or PARTS:

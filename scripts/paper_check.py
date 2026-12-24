@@ -4,8 +4,9 @@
     python scripts/paper_check.py --from 2026-12-21 --to 2026-12-21
 
 Chạy trên máy chạy bot, vì log và nến chỉ có ở đó; chỉ đọc. Mỗi phiên: đọc log của bot, cho chính chiến lược đó chạy lại trên nến đã lưu bằng engine
-backtest, rồi so tín hiệu vào, giờ và giá khớp. Để bắt lỗi kỹ thuật, tức là bot không làm đúng như chiến lược nói: máy khởi động lại đúng lúc quyết định
-(02/12/2026), đóng vị thế vì tưởng mất kết nối (21/12/2026). Đây KHÔNG phải phép đo chiến lược: không tính lãi lỗ, không in giá nào của bản phát lại.
+backtest, rồi so tín hiệu vào, hợp đồng, số lượng, giờ và giá khớp. Để bắt lỗi kỹ thuật, tức là bot không làm đúng như chiến lược nói: máy khởi động
+lại đúng lúc quyết định (02/12/2026), đóng vị thế vì tưởng mất kết nối (21/12/2026). Đây KHÔNG phải phép đo chiến lược: không tính lãi lỗ, không in giá
+nào của bản phát lại.
 
 Mã thoát: 0 = không phiên nào lệch, 1 = có phiên lệch, 2 = không có gì để so.
 """
@@ -29,7 +30,7 @@ from core import contracts  # noqa: E402
 from core.calendar import TradingCalendar  # noqa: E402
 from core.clock import SessionSchedule  # noqa: E402
 from core.models import Bar, Fill, Side  # noqa: E402
-from core.settings import REPO_ROOT, Settings, load_settings  # noqa: E402
+from core.settings import REPO_ROOT, MissingSetting, Settings, load_settings  # noqa: E402
 from live.history import HistoryUnavailable, load_live_history, required_days  # noqa: E402
 from monitoring.logger import iter_files, read_events  # noqa: E402
 from strategy.base import history_days  # noqa: E402
@@ -40,7 +41,7 @@ HOLE = timedelta(minutes=5)        # nến trống lâu hơn thì phát lại c�
 POINTS = 1.0                       # giá khớp lệch quá chừng này là lệch; trong phạm vi đó là chuyện bid/ask và vài trăm mili giây
 STOP = 0.15                        # stop tính từ cùng nến và cùng ADR thì phải bằng nhau tới bước giá
 WHY = {"stop": "chạm stop", "take_profit": "chốt lời", "exit": "chiến lược thoát", "flatten": "bot đóng hết", "emergency": "lệnh khẩn cấp"}
-_START = re.compile(r"Runner \S+ khởi động (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) · chiến lược (.+)")
+_START = re.compile(r"Runner (\S+) khởi động (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) · chiến lược (.+)")
 
 
 class NotComparable(Exception):
@@ -54,32 +55,51 @@ class Entry:
     action: str
     stop: Optional[float]
 
-    def __str__(self) -> str:
-        return f"{self.action.removeprefix('ENTER_')} ở nến {self.bar:%H:%M}"
+    @property
+    def side(self) -> str:
+        return self.action.removeprefix("ENTER_")
 
-    def twin(self, others: Sequence["Entry"]) -> Optional["Entry"]:
-        return next((x for x in others if x.action == self.action and abs(x.bar - self.bar) <= WINDOW), None)
+    @property
+    def done(self) -> datetime:
+        return self.bar + MINUTE
+
+    def __str__(self) -> str:
+        return f"{self.side} ở nến {self.bar:%H:%M}"
 
 
 @dataclass
 class Told:
     """Một phiên, theo lời kể của một bên: log của bot, hoặc bản phát lại."""
     entries: list[Entry] = field(default_factory=list)
-    trades: list[TradeRecord] = field(default_factory=list)
+    trades: list[TradeRecord] = field(default_factory=list)             # chưa đóng khi bot tắt thì `exit_ts` là None
     starts: list[datetime] = field(default_factory=list)                # các lần bot khởi động xong
     notes: list[tuple[datetime, str]] = field(default_factory=list)     # cảnh báo và lệnh bị từ chối, kèm giờ
     strategy: Optional[str] = None
     last: Optional[datetime] = None                                     # dòng log cuối cùng
-    holding: list[TradeRecord] = field(default_factory=list)            # hết log mà chưa đóng
+
+    def by_signal(self) -> tuple[list[tuple[Entry, Optional[TradeRecord]]], list[TradeRecord]]:
+        """Mỗi tín hiệu kèm lệnh nó sinh ra, và các lệnh không của tín hiệu nào. Lệnh là của tín hiệu gần nhất trước nó; chừa nửa phút, vì đồng hồ máy có thể
+        chạy chậm hơn giờ của nến."""
+        of, loose = {}, []
+        for t in self.trades:
+            i = max((i for i, e in enumerate(self.entries) if e.done - MINUTE / 2 <= t.entry_ts), default=None)
+            if i is None or i in of:
+                loose.append(t)
+            else:
+                of[i] = t
+        return [(e, of.get(i)) for i, e in enumerate(self.entries)], loose
 
 
 def _dt(text: str) -> datetime:
     return datetime.fromisoformat(text).replace(tzinfo=None)
 
 
-def read_log(path: Path, multiplier: float) -> Told:
+def read_log(path: Path, multiplier: float, close: time) -> Told:
     out, tags = Told(), {}
-    book = TradeBook(multiplier, tag_of=lambda cid: tags.get(cid, ""))
+
+    def fresh() -> TradeBook:
+        return TradeBook(multiplier, tag_of=lambda cid: tags.get(cid, ""))
+    books = [fresh()]
     for x in read_events(path):
         kind = str(x.get("event") or "")
         try:
@@ -89,10 +109,13 @@ def read_log(path: Path, multiplier: float) -> Told:
             elif kind == "order":
                 tags[x["client_order_id"]] = x["tag"]
             elif kind == "fill":
-                book.on_fill(Fill(x["client_order_id"], x["symbol"], Side(x["side"]), int(x["qty"]), float(x["price"]), _dt(x["fill_ts"])))
+                books[-1].on_fill(Fill(x["client_order_id"], x["symbol"], Side(x["side"]), int(x["qty"]), float(x["price"]), _dt(x["fill_ts"])))
             elif kind == "notify" and (m := _START.search(x["msg"])):
-                out.starts.append(_dt(m[1]))
-                out.strategy = m[2].strip()
+                if m[1].startswith("paper"):               # broker giấy chạy lại từ con số 0: vị thế của lần chạy trước không ai đóng nữa
+                    books.append(fresh())
+                out.starts.append(start := _dt(m[2]))
+                if start.time() < close:                   # mở sau giờ đóng cửa thì bot tắt ngay, không chạy chiến lược nào
+                    out.strategy = m[3].strip()
             elif kind == "notify" and re.match("(runner: )?[⚠🚨🛑]", x["msg"]):
                 out.notes.append((at, x["msg"].removeprefix("runner: ").splitlines()[0]))
             elif kind == "risk_action":
@@ -101,7 +124,7 @@ def read_log(path: Path, multiplier: float) -> Told:
                 out.notes.append((at, x["detail"]))
         except (KeyError, ValueError, TypeError, AttributeError):
             continue                                       # dòng thiếu trường: bỏ, như `read_events` bỏ dòng cụt
-    out.trades, out.holding = list(book.closed), book.open_trades({}, None)
+    out.trades = sorted((t for b in books for t in [*b.closed, *b.open_trades({}, None)]), key=lambda t: t.entry_ts)
     return out
 
 
@@ -123,7 +146,10 @@ def _files(settings: Settings, days: Sequence[date]) -> list[Path]:
 
 
 def _bars(files: Sequence[Path]) -> list[Bar]:
-    return load_bars_parquet(files, purpose="ops")[0] if files else []
+    try:
+        return load_bars_parquet(files, purpose="ops")[0] if files else []
+    except ValueError as e:                                # file hỏng: chỉ phiên này không so được
+        raise NotComparable(str(e)) from None
 
 
 def _hole(bars: Sequence[Bar], day: date, settings: Settings) -> Optional[str]:
@@ -152,7 +178,8 @@ def replay(day: date, title: str, settings: Settings, calendar: TradingCalendar)
         except HistoryUnavailable as e:
             raise NotComparable(str(e)) from None
     # nến recorder trước, vì dựng từ đúng luồng tick mà bot thấy; phút nào recorder thiếu (máy tắt thì nó cũng tắt) thì lấy nến sở
-    bars = [b for b in _bars(_files(settings, [day])[::-1]) if b.symbol == contract(day)]
+    close = time.fromisoformat(settings.require("session.close"))                        # bot tắt lúc này nên không thấy nến khớp ATC
+    bars = [b for b in _bars(_files(settings, [day])[::-1]) if b.symbol == contract(day) and b.start.time() < close]
     if not bars:
         raise NotComparable("chưa có nến của phiên này")
     if hole := _hole(bars, day, settings):
@@ -173,47 +200,65 @@ def _leg(t: TradeRecord) -> str:
 
 
 def _around(bot: Told, at: datetime, since: Optional[datetime] = None) -> list[str]:
-    """Bot nói gì quanh lúc đó (hoặc từ `since` tới lúc đó), để người đọc biết vì sao."""
-    said = dict.fromkeys(text for when, text in bot.notes if (since or at - WINDOW) <= when <= at + WINDOW)
-    return [f"  bot báo: {text}" for text in list(said)[:4]]
+    """Bốn điều cuối cùng bot nói quanh lúc đó (hoặc từ `since` tới lúc đó), để người đọc biết vì sao."""
+    said = dict.fromkeys(text for when, text in reversed(bot.notes) if (since or at - WINDOW) <= when <= at + WINDOW)
+    return [f"  bot báo: {text}" for text in list(said)[3::-1]]
+
+
+def _held(bot: Told) -> list[str]:
+    return [f"bot còn giữ vị thế {t.side} {t.entry_ts:%H:%M:%S} khi tắt" for t in bot.trades if t.exit_ts is None]
+
+
+def _apart(bot: Told, t: TradeRecord, x: TradeRecord) -> list[str]:
+    """Lệnh `t` của bot khác lệnh `x` của bản phát lại ở đâu."""
+    out = []
+    if (t.symbol, t.qty) != (x.symbol, x.qty):
+        out.append(f"bot vào {t.qty} hợp đồng {t.symbol}, phát lại vào {x.qty} hợp đồng {x.symbol}")
+    if abs(t.entry_ts - x.entry_ts) > WINDOW:
+        out += [f"bot vào lúc {t.entry_ts:%H:%M:%S}, phát lại vào lúc {x.entry_ts:%H:%M:%S}", *_around(bot, t.entry_ts, x.entry_ts)]
+    elif (gap := abs(t.entry_price - x.entry_price)) > POINTS:
+        out.append(f"giá vào {_num(t.entry_price)} lệch {_num(gap)} điểm so với phát lại")
+    if t.exit_ts is None:
+        return out
+    worse = (x.exit_price - t.exit_price) * (1 if t.side == "LONG" else -1)
+    if abs(t.exit_ts - x.exit_ts) > WINDOW:
+        out += [f"bot ra lúc {t.exit_ts:%H:%M:%S} ({WHY.get(t.exit_reason, t.exit_reason)}), phát lại ra lúc {x.exit_ts:%H:%M:%S} "
+                f"({WHY.get(x.exit_reason, x.exit_reason)})", *_around(bot, t.exit_ts, t.entry_ts)]
+    elif worse > POINTS or (-worse > POINTS and x.exit_reason != "stop"):          # phát lại khớp stop ở giá xấu nhất của nến, nên bot hay tốt hơn
+        out.append(f"giá ra {_num(t.exit_price)} lệch {_num(abs(worse))} điểm so với phát lại")
+    return out
 
 
 def compare(bot: Told, again: Told) -> list[str]:
     """Các chỗ lệch, bằng lời; [] = khớp. Dòng thụt vào là lời giải thích cho dòng trên."""
-    out, left = [], list(again.entries)
-    for e in bot.entries:
-        done, twin = e.bar + MINUTE, e.twin(left)
+    out, (mine, loose), left = [], bot.by_signal(), again.by_signal()[0]
+    for e, t in mine:
+        twin = next((p for p in left if p[0].action == e.action and abs(p[0].bar - e.bar) <= WINDOW), None)
+        x = twin and twin[1]
         if twin is None:
             out.append(f"bot có tín hiệu {e} mà phát lại không có")
         else:
             left.remove(twin)
-            if abs((e.stop or 0) - (twin.stop or 0)) > STOP:
+            if abs((e.stop or 0) - (twin[0].stop or 0)) > STOP:
                 out.append(f"stop của tín hiệu {e} khác nhau: nến hoặc lịch sử mà bot thấy hôm đó không giống nến đã lưu")
-        if not any(abs(t.entry_ts - done) <= WINDOW for t in [*bot.trades, *bot.holding]):
-            out += [f"bot có tín hiệu {e} mà không có lệnh khớp", *_around(bot, done)]
-    for e in left:
-        done = e.bar + MINUTE
+        if t is None:
+            if x:                                          # luật rủi ro chặn ở cả hai bên thì bot làm đúng
+                out += [f"bot có tín hiệu {e} mà không có lệnh khớp", *_around(bot, e.done)]
+        elif t.side != e.side:
+            out.append(f"bot vào {t.side} lúc {t.entry_ts:%H:%M:%S} mà tín hiệu là {e.side}")
+        elif x:
+            out += _apart(bot, t, x)
+        elif twin:
+            out.append(f"bot vào {t.side} lúc {t.entry_ts:%H:%M:%S} mà phát lại không vào: luật rủi ro chặn")
+    out += [f"bot vào {t.side} lúc {t.entry_ts:%H:%M:%S} mà không có tín hiệu nào" for t in loose]
+    for e, _ in left:
         out.append(f"phát lại có tín hiệu {e} mà bot không có")
-        if late := [s for s in bot.starts if s > done]:
-            out.append(f"  bot khởi động lúc {late[0]:%H:%M:%S}, sau khi tín hiệu đã qua")
-        elif bot.last and bot.last < done:
+        if any(s > e.done for s in bot.starts):
+            out.append(f"  bot khởi động lúc {', '.join(f'{s:%H:%M:%S}' for s in bot.starts)}")
+        elif bot.last and bot.last < e.done:
             out.append(f"  log của bot dừng ở {bot.last:%H:%M:%S}")
-        out += _around(bot, done)
-    for t in bot.trades:
-        x = next((x for x in again.trades if x.side == t.side and abs(x.entry_ts - t.entry_ts) <= WINDOW), None)
-        if x is None:
-            continue                                       # tín hiệu hai bên đã khác nhau: nói ở trên rồi
-        if (gap := abs(t.entry_price - x.entry_price)) > POINTS:
-            out.append(f"giá vào {_num(t.entry_price)} lệch {_num(gap)} điểm so với phát lại")
-        worse = (x.exit_price - t.exit_price) * (1 if t.side == "LONG" else -1)
-        if abs(t.exit_ts - x.exit_ts) > WINDOW:
-            out += [f"bot ra lúc {t.exit_ts:%H:%M:%S} ({WHY.get(t.exit_reason, t.exit_reason)}), phát lại ra lúc {x.exit_ts:%H:%M:%S} "
-                    f"({WHY.get(x.exit_reason, x.exit_reason)})", *_around(bot, t.exit_ts, t.entry_ts)]
-        elif worse > POINTS or (-worse > POINTS and x.exit_reason != "stop"):      # phát lại khớp stop ở giá xấu nhất của nến, nên bot hay tốt hơn
-            out.append(f"giá ra {_num(t.exit_price)} lệch {_num(abs(worse))} điểm so với phát lại")
-    if bot.holding:
-        out.append("hết log mà bot còn giữ vị thế")
-    return out
+        out += _around(bot, e.done)
+    return out + _held(bot)
 
 
 def main(argv: Optional[Sequence[str]] = None, *, settings: Optional[Settings] = None, now: Optional[datetime] = None,
@@ -228,26 +273,32 @@ def main(argv: Optional[Sequence[str]] = None, *, settings: Optional[Settings] =
     if not logs:
         print(f"Không có gì để so: không có log nào của bot trong {folder}", file=sys.stderr)
         return 2
-    over = now.date() - timedelta(days=now.time() < time.fromisoformat(settings.require("session.close")))      # phiên gần nhất đã xong
-    first, last = a.first or min(logs), min(a.last or over, over)
+    close = time.fromisoformat(settings.require("session.close"))
+    over = now.date() - timedelta(days=now.time() < close)                               # phiên gần nhất đã xong
+    first, last = max(a.first or min(logs), min(logs)), min(a.last or over, over)        # trước log đầu tiên không có gì để so, mà lại có quãng ngày để dành
     days = [d for i in range((last - first).days + 1) if cal.is_trading_day(d := first + timedelta(days=i))]
     if not days:
         print(f"Không có gì để so: từ {first:%d/%m/%Y} tới {last:%d/%m/%Y} không có phiên nào đã xong", file=sys.stderr)
         return 2
-    told = {d: read_log(f, float(settings.require("contract.multiplier_vnd_per_point"))) for d, f in logs.items()}
+    told = {d: read_log(f, float(settings.require("contract.multiplier_vnd_per_point")), close) for d, f in logs.items()}
     names = {d: t.strategy for d, t in told.items() if t.strategy}
     count = {"KHỚP": 0, "LỆCH": 0, "KHÔNG SO ĐƯỢC": 0}
     for day in days:
         bot = told.get(day) or Told()
         title = names.get(max((d for d in names if d <= day), default=min(names, default=day)))      # hôm bot không chạy: chiến lược của lần chạy trước đó
-        what, bad = "; ".join(map(_leg, [*bot.trades, *bot.holding])) or ("không có lệnh" if day in told else "bot không chạy (không có log)"), []
+        legs = "; ".join(map(_leg, bot.trades))
+        what = legs or ("không có lệnh" if day in told else "bot không chạy (không có log)")
         try:
             if title is None:
                 raise NotComparable("log không ghi bot chạy chiến lược nào")
             bad = compare(bot, replay(day, title, settings, cal))
             word = "LỆCH" if bad else "KHỚP"
-        except NotComparable as e:
-            word, what = "KHÔNG SO ĐƯỢC", str(e)
+        except (NotComparable, MissingSetting) as e:       # một phiên hỏng không che các phiên khác
+            if bad := _held(bot):                          # bot tắt mà còn giữ vị thế thì không cần bản phát lại cũng biết là sai
+                word = "LỆCH"
+                bad.append(f"phần còn lại không so được: {e.args[0]}")
+            else:
+                word, what = "KHÔNG SO ĐƯỢC", f"{e.args[0]}; bot: {legs}" if legs else e.args[0]
         count[word] += 1
         print(f"{day:%d/%m/%Y}  {word:<13}  {what}")
         for line in bad:

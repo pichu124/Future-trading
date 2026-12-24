@@ -168,7 +168,8 @@ def bars_manifest(root: Path) -> dict:
     """Bản kê nến trong repo; chưa có hoặc hỏng thì `NotAllowed` nói cách lấy."""
     f = Path(root) / MANIFEST
     if not f.is_file():
-        raise NotAllowed(f"chưa có bản kê nến {MANIFEST} (python -m backtest.exam bars manifest)")
+        raise NotAllowed(f"chưa có bản kê nến {MANIFEST}: người dùng lập nó một lần trên máy sẽ thi (python -m backtest.exam bars manifest; "
+                         "docs/phong_thi.md, bước 4). AI không tự làm")
     try:
         x = json.loads(f.read_bytes())
         if {"last_day", "months", "sha256"} <= {*x}:
@@ -406,7 +407,7 @@ def no_room(root: Path, idea: str, rules: Rules = RULES) -> list[str]:
 
 
 def away(root: Path, locks: Iterable[str]) -> list[str]:
-    """Các ý đã khoá mà research/log.md ở đây không có dòng: thi ở nhánh khác, chưa gộp về."""
+    """Các ý đã trừ một lượt mà research/log.md ở đây không có dòng: duyệt hay thi ở nhánh khác, chưa gộp về."""
     rows = _logged(root)
     return [i for i in sorted(locks) if not any(_marker(i) in ln for ln in rows)]
 
@@ -551,6 +552,15 @@ def has_row(root: Path, commit: str, idea: str) -> bool:
     return any(_marker(idea) in ln for ln in _rows(root, commit))
 
 
+def _row_back(root: Path, idea: str, commit: str) -> str:
+    """Lấy lại dòng lần thử của một ý đã khoá: gộp nhánh đang có nó, hoặc chép từ commit đã khoá (dòng ở đây bị sửa, hay nhánh kia không còn)."""
+    for ref in _git(root, "for-each-ref", "--format=%(if)%(symref)%(then)%(else)%(refname:short)%(end)", "--no-merged", "HEAD", "refs/heads",
+                    "refs/remotes").split():
+        if names(root, ref, LOG) and has_row(root, ref, idea):
+            return f"nó đang ở nhánh khác, git merge {ref}"
+    return f"trả lại nguyên dòng đó, lấy từ git show {commit[:12]}:{LOG}"
+
+
 def _config(root: Path, commit: str) -> dict:
     return yaml.safe_load(_bytes(root, "show", f"{commit}:config/settings.yaml"))
 
@@ -562,8 +572,7 @@ def conflicts(root: Path, spec: str, locks: Mapping[str, Mapping], words: Mappin
     for idea, x in sorted(locks.items()):
         was = _config(root, x["commit"]).get("exam") or {}
         if not any(_marker(idea) in ln for ln in now):
-            out.append(f"{LOG} không có dòng nào chứa '{_marker(idea)}' của ý đã khoá: dòng bị sửa chữ thì trả lại như cũ; dòng nằm ở nhánh khác "
-                       f"thì git merge {x['commit'][:12]} (git báo unrelated histories thì git fetch --unshallow trước)")
+            out.append(f"{LOG} không có dòng nào chứa '{_marker(idea)}' của ý đã khoá, nên quỹ đang đếm thiếu: {_row_back(root, idea, x['commit'])}")
         elif len(now) < len(_rows(root, x["commit"])):
             out.append(f"{LOG} có ít lần thử hơn lúc khoá ý {idea}")
         if as_locked(root, idea, x)["frozen"]["rules"] != _rules_hash() or any(exam.get(k) != was.get(k) for k in ("fill_cost", "stop_fill")):

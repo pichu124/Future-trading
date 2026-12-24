@@ -1363,3 +1363,7 @@ Khác:
   phiên đã ghi thì chính sổ nói ngày nào là phiên. Năm nào chưa khai đủ ngày nghỉ (dưới 9 ngày thường) thì chưa ghi dòng nào của năm đó.
 - **Code của ý báo lỗi khi gặp giá thật** ⇒ đóng sổ ("CODE HỎNG"), không sửa rồi chạy tiếp.
 - **Được nói gì:** ở ba lần nhìn thì in và lưu p, tổng lãi ròng và số lệnh. Giữa các lần đó chỉ có số phiên, số lệnh và lỗi dữ liệu; tiến trình chấm cũng không đưa lãi lỗ ra ngoài.
+- **Thêm sau vòng soát cùng ngày** (vẫn trước ý đầu tiên): (1) chỉ những gì máy tự ghi mới là sổ; dòng thêm bằng tay, kể cả một dòng "thiếu dữ liệu" trông hợp lệ, hay sổ chép sang
+  số khác thì máy dừng và báo. (2) Bỏ một phiên không còn nến thì phải gõ kèm đúng ngày đó, nên không bỏ nhầm phiên khác. (3) Với ý không phải thi, dòng đầu kéo theo một bản
+  chép của code đã khoá, không dính lịch sử nhánh code; ý đã thi thì tag của khoá giữ code. Nhờ vậy nhánh lưu nến không bao giờ gộp được vào nhánh code. (4) Từ tối 31/03/2027 ý
+  mới bắt đầu đếm, và đếm từ phiên kế tiếp sau hôm gõ lệnh: gõ đúng tối đó thì từ 01/04/2027, gõ muộn thì muộn theo. (5) GitHub mất nhánh lưu nến thì mọi lệnh về sổ ý đều dừng.

@@ -227,9 +227,9 @@ def log_event(logger: logging.Logger, event: str, *, level: int = logging.INFO, 
 
 
 def read_events(path: Path | str, event: Optional[str] = None) -> list[dict]:
-    """Đọc lại file JSONL (bỏ dòng hỏng — vd dòng cuối bị cắt khi mất điện)."""
+    """Đọc lại file JSONL (bỏ dòng hỏng — vd dòng bị cắt khi mất điện, kể cả cắt giữa một chữ có dấu)."""
     out: list[dict] = []
-    with open(path, encoding="utf-8") as fh:
+    with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             line = line.strip()
             if not line:

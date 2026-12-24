@@ -16,7 +16,7 @@ import shutil
 import sys
 import tempfile
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Mapping, Optional, Sequence
@@ -74,7 +74,7 @@ class Week:
     cal: TradingCalendar                                   # config/holidays.yaml hôm nay
     today: date
     reports: Path
-    gone: bool
+    gone: frozenset[date]                                  # các phiên người dùng đã đồng ý bỏ vì không còn nến
     say: Callable[[str], None]
 
 
@@ -87,7 +87,7 @@ def _key(file: str) -> Optional[Key]:
 
 def _files(place: lock.Place, ref: str) -> Files:
     first, ever = {}, set()
-    for _, at, file, sha in lock.history(place, [ref], BARS):
+    for _, at, _, file, sha in lock.history(place, [ref], BARS):
         if (key := _key(file)) and sha.strip("0"):
             ever.add((key, sha))
             if to_vn(datetime.fromisoformat(at)) >= datetime.combine(key[1], OVER):
@@ -132,16 +132,18 @@ def _new_day(d: date, first: Mapping[Key, str], read: Mapping[Key, Optional[list
 
 
 def _new_days(week: Week, new: Sequence[date], cal: TradingCalendar, settings: Settings) -> list[Day]:
-    """Các phiên chưa có trong sổ. File chưa bao giờ được lưu thì tải lại được, nên dừng lại hỏi trước khi ghi là thiếu."""
+    """Các phiên chưa có trong sổ. File chưa bao giờ được lưu thì tải lại được, nên dừng lại hỏi trước khi ghi là thiếu, và chỉ bỏ đúng ngày đã hỏi."""
     files, roll = week.files, settings.require("contract.roll_days_before_expiry")
     if poor := sorted({d.year for d in new if not week.cal.known(d.year)}):
         raise NotAllowed(_unknown(poor[0]))
     keys = [(s, d) for d in new for part in _wanted(d, cal, roll) for s in part]
-    if (absent := [f"{s}/{d}" + " (bản đang có được lưu trước khi hết phiên: xoá nó rồi tải lại)" * ((s, d) in files.now)
-                   for s, d in keys if (s, d) not in files.first]) and not week.gone:
-        raise NotAllowed(f"nhánh {ARCHIVE} thiếu {len(absent)} file: {', '.join(absent[:6])}{' …' if len(absent) > 6 else ''}. Tải lại tuần đó "
+    if absent := [(s, d) for s, d in keys if (s, d) not in files.first and d not in week.gone]:
+        early = " (bản đang có được lưu trước khi hết phiên: xoá nó, commit và push, rồi mới tải lại)"
+        names = ", ".join(f"{s}/{d}{early * ((s, d) in files.now)}" for s, d in absent[:6])
+        raise NotAllowed(f"nhánh {ARCHIVE} thiếu {len(absent)} file: {names}{' …' if len(absent) > 6 else ''}. Tải lại tuần đó "
                          f"(docs/ssi_archive.md) rồi gõ lại. SSI không trả về nến thì hỏi người dùng hôm đó sàn có nghỉ không: có nghỉ thì thêm ngày đó vào "
-                         f"{HOLIDAYS}, commit rồi gõ lại; không nghỉ thì gõ lại kèm --gone, sổ sẽ ghi là thiếu dữ liệu")
+                         f"{HOLIDAYS}, commit rồi gõ lại; không nghỉ thì gõ lại kèm --gone {' '.join(sorted({str(d) for _, d in absent}))}, sổ sẽ ghi các "
+                         "phiên đó là thiếu dữ liệu")
     read = _read(week.place, [(k, files.first[k]) for k in keys if k in files.first])
     return [_new_day(d, files.first, read, cal, settings) for d in new]
 
@@ -175,13 +177,10 @@ def _unknown(year: int) -> str:
 
 def _job(place: lock.Place, there: Mapping[str, str], idea: str, rows: Rows, locks: Mapping[str, Mapping], words: Mapping[str, str]) -> Optional[Job]:
     """Ý này chạy thử bằng bản nào; None = nó không ở bước này. Có sổ rồi thì chính dòng đầu của sổ trả lời, hồ sơ trên các nhánh sau đó ra sao cũng vậy."""
-    name = f"{registry.IDEAS}/{idea}.json"
     if rows:
         commit = rows[0]["commit"]
         if idea in locks and commit != locks[idea]["commit"]:
             raise lock.Tampered(f"dòng đầu của sổ ghi commit {commit[:12]}, khác bản đã khoá để thi ({locks[idea]['commit'][:12]}). Báo người dùng")
-        if not registry.names(place.root, commit, name):
-            raise NotAllowed(f"{ledger.name(idea)} chỉ tới commit {commit[:12]}, mà ở đó không có hồ sơ ý {idea}: sổ đặt nhầm tên? Báo người dùng")
         return Job(commit, registry.as_locked(place.root, idea, {"commit": commit}))       # đúng hồ sơ hay không thì `_same` so ở dòng đầu
     if idea in locks:
         return Job(locks[idea]["commit"], registry.as_locked(place.root, idea, locks[idea])) if words.get(idea) == DAT else None
@@ -208,18 +207,18 @@ def _approved(place: lock.Place, there: Mapping[str, str], idea: str) -> Optiona
 
 
 def _home(place: lock.Place, there: Mapping[str, str], branch: str, idea: str, x: Mapping) -> str:
-    """Commit trên GitHub có đúng hồ sơ đã duyệt, đúng code đã đo, và dòng trừ quỹ của ý. Nhánh gộp kiểu squash thì đó là commit gộp."""
-    name, why = f"{registry.IDEAS}/{idea}.json", ""
-    sha = runner._text(place, "rev-parse", f"{there[branch]}:{name}")
-    for commit, _, _, blob in reversed(lock.history(place, [*there.values()], name)):
-        if blob == sha:
-            if other := _changed(place, commit, x):
-                why = why or f"thư mục {', '.join(other)} ở commit {commit[:12]} khác bản đã đo ở sân tập: đăng ký và duyệt lại"
-            elif not registry.has_row(place.root, commit, idea):
-                why = why or f"{registry.LOG} ở commit {commit[:12]} chưa có dòng lần thử của ý (lệnh approve ghi nó vào đó): commit cả file ấy rồi push"
-            else:
-                return commit
-    raise NotAllowed(why or f"không tìm thấy commit nào trên GitHub có hồ sơ ở nhánh {branch}")
+    """Commit trên GitHub có đúng hồ sơ đã duyệt, đúng code đã đo, và dòng trừ quỹ của ý: đầu nhánh `branch`; ở đó code đã đổi thì một commit từng
+    ghi hồ sơ này, trên nhánh nào cũng được."""
+    name, why = f"{registry.IDEAS}/{idea}.json", []
+    tip, sha = runner._text(place, "rev-parse", there[branch], f"{there[branch]}:{name}").split()
+    for commit in (tip, *(c for c, *_, blob in lock.history(place, [*there.values()], name) if blob == sha)):
+        if other := _changed(place, commit, x):
+            why.append(f"thư mục {', '.join(other)} ở commit {commit[:12]} khác bản đã đo ở sân tập: đăng ký và duyệt lại")
+        elif not registry.has_row(place.root, commit, idea):
+            why.append(f"{registry.LOG} ở commit {commit[:12]} chưa có dòng lần thử của ý (lệnh approve ghi nó vào đó): commit cả file ấy rồi push")
+        else:
+            return commit
+    raise NotAllowed(why[0])
 
 
 def _changed(place: lock.Place, commit: str, x: Mapping) -> list[str]:
@@ -286,11 +285,10 @@ def _rows(start: str, first: str, python: Optional[str], job: Job, days: Sequenc
 
 
 def _same(rows: Rows, mine: Rows) -> None:
-    """`mine`, tính lại hôm nay, phải bắt đầu đúng như sổ."""
+    """`mine`, tính lại hôm nay, phải bắt đầu đúng như sổ. Mục mà dòng cũ chưa có thì thôi: máy chấm về sau có thể ghi thêm."""
     for i, was in enumerate(rows):
         now = mine[i] if i < len(mine) else {}
-        if was != now:
-            keys = [k for k in {**was, **now} if was.get(k) != now.get(k)]
+        if keys := [k for k in was if k not in now or was[k] != now[k]]:
             here = "" if rows[0].get("python") == runner.PYTHON else f" (sổ lập trên Python {rows[0].get('python')}, máy này {runner.PYTHON})"
             raise lock.Tampered(f"tính lại {where(was)} ra khác sổ ở {', '.join(keys)}{here}. Không ghi thêm gì. Báo người dùng: sổ bị sửa tay, hoặc "
                                 "máy chấm không ra lại đúng kết quả cũ")
@@ -300,6 +298,12 @@ def _same(rows: Rows, mine: Rows) -> None:
 
 def _name(idea: str, job: Job) -> str:
     return f"Ý {idea} “{job.x['title']}”"
+
+
+def _nothing_new(idea: str, job: Job, rows: Rows) -> str:
+    """Sổ đang ở đâu, và lệnh xem lại lần nhìn gần nhất: lần gõ trước có thể đã ghi xong mà chưa kịp in ra."""
+    looks = [r["look"] for r in rows if "look" in r]
+    return f"{_name(idea, job)}: {ledger.status(rows)}." + (f" Xem lại lần nhìn sau {looks[-1]} phiên: python -m backtest.exam forward --report {idea}" if looks else "")
 
 
 def _load_from(start: date, history: int, cal: TradingCalendar) -> date:
@@ -324,10 +328,12 @@ def _begin(week: Week, idea: str, job: Job) -> None:
                          f"lần chạy đầu tiên từ tối {vn(free - timedelta(1))} sẽ tự bắt đầu")
     if not cal.known(start.year):
         raise NotAllowed(_unknown(start.year))
+    keep = ledger.snapshot(week.place, idea, job.commit) if registry.skips_exam(job.x) else ""     # đã thi thì tag của khoá giữ code
+    job = replace(job, commit=keep or job.commit)
     with _tree(week.place, job.commit, cal) as (tree, out):
         got = _play(tree, idea, str(start), [], out)               # chưa đưa nến nào: chỉ hỏi ý cần bao nhiêu phiên lịch sử, và luật của bản khoá
     rows = _rows(str(start), str(_load_from(start, got["history"], cal)), runner.PYTHON, job, [], got)
-    ledger.append(week.place, idea, [], rows, job.commit)
+    ledger.append(week.place, idea, [], rows, keep)
     week.say(f"{_name(idea, job)}: đếm từ phiên {vn(start)}. Đã ghi lên GitHub.")
 
 
@@ -343,14 +349,14 @@ def _more(week: Week, idea: str, job: Job, rows: Rows) -> None:
         raise NotAllowed(f"kho có nến ngày {vn(off[0])} mà theo {HOLIDAYS} hôm đó không có phiên. Lịch sai thì sửa lịch; file đặt sai ngày thì xoá nó khỏi nhánh "
                          f"{ARCHIVE}. Commit, push rồi gõ lại")
     if not (new := [d for d in todo if d not in old]):
-        return week.say(f"{name}: {ledger.status(rows)}.")
+        return week.say(_nothing_new(idea, job, rows))
     fence.check(new, "forward", "kho nến SSI")
     with _tree(place, job.commit, cal) as (tree, out):
         settings, was = load_settings(tree / "config" / "settings.yaml"), [_old_day(r, files) for r in old.values()]
         _check_contracts(was, cal, settings.require("contract.roll_days_before_expiry"))
         mine = _replay(place, idea, job, rows, [*was, *_new_days(week, new, cal, settings)], tree, out)
         pages = _keep(week, idea, mine[len(rows):], out)           # ghi được báo cáo rồi mới ghi sổ
-    ledger.append(place, idea, rows, mine[len(rows):], job.commit)
+    ledger.append(place, idea, rows, mine[len(rows):])
     week.say(f"{name}: {ledger.status(mine)}. Đã ghi lên GitHub.")
     for x in mine[len(rows):]:
         if x.get("why"):
@@ -395,7 +401,7 @@ def _look_line(x: Mapping, alpha: float, page: Path) -> str:
             f"{number(alpha, '.3g')}): {x['word']}. Báo cáo cho người dùng: {page}")
 
 
-def run(place: lock.Place, now: datetime, reports: Path, gone: bool = False, again: str = "", say: Callable[[str], None] = print) -> int:
+def run(place: lock.Place, now: datetime, reports: Path, gone: Iterable[date] = (), again: str = "", say: Callable[[str], None] = print) -> int:
     """Mỗi ý ở bước chạy thử: thêm các phiên vừa lưu; hoặc chỉ làm lại báo cáo của ý `again`. Ý này trục trặc thì các ý khác vẫn chạy.
     Mã thoát 1 = còn việc phải làm."""
     there = runner.branches(place)
@@ -403,8 +409,8 @@ def run(place: lock.Place, now: datetime, reports: Path, gone: bool = False, aga
     if bad := lock.audit(place):
         raise lock.Tampered("; ".join(bad))
     locks, words, books = lock.locked(place), lock.results(place), ledger.books(place, there)
-    files = _files(place, there[ARCHIVE]) if ARCHIVE in there else None
-    week = Week(place, files, TradingCalendar.from_dates(load_holidays(place.root / HOLIDAYS)), now.date(), reports, gone, say)
+    files = _files(place, there[ARCHIVE])
+    week = Week(place, files, TradingCalendar.from_dates(load_holidays(place.root / HOLIDAYS)), now.date(), reports, frozenset(gone), say)
     ideas, busy, trouble = [again] if again else sorted({*books, *locks, *runner.registered(place, there)}), False, 0
     for idea in ideas:
         book = books.get(idea, ledger.Book([]))
@@ -416,8 +422,6 @@ def run(place: lock.Place, now: datetime, reports: Path, gone: bool = False, aga
             if not (job := _job(place, there, idea, book.rows, locks, words)):
                 continue
             busy = True
-            if files is None:
-                raise NotAllowed(f"GitHub không có nhánh {ARCHIVE}: chưa có nến để chạy thử (docs/ssi_archive.md)")
             if other := _changed(place, job.commit, job.x):
                 raise lock.Tampered(f"thư mục {', '.join(other)} ở commit {job.commit[:12]} khác bản đã đo ở sân tập. Báo người dùng")
             if again:
@@ -425,7 +429,7 @@ def run(place: lock.Place, now: datetime, reports: Path, gone: bool = False, aga
             elif not book.rows:
                 _begin(week, idea, job)
             elif ledger.progress(book.rows)["word"]:
-                say(f"{_name(idea, job)}: {ledger.status(book.rows)}.")
+                say(_nothing_new(idea, job, book.rows))
             else:
                 _more(week, idea, job, book.rows)
         except _TROUBLE as e:
@@ -433,7 +437,7 @@ def run(place: lock.Place, now: datetime, reports: Path, gone: bool = False, aga
             trouble = 1
     if not busy and not trouble:
         say("Chưa có ý nào ở bước chạy thử.")
-    if busy and files and not again:
+    if busy and not again:
         newest, due = max((d for _, d in files.first), default=date.min), week.cal.previous_trading_day(now.date())
         if newest < due:
             say(f"Kho nến mới lưu tới {vn(newest)}; các phiên tới {vn(due)} chưa lưu (docs/ssi_archive.md).")

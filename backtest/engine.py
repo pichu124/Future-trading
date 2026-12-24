@@ -199,7 +199,10 @@ def load_bars_parquet(path: Union[str, Path, Sequence[Union[str, Path]]],
     best: dict[tuple[str, datetime], Bar] = {}
     skipped = dups = conflicts = 0
     for f in files:
-        df = pd.read_parquet(f)
+        try:
+            df = pd.read_parquet(f)
+        except (ValueError, OSError) as e:                       # thư viện không nêu tên file hỏng
+            raise ValueError(f"{f}: không đọc được ({e})") from None
         missing = [c for c in BAR_COLUMNS if c not in df.columns]
         if missing:
             raise ValueError(f"{f}: không phải file bar (thiếu cột {', '.join(missing)}) — trỏ --bars vào "

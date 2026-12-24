@@ -646,10 +646,19 @@ class TestAgainstLockedIdeas:
         spec = self._new(root, other=IDEA.replace("bar.close", "bar.open"))
         _write(root, "research/log.md", LOG.replace("\n## Mục sau", "| 2027-01-09 | lần thử khác | x |\n\n## Mục sau"))
         _commit(root)
-        commit = locks["001"]["commit"]
-        assert G.conflicts(root, spec, locks, {}) == [
-            "research/log.md không có dòng nào chứa '| Phòng thi ý 001: ' của ý đã khoá: dòng bị sửa chữ thì trả lại như cũ; dòng nằm ở "
-            f"nhánh khác thì git merge {commit[:12]} (git báo unrelated histories thì git fetch --unshallow trước)"]
+        commit, said = locks["001"]["commit"], "research/log.md không có dòng nào chứa '| Phòng thi ý 001: ' của ý đã khoá, nên quỹ đang đếm thiếu: "
+        _git(root, "update-ref", "refs/remotes/origin/da-gop", commit)                 # nhánh này có dòng đó, nhưng đã gộp rồi: gộp nữa cũng vậy
+        assert G.conflicts(root, spec, locks, {}) == [said + f"trả lại nguyên dòng đó, lấy từ git show {commit[:12]}:research/log.md"]
+        lone = _git(root, "-c", "user.name=t", "-c", "user.email=t@x", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "việc khác").strip()
+        _git(root, "update-ref", "refs/remotes/origin/HEAD-cu", lone)                  # nhánh này chưa gộp, nhưng cũng không có dòng đó
+        _git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/khac")
+        row = "\n".join(ln for ln in _git(root, "show", f"{commit}:research/log.md").splitlines() if "ý 001" in ln)
+        _git(root, "checkout", "-q", "--detach")
+        _write(root, "research/log.md", (root / "research/log.md").read_text(encoding="utf-8").replace("\n## Mục sau", f"{row}\n\n## Mục sau"))
+        _commit(root)
+        _git(root, "update-ref", "refs/remotes/origin/khac", "HEAD")
+        _git(root, "checkout", "-q", "main")
+        assert G.conflicts(root, spec, locks, {}) == [said + "nó đang ở nhánh khác, git merge origin/khac"]
 
     def test_a_new_key_in_the_exam_section_is_not_a_new_ruler(self, root, locks):
         spec = self._new(root, other=IDEA.replace("bar.close", "bar.open"))

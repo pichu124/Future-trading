@@ -11,6 +11,7 @@
 - `settings.live.history_bar_dirs` (danh sách, tương đối gốc repo); null ⇒ chiến lược cần lịch sử bị từ chối.
 """
 import asyncio
+import re
 from datetime import date, datetime, timedelta
 
 import pandas as pd
@@ -157,6 +158,15 @@ class TestLoader:
         pd.DataFrame({"symbol": [NOV], "ts": [datetime(2026, 11, 19, 10)]}).to_parquet(bad)
         with pytest.raises(HistoryUnavailable, match="không phải file bar"):
             load_live_history([tmp_path / "trades"], D20, 2, cal, tc_fn(cal))
+
+    @pytest.mark.parametrize("broken", [b"", b"\0" * 4000], ids=["rỗng", "toàn byte 0"])
+    def test_an_unreadable_file_is_named(self, tmp_path, cal, broken):
+        """Mất điện lúc ghi thì file còn 0 byte hoặc toàn byte 0. Bot từ chối chạy, và phải nói file nào: thư viện đọc parquet không nêu tên."""
+        store(tmp_path, full_data())
+        bad = next(tmp_path.rglob(f"{D19}.parquet"))
+        bad.write_bytes(broken)
+        with pytest.raises(HistoryUnavailable, match=re.escape(str(bad))):
+            load_live_history([tmp_path], D20, 2, cal, tc_fn(cal))
 
     def test_days_must_be_positive(self, tmp_path, cal):
         with pytest.raises(ValueError):

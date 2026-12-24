@@ -361,6 +361,9 @@ class TestTheBook:
         git(root, "switch", "-q", "-c", "ai/thang-1")
         assert go(root / FOLDER) == 0
         commit(root)
+        git(root, "switch", "-q", "-c", "ai/thang-2")            # tháng sau rẽ ra từ đó: hai nhánh có cùng các dòng ấy
+        (root / "ghi_chu.md").write_text("tháng 2\n", encoding="utf-8")
+        commit(root)
         git(root, "switch", "-q", "main")
         shutil.rmtree(root.parent / "state")                     # máy khác: chỉ có những gì git tải về
         write(root, "gio_dau", OFTEN.replace("0.4", "0.3"))

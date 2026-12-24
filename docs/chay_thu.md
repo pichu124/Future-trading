@@ -17,8 +17,10 @@ python -m backtest.exam forward
 ```
 
 Lệnh đọc code, nến và sổ thẳng từ GitHub rồi tự ghi các dòng mới lên đó: không phải commit hay push gì, đứng ở nhánh nào cũng được, trên cloud hay trên máy của bạn cũng ra
-cùng kết quả. Chỉ lịch nghỉ (`config/holidays.yaml`) là lấy ở thư mục đang đứng, nên `git pull` trước. Quên vài tuần không sao: lần sau máy ghi bù đủ các phiên. Hai máy gõ
-cùng lúc cũng không ghi trùng.
+cùng kết quả. Chỉ lịch nghỉ (`config/holidays.yaml`) là lấy ở thư mục đang đứng, nên `git pull` trước. Hai máy gõ cùng lúc cũng không ghi trùng.
+
+**Ý vừa ĐẠT, hoặc vừa duyệt xong mà không phải thi, thì gõ lệnh này ngay hôm đó, đừng đợi thứ Bảy.** Máy chỉ đếm các phiên sau dòng đầu của sổ, nên mỗi tuần chưa có dòng đầu là
+mất hẳn khoảng năm phiên. Có dòng đầu rồi thì quên vài tuần không sao: lần sau máy ghi bù đủ.
 
 ## Ý vào bước này thế nào
 
@@ -30,18 +32,21 @@ Lần chạy đầu tiên máy chỉ ghi một dòng: đếm từ phiên nào, c
 của ý coi như đã dùng, y như ý đã thi. Sửa hay xoá hồ sơ, gộp hay xoá nhánh code sau đó đều không đụng được vào ý đang chạy, vì sổ chỉ tới đúng bản code đã duyệt.
 
 **Các phiên từ 15/10/2026 tới hết 31/03/2027 đang để dành** cho #12, P1 và kiểm toán chi phí. Có ý vào bước này trước ngày đó thì máy chưa ghi gì mà bảo AI hỏi bạn: có cho chạy
-thử trên các phiên ấy không? Bạn không cho, hoặc chưa trả lời, thì lần chạy đầu tiên từ tối 31/03/2027 tự bắt đầu đếm từ 01/04/2027. Bạn cho thì phải sửa luật trong
-`research/log.md` và `backtest/fence.py` trước.
+thử trên các phiên ấy không? Bạn cho thì phải sửa luật trong `research/log.md` và `backtest/fence.py` trước. Bạn không cho, hoặc chưa trả lời, thì từ tối 31/03/2027 máy mới bắt
+đầu, và đếm từ phiên kế tiếp sau hôm gõ lệnh. Gõ đúng tối 31/03 thì được từ 01/04/2027, đợi tới thứ Bảy 03/04 thì chỉ được từ 05/04/2027.
 
 ## Sổ nằm ở đâu
 
-Mỗi ý một file `forward/<số>.jsonl` trên nhánh `claude/ssi-bar-archive`, cạnh kho nến. Nhánh đó chỉ có dữ liệu, không gộp vào đâu, nên sổ không mất theo nhánh code. Nó chỉ
-được dài thêm:
+Mỗi ý một file `forward/<số>.jsonl` trên nhánh `claude/ssi-bar-archive`, cạnh kho nến. Nhánh đó chỉ có dữ liệu, nên sổ không mất theo nhánh code. Sổ chỉ được dài thêm:
 
-- **Đừng xoá nhánh đó, đừng force-push, đừng sửa sổ bằng tay.** Bản nào lên GitHub trước là bản đúng; ai sửa, xoá hay chèn dòng thì lần chạy sau máy thấy, dừng ý đó lại và nêu
-  cách trả bản đúng về.
+- **Đừng xoá nhánh đó, đừng force-push, đừng gộp nó vào nhánh code, đừng sửa sổ bằng tay.** Chỉ những gì máy tự ghi mới tính. Ai sửa, xoá hay thêm dòng thì lần chạy sau máy
+  thấy, dừng ý đó lại và nêu cách trả bản đúng về.
 - Tuần nào máy cũng chơi lại từ dòng đầu rồi so với sổ. Khác một dòng là dừng và báo, không ghi thêm gì.
 - SSI thỉnh thoảng sửa ngược nến cũ, nên máy luôn dùng bản đầu tiên được lưu sau khi phiên đó xong.
+
+Nên nhờ GitHub giữ giúp nhánh này, làm một lần: Settings → Rules → Rulesets → New branch ruleset, Enforcement status chọn **Active**, mục Target branches thêm mẫu tên
+`claude/ssi-bar-archive`, bật **Restrict deletions** và **Block force pushes**, để trống danh sách được bỏ qua. Đừng bật các ô khác, nhất là Require linear history: máy không ghi
+được sổ nữa. Kho riêng tư (private) cần gói trả tiền mới có mục này.
 
 Mỗi phiên một dòng, có dấu của code và của đúng những file nến đã dùng:
 
@@ -56,7 +61,7 @@ Mỗi phiên một dòng, có dấu của code và của đúng những file n�
 | `KHÔNG XÁC NHẬN` | cả ba lần đều không đạt | đóng sổ, bỏ ý |
 | `CODE HỎNG` | code của ý báo lỗi khi gặp giá thật | đóng sổ; bản sửa là một ý mới, đăng ký bằng số mới |
 
-`python -m backtest.exam list` cho biết mỗi ý đang ở đâu và còn bao nhiêu phiên tới lần nhìn sau.
+`python -m backtest.exam list` cho biết mỗi ý đang ở đâu, còn bao nhiêu phiên tới lần nhìn sau, và có đang kẹt không.
 
 ## Khi tới một lần nhìn
 
@@ -73,18 +78,22 @@ python -m backtest.exam forward --report 001
 
 ## Khi có trục trặc
 
-Ý này trục trặc thì các ý khác vẫn chạy. Mã thoát 1 nghĩa là còn việc phải làm. Lệnh dừng giữa chừng thì chưa ghi gì, gõ lại là được.
+Ý này trục trặc thì các ý khác vẫn chạy. Mã thoát 1 nghĩa là còn việc phải làm. Lệnh dừng giữa chừng, kể cả mất mạng hay tắt máy, thì cứ gõ lại đúng lệnh đó: chưa ghi thì máy ghi,
+ghi rồi thì máy không ghi trùng.
 
 | Máy nói | Làm gì |
 |---|---|
-| `nhánh … thiếu … file` | tải lại đúng tuần đó theo `docs/ssi_archive.md` rồi gõ lại. SSI vẫn không có thì dừng lại hỏi người dùng hôm đó sàn có nghỉ không. Có nghỉ: AI thêm ngày đó vào `config/holidays.yaml`, commit, gõ lại. Không nghỉ và người dùng đồng ý bỏ phiên đó: gõ lại kèm `--gone`, sổ ghi `thiếu dữ liệu` và từ đó không đổi được nữa |
+| `nhánh … thiếu … file` | tải lại đúng tuần đó theo `docs/ssi_archive.md` rồi gõ lại. SSI vẫn không có thì dừng lại hỏi người dùng hôm đó sàn có nghỉ không. Có nghỉ: AI thêm ngày đó vào `config/holidays.yaml`, commit, gõ lại. Không nghỉ và người dùng đồng ý bỏ phiên đó: gõ lại kèm `--gone` và đúng ngày đó, ví dụ `--gone 2027-04-27`. Sổ ghi `thiếu dữ liệu` và từ đó không đổi được nữa; ngày khác còn thiếu thì máy vẫn dừng lại hỏi |
 | `kho có nến ngày … mà … hôm đó không có phiên` | lịch nghỉ sai thì sửa lịch; file đặt sai ngày thì xoá nó khỏi nhánh lưu nến |
 | `chưa khai đủ ngày nghỉ năm …` | điền `config/holidays.yaml` theo thông báo của sở, commit, gõ lại |
 | `đang để dành cho #12, P1 …: hỏi người dùng` | xem mục trên |
-| `forward/… khác bản đã lên đó trước`, `đã bị xoá`, `không đọc được` | có người đụng vào sổ: gõ đúng các lệnh máy nêu để trả bản đúng về, rồi báo người dùng |
+| `forward/… khác bản máy đã ghi`, `đã bị xoá`, `không đọc được` | có người đụng vào sổ: gõ đúng các lệnh máy nêu để trả bản đúng về, rồi báo người dùng |
+| `forward/… không phải do máy ghi, hoặc nhánh đó đã bị viết lại lịch sử` | báo người dùng trước. Ai đó chép nhầm một file vào thì xoá file đó đi. Lịch sử nhánh bị viết lại thì **đừng xoá**: đó có thể là bản duy nhất còn lại |
+| `GitHub không còn nhánh claude/ssi-bar-archive` | có ai đã xoá nhánh lưu nến. Báo người dùng, rồi đẩy lại bản mới nhất còn giữ ở một máy, bằng đúng lệnh máy nêu. Đừng tạo nhánh mới |
 | `tính lại … ra khác sổ`, `… bị viết lại lịch sử?`, `Báo người dùng` | sổ bị sửa tay, hoặc máy chấm không ra lại đúng kết quả cũ. **Đừng sửa sổ cho khớp**, báo người dùng |
 | `ngày nghỉ vừa sửa đã dời ngày đáo hạn` | hợp đồng của một phiên đã ghi đổi theo. Đừng trả lịch về bản sai cho khớp sổ, báo người dùng |
 | `nơi khác vừa ghi`, `chưa ghi được`, `chưa chơi xong` | chưa ghi gì vào sổ: gõ lại |
+| `chưa biết đã ghi được chưa` | mất mạng ngay sau khi đẩy: gõ lại. Đã ghi xong mà lần nhìn chưa kịp in ra thì máy chỉ lệnh xem lại (`--report`) |
 | `lời duyệt chưa có trên GitHub`, `hồ sơ bị sửa sau khi duyệt`, `khác bản đã đo ở sân tập` | làm đúng như lời báo. Chưa có dòng đầu nên chưa mất gì |
 
 ## Điều cần nhớ

@@ -9,8 +9,10 @@ import sys
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
 
+from backtest.robustness import with_overrides
 from brokers.paper import PaperBroker
 from core import contracts
 from core.clock import VN_TZ, FakeClock, MarketClock
@@ -22,6 +24,7 @@ from monitoring.logger import DailyJsonlHandler, log_event
 from recorder.validate import write_bars
 from risk.risk_manager import RiskManager
 from scripts import paper_check as P
+from strategy.baseline_orb import OpeningRangeBreakout
 from strategy.morning_momentum import MorningMomentum
 from tests.exam_tools import CAL
 from tests.test_runner import FakeFeed, FakeLock
@@ -49,10 +52,10 @@ def session(day, symbol, morning=10.0, after=0.0, base=1700.0):
 class Bot:
     """Một ngày chạy của bot thật (paper) trên nến giả."""
 
-    def __init__(self, w, day, start=time(8, 40)):
+    def __init__(self, w, day, start=time(8, 40), strategy=MorningMomentum, **risk):
         self.w, self.day, self.clock = w, day, FakeClock(datetime.combine(day, start))
         self.mclock = MarketClock.from_settings(w.settings, clock=self.clock, calendar=CAL)
-        self.risk = RiskManager.from_settings(w.settings, self.mclock, kill_file=w.tmp / "KILL")
+        self.risk = RiskManager.from_settings(with_overrides(w.settings, {f"risk.{k}": v for k, v in risk.items()}), self.mclock, kill_file=w.tmp / "KILL")
         self.broker = PaperBroker.from_settings(w.settings, self.clock, name=self.risk.limits.primary_broker, session=self.mclock)
         self.feed, self.state = FakeFeed(), AccountState()
         self.handler = DailyJsonlHandler(w.logs, clock=self.clock)
@@ -60,8 +63,7 @@ class Bot:
         self.log = logging.getLogger()
         self.log.addHandler(self.handler)
         self.log.setLevel(logging.INFO)
-        strategy = MorningMomentum.from_settings(w.settings)
-        self.runner = Runner(settings=w.settings, strategy=strategy, feed=self.feed, broker=self.broker, market_clock=self.mclock, risk=self.risk,
+        self.runner = Runner(settings=w.settings, strategy=strategy.from_settings(w.settings), feed=self.feed, broker=self.broker, market_clock=self.mclock, risk=self.risk,
                              state=self.state, lock=FakeLock(), notify=lambda text: None, state_path=w.tmp / "state.json", config=RunnerConfig(),
                              mode="paper@may", today_bars_loader=lambda day, sym: [("recorder", lambda: w.bars[day])],
                              history_loader=lambda today: load_live_history(w.dirs, today, 10, CAL, self.mclock.trading_contract))
@@ -108,9 +110,14 @@ class World:
 
     def put(self, day, where="history", **kw):
         symbols = {contracts.trading_contract(day, CAL, 1), contracts.trading_contract(CAL.next_trading_day(day), CAL, 1)}
-        self.bars[day] = session(day, contracts.trading_contract(day, CAL, 1), **kw)
+        self.keep(day, session(day, contracts.trading_contract(day, CAL, 1), **kw))
         for s in symbols:
             write_bars(session(day, s, **kw), self.dirs[0] / s if where == "history" else self.dirs[1], day, source="test")
+
+    def keep(self, day, bars):
+        """Nến của hợp đồng bot giao dịch hôm đó: vừa là thứ bot thấy, vừa là nến sở lưu lại."""
+        self.bars[day] = bars
+        write_bars(bars, self.dirs[0] / bars[0].symbol, day, source="test")
 
     def only_recorder(self, *cuts, day=DAY):
         """Phiên này chỉ còn nến recorder, thiếu các khoảng [từ, đến)."""
@@ -118,11 +125,25 @@ class World:
             f.unlink()
         write_bars([b for b in self.bars[day] if not any(a <= b.start.time() < z for a, z in cuts)], self.dirs[1], day, source="dnse")
 
+    def path(self, *points, day=DAY):
+        """Phiên đi thẳng qua các điểm (giờ, giá), kể cả nến khớp ATC 14:45 nếu có điểm ở đó."""
+        symbol, out = contracts.trading_contract(day, CAL, 1), []
+        for t in [*minutes(day, time(9), time(11, 30)), *minutes(day, time(13), time(14, 30)), datetime.combine(day, time(14, 45))]:
+            o, c = (round(float(np.interp(x.timestamp(), [datetime.combine(day, a).timestamp() for a, _ in points], [px for _, px in points])), 1)
+                    for x in (t, t + timedelta(minutes=1)))
+            out.append(Bar(symbol, t, o, round(max(o, c) + 0.3, 1), round(min(o, c) - 0.3, 1), c, 10, 60, True))
+        self.keep(day, out if points[-1][0] > time(14, 45) else out[:-1])
+
     def edit_log(self, change, day=DAY):
         """Sửa log đã ghi, từng sự kiện một; `change` trả None thì bỏ dòng đó."""
         f = self.logs / f"bot_{day}.jsonl"
         rows = [change(json.loads(x)) for x in f.read_text(encoding="utf-8").splitlines()]
         f.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows if x), encoding="utf-8")
+
+    def add_to_log(self, at, msg):
+        with open(self.logs / f"bot_{DAY}.jsonl", "a", encoding="utf-8") as h:
+            h.write(json.dumps({"ts": f"{DAY}T{at}.000+07:00", "level": "INFO", "logger": "live.runner", "event": "notify", "msg": f"runner: {msg}"},
+                               ensure_ascii=False) + "\n")
 
     def check(self, *args):
         return P.main([*(args or ("--from", str(DAY), "--to", str(DAY)))], settings=self.settings, now=datetime(2026, 12, 24, 16), calendar=CAL)
@@ -297,6 +318,197 @@ def test_an_entry_refused_by_risk_says_why(w, capsys):
     assert re.search("tín hiệu.*không có lệnh khớp", out) and "feed" in out.lower()
 
 
+EXPIRY = date(2026, 12, 17)
+
+
+def test_a_signal_that_risk_refuses_on_both_sides_agrees(w, capsys):
+    """Ngày đáo hạn chiến lược vẫn có tín hiệu, luật rủi ro chặn ở cả hai bên: bot làm đúng."""
+    w.put(EXPIRY, morning=10.0, after=5.0)
+    Bot(w, EXPIRY).play()
+    assert '"action": "ENTER_LONG"' in (w.logs / f"bot_{EXPIRY}.jsonl").read_text(encoding="utf-8")
+    assert w.check("--to", str(EXPIRY)) == 0 and re.search(r"17/12/2026 +KHỚP +không có lệnh", capsys.readouterr().out)
+
+
+def test_an_entry_that_the_rules_should_have_stopped_is_found(w, capsys):
+    """Bộ đếm hay giới hạn của bot hỏng thì tín hiệu hai bên vẫn y nhau, chỉ có lệnh là không."""
+    w.put(EXPIRY, morning=10.0, after=5.0)
+    Bot(w, EXPIRY, trade_on_expiry_day=True).play()
+    assert w.check("--to", str(EXPIRY)) == 1
+    out = capsys.readouterr().out
+    assert re.search(r"17/12/2026 +LỆCH +LONG 13:01", out) and re.search(r"bot vào LONG lúc 13:01:\d\d mà phát lại không vào", out)
+
+
+def test_an_order_sent_the_wrong_way_is_found(w, capsys):
+    ran(w)
+    w.edit_log(lambda x: x | {"side": {"BUY": "SELL", "SELL": "BUY"}[x["side"]]} if x.get("event") == "fill" else x)
+    assert w.check() == 1 and re.search("bot vào SHORT lúc 13:01:.*tín hiệu là LONG", capsys.readouterr().out)
+
+
+def test_an_entry_without_any_signal_is_found(w, capsys):
+    ran(w)
+    w.edit_log(lambda x: None if x.get("event") == "signal" and x["action"].startswith("ENTER") else x)
+    assert w.check() == 1 and re.search(r"bot vào LONG lúc 13:01:\d\d mà không có tín hiệu nào", capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("wrong", [{"symbol": "VN30F2702"}, {"qty": 3}])
+def test_the_wrong_contract_or_size_is_found(w, capsys, wrong):
+    """Quanh ngày roll giá hai hợp đồng có khi chỉ cách nhau vài phần mười điểm: so giá không đủ thấy."""
+    ran(w)
+    w.edit_log(lambda x: x | wrong if x.get("event") == "fill" else x)
+    assert w.check() == 1
+    qty, symbol = wrong.get("qty", 1), wrong.get("symbol", "VN30F2701")
+    assert f"bot vào {qty} hợp đồng {symbol}, phát lại vào 1 hợp đồng VN30F2701" in capsys.readouterr().out
+
+
+def test_an_entry_that_came_late_is_called_late(w, capsys):
+    """Tiến trình treo vài phút rồi mới vào: đừng nói là không có lệnh khớp."""
+    ran(w)
+    w.edit_log(lambda x: x | {"fill_ts": x["fill_ts"].replace("T13:01", "T13:06")} if x.get("event") == "fill" else x)
+    w.add_to_log("13:05:30", "⚠️ Tiến trình bị treo 270 giây")
+    assert w.check() == 1
+    out = capsys.readouterr().out
+    assert re.search(r"bot vào lúc 13:06:\d\d, phát lại vào lúc 13:01:\d\d\n +bot báo: .*treo 270 giây", out)
+    assert "không có lệnh khớp" not in out and "không vào" not in out
+
+
+def test_a_decision_made_one_bar_later_is_the_same_decision(w, capsys):
+    """Phút 13:00 bot không nhận được tick nào thì nó quyết ở nến 13:01, còn nến lưu lại thì có đủ cả hai."""
+    ran(w)
+    w.edit_log(lambda x: {k: v.replace("T13:01", "T13:02").replace("T13:00", "T13:01") if k in ("bar", "fill_ts") else v for k, v in x.items()}
+               if x.get("event") in ("signal", "fill") else x)
+    assert w.check() == 0 and re.search("KHỚP +LONG 13:02", capsys.readouterr().out)
+
+
+def test_two_entries_a_minute_apart_keep_their_own_signals(w, capsys):
+    """Vượt đỉnh biên độ, dính stop ngay phút sau, rồi vào ngược lại."""
+    w.path((time(9), 1706), (time(9, 7), 1710), (time(9, 15), 1705), (time(9, 23), 1709), (time(9, 25), 1711), (time(9, 26), 1704), (time(9, 40), 1701), (time(14, 30), 1700))
+    Bot(w, DAY, strategy=OpeningRangeBreakout, max_daily_loss_points=50).play()
+    w.settings = with_overrides(w.settings, {"risk.max_daily_loss_points": 50})
+    assert w.check() == 0
+    assert re.search(r"KHỚP +LONG 09:25:\d\d @\d+,\d → 09:25:\d\d .*SHORT 09:26:\d\d @", capsys.readouterr().out)
+
+
+def test_a_second_trade_without_its_own_signal_is_found(w, capsys):
+    """Lệnh đầu là SHORT đúng tín hiệu, lệnh sau là LONG không của ai."""
+    ran(w, -10.0, -5.0)
+    out = [x for x in map(json.loads, (w.logs / f"bot_{DAY}.jsonl").read_text(encoding="utf-8").splitlines()) if x.get("event") == "fill"]
+    with open(w.logs / f"bot_{DAY}.jsonl", "a", encoding="utf-8") as h:
+        for x, at in zip(out, ("14:22:01", "14:23:01")):
+            h.write(json.dumps(x | {"fill_ts": f"{DAY}T{at}", "client_order_id": at, "side": {"BUY": "SELL", "SELL": "BUY"}[x["side"]]}) + "\n")
+    assert w.check() == 1
+    out = capsys.readouterr().out
+    assert "bot vào LONG lúc 14:22:01 mà không có tín hiệu nào" in out and out.count("    - ") == 1
+
+
+def test_a_clock_a_few_seconds_behind_does_not_part_an_entry_from_its_signal(w, capsys):
+    """Đồng hồ máy chậm vài giây so với giờ của nến: lệnh khớp lúc 13:00:57 cho nến 13:00."""
+    ran(w)
+    w.edit_log(lambda x: x | {"fill_ts": f"{DAY}T13:00:57"} if x.get("event") == "fill" and "T13:01" in x["fill_ts"] else x)
+    assert w.check() == 0 and re.search("KHỚP +LONG 13:00:57", capsys.readouterr().out)
+
+
+def test_a_restart_while_holding_does_not_mix_two_runs(w, capsys):
+    """Broker giấy chạy lại từ con số 0: vị thế của lần chạy trước mất, lệnh của lần chạy sau không phải là lệnh đóng nó."""
+    w.path((time(9), 1700), (time(9, 7), 1710), (time(9, 15), 1701), (time(9, 24), 1710), (time(9, 25), 1710.7), (time(9, 26), 1710), (time(9, 40), 1710),
+           (time(10), 1690), (time(14, 30), 1689))                  # vượt biên độ đầu phiên đúng một nến lúc 9:24, gãy đáy biên độ gần 10:00
+    Bot(w, DAY, strategy=OpeningRangeBreakout).play(until=time(9, 30))
+    Bot(w, DAY, start=time(9, 32), strategy=OpeningRangeBreakout).play(after=time(9, 32))
+    assert w.check() == 1
+    out = capsys.readouterr().out
+    assert re.search(r"LỆCH .*SHORT 09:\d\d:\d\d @\d+,\d → \d\d", out) and re.search(r"LONG 09:\d\d:\d\d @\d+,\d → chưa đóng", out) and "(entry)" not in out
+    assert re.search(r"bot còn giữ vị thế LONG 09:\d\d:\d\d khi tắt", out) and "không có lệnh khớp" not in out
+    f = w.logs / f"bot_{DAY}.jsonl"                        # chạy thật thì vị thế còn trên broker: lệnh ngược chiều sau đó đúng là lệnh đóng nó
+    f.write_text(f.read_text(encoding="utf-8").replace("paper@", "live@"), encoding="utf-8")
+    assert w.check() == 1 and re.search(r"LONG 09:\d\d:\d\d @\d+,\d → 09:\d\d", capsys.readouterr().out)
+
+
+def test_bars_that_end_at_the_minute_everything_is_closed(w, capsys):
+    """Nến lưu dừng ở 14:25 là vừa đủ: bản phát lại vẫn đóng được vị thế, không để nó mở qua cuối phiên."""
+    w.path((time(9), 1700), (time(9, 7), 1710), (time(9, 15), 1701), (time(9, 24), 1709), (time(9, 40), 1714), (time(14, 30), 1715))
+    Bot(w, DAY, strategy=OpeningRangeBreakout).play()
+    assert w.check() == 0
+    w.only_recorder((time(14, 26), time(15)))
+    assert w.check() == 0 and re.search(r"KHỚP +LONG 09:\d\d:\d\d @\d+,\d → 14:25:\d\d .*bot đóng hết", capsys.readouterr().out)
+
+
+def test_the_closing_auction_is_not_shown_to_the_replay(w, capsys):
+    """Bot tự tắt lúc 14:45:00, trước giá ATC. Nến 14:45 có trong nến lưu, nhưng bot không bao giờ thấy nó."""
+    w.path((time(9), 1700), (time(14, 44), 1700), (time(14, 46), 1720))
+    Bot(w, DAY, strategy=OpeningRangeBreakout).play()
+    assert w.check() == 0 and re.search("KHỚP +không có lệnh", capsys.readouterr().out)
+
+
+def test_the_reason_closest_to_the_exit_is_quoted(w, capsys):
+    """Lúc giữ lệnh có nhiều cảnh báo nhỏ: phải hiện lý do bị đóng, không phải bốn chuyện vặt đầu tiên."""
+    w.put(DAY, morning=10.0, after=5.0)
+    bot = Bot(w, DAY)
+
+    def day(at):
+        if at.second == 0 and at.minute % 10 == 0 and time(13, 5) < at.time() < time(14):
+            log_event(logging.getLogger("x"), "exec_note", level=logging.WARNING, detail=f"feed im {at:%M} giây")
+        if at.time() > time(14, 5) and bot.state.kill_reason is None:
+            bot.risk.kill(bot.state, "broker dnse mất kết nối 13 s")
+    bot.play(each=day)
+    assert w.check() == 1
+    out = capsys.readouterr().out
+    assert "feed im 50 giây" in out and "mất kết nối 13 s" in out and "feed im 10 giây" not in out
+
+
+def test_trying_another_strategy_after_the_close_changes_nothing(w, capsys):
+    ran(w)
+    w.add_to_log("15:05:01", f"🤖 Runner paper@may khởi động {DAY} 15:05:00 · chiến lược OpeningRangeBreakout")
+    assert w.check() == 0 and "KHỚP  " in capsys.readouterr().out
+
+
+def test_every_start_is_listed_not_blamed(w, capsys):
+    """Bot mất dữ liệu đầu phiên nên không có tín hiệu lúc 13:01, chiều mới bị tắt rồi mở lại vì việc khác. Log không biết lúc 13:01 bot còn chạy hay không,
+    nên chỉ kể các lần khởi động, không kết luận."""
+    w.put(DAY, morning=10.0, after=5.0)
+    bot = Bot(w, DAY)
+    bot.play(after=time(9, 6), each=lambda at: (w.tmp / "KILL").touch() if at.time() > time(13, 40) else None)
+    (w.tmp / "KILL").unlink()
+    (w.tmp / "state.json").unlink(missing_ok=True)
+    Bot(w, DAY, start=time(13, 42)).play(after=time(13, 42))
+    assert w.check() == 1
+    out = capsys.readouterr().out
+    assert re.search("phát lại có tín hiệu LONG ở nến 13:00 mà bot không có\n +bot khởi động lúc 08:40:00, 13:42:00\n", out)
+
+
+def test_one_unreadable_file_does_not_hide_the_other_sessions(w, capsys):
+    before = CAL.previous_trading_day(DAY)
+    w.put(before, morning=1.0, after=5.0)
+    Bot(w, before).play()
+    ran(w)
+    (w.dirs[1]).mkdir(parents=True, exist_ok=True)
+    (w.dirs[1] / f"{DAY}.parquet").write_bytes(b"\0" * 4000)
+    assert w.check("--from", str(before), "--to", str(DAY)) == 0
+    out = capsys.readouterr().out
+    assert re.search(f"{before:%d/%m/%Y} +KHỚP", out) and re.search(rf"21/12/2026 +KHÔNG SO ĐƯỢC.*{DAY}\.parquet", out) and "1 không so được" in out
+
+
+def test_a_setting_that_is_gone_does_not_hide_the_other_sessions(w, capsys):
+    ran(w)
+    cfg = {k: v for k, v in w.settings._data["strategy"].items() if k != "morning_momentum"}
+    w.settings = Settings({**w.settings._data, "strategy": cfg})
+    assert w.check() == 0 and re.search("KHÔNG SO ĐƯỢC.*morning_momentum", capsys.readouterr().out)
+
+
+def test_a_position_left_open_is_said_even_without_bars(w, capsys):
+    """Laptop tắt lúc 13:30 thì recorder cũng tắt. Thiếu nến không che được việc bot tắt khi đang giữ vị thế."""
+    w.put(DAY, morning=10.0, after=5.0)
+    Bot(w, DAY).play(until=time(13, 30))
+    w.only_recorder((time(13, 30), time(15)))
+    assert w.check() == 1
+    out = capsys.readouterr().out
+    assert re.search("LỆCH +LONG 13:01.*chưa đóng", out) and "bot còn giữ vị thế" in out and "thiếu nến 13:30–14:29" in out
+
+
+def test_what_the_bot_did_is_shown_when_it_cannot_be_compared(w, capsys):
+    ran(w)
+    w.only_recorder((time(10), time(10, 30)))
+    assert w.check() == 0 and re.search("KHÔNG SO ĐƯỢC +thiếu nến 10:00–10:29.*LONG 13:01:.*→ 14:20", capsys.readouterr().out)
+
+
 def test_a_signal_built_on_other_bars_is_found(w, capsys):
     """Nến bot thấy lúc đó khác nến lưu lại: ADR lịch sử khác thì stop cũng khác."""
     ran(w)
@@ -355,16 +567,16 @@ def test_each_session_uses_the_strategy_the_bot_ran_that_day(w, capsys):
 
 
 def test_a_day_without_a_run_uses_the_run_before_it(w, capsys):
-    """Đổi chiến lược giữa chừng: phiên bot không chạy tính theo chiến lược đang dùng lúc đó. Trước lần chạy đầu tiên thì theo lần đầu tiên."""
+    """Đổi chiến lược giữa chừng: phiên bot không chạy tính theo chiến lược đang dùng lúc đó."""
     first, gap, second = date(2026, 12, 16), date(2026, 12, 17), date(2026, 12, 18)
-    for day in (date(2026, 12, 15), first, gap, second, DAY):
+    for day in (first, gap, second, DAY):
         w.put(day, morning=1.0, after=5.0)
     for day in (first, second):
         Bot(w, day).play(until=time(9, 5))
     renamed(w, "Chiến lược sau", second)
-    w.check("--from", "2026-12-15", "--to", str(DAY))
+    w.check("--to", str(DAY))
     words = dict(re.findall(r"^(\d\d)/12/2026 +(KHỚP|KHÔNG SO ĐƯỢC)", capsys.readouterr().out, re.M))
-    assert words == {"15": "KHỚP", "16": "KHỚP", "17": "KHỚP", "18": "KHÔNG SO ĐƯỢC", "21": "KHÔNG SO ĐƯỢC"}
+    assert words == {"16": "KHỚP", "17": "KHỚP", "18": "KHÔNG SO ĐƯỢC", "21": "KHÔNG SO ĐƯỢC"}
 
 
 def test_what_cannot_be_compared_is_said_not_guessed(w, capsys):
@@ -403,13 +615,12 @@ def test_the_recorder_bars_of_the_day_come_first(w, capsys):
 
 @pytest.mark.parametrize("args,now,listed", [((), datetime(2026, 12, 21, 14, 44), ["18"]), ((), datetime(2026, 12, 21, 14, 45), ["18", "21"]),
                                              (("--to", "2026-12-25"), datetime(2026, 12, 21, 10), ["18"]), (("--to", "2026-12-18"), datetime(2026, 12, 24, 16), ["18"]),
-                                             (("--from", "2026-12-21"), datetime(2026, 12, 21, 16), ["21"]), (("--from", "2026-12-17"), datetime(2026, 12, 21, 16), ["17", "18", "21"])])
+                                             (("--from", "2026-12-21"), datetime(2026, 12, 21, 16), ["21"]), (("--from", "2026-01-05"), datetime(2026, 12, 21, 16), ["18", "21"])])
 def test_which_sessions_are_compared(w, capsys, args, now, listed):
-    """Từ phiên đầu tiên có log tới phiên gần nhất đã xong, không có thứ Bảy, Chủ nhật."""
+    """Từ phiên đầu tiên có log tới phiên gần nhất đã xong, không có thứ Bảy, Chủ nhật. Trước đó không có gì để so, mà lại có quãng ngày để dành."""
     for day in (date(2026, 12, 18), DAY):
         w.put(day, morning=1.0, after=5.0)
         Bot(w, day).play(until=time(9, 5))
-    w.put(date(2026, 12, 17), morning=1.0, after=5.0)
     assert P.main([*args], settings=w.settings, now=now, calendar=CAL) == 0
     out = capsys.readouterr().out
     assert re.findall(r"^(\d\d)/12/2026", out, re.M) == listed and f"{len(listed)} phiên: {len(listed)} khớp" in out
@@ -437,7 +648,7 @@ def test_output_survives_a_windows_pipe():
 
 def test_a_broken_line_in_the_log_is_ignored(w, capsys):
     ran(w)
-    with open(w.logs / f"bot_{DAY}.jsonl", "a", encoding="utf-8") as h:
-        h.write('{"event": "fill", "symbol"\n')
+    with open(w.logs / f"bot_{DAY}.jsonl", "ab") as h:
+        h.write('{"event": "fill", "symbol"\n{"event": "notify", "msg": "đ'.encode("utf-8")[:-1] + b"\n")      # mất điện giữa một chữ có dấu
     log_event(logging.getLogger("x"), "fill")
     assert w.check() == 0

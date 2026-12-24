@@ -46,12 +46,16 @@ def _yard(place: lock.Place, month: str) -> str:
     return f"Sân tập: trong tháng {words(registry.yard_totals(place.root, month, away))}; từ đầu tới nay {words(registry.yard_totals(place.root, '', away))}."
 
 
-def _cost(settings: Settings) -> str:
+def _cost(settings: Settings) -> tuple[str, bool]:
+    """(dòng về chi phí, có ô nào điền sai không)."""
+    stopped = "nên sân tập và phòng thi chưa chạy được"
     try:
         room.exam_settings(settings)
-        return f"Chi phí khớp: {COST[settings.require('exam.fill_cost')]}."
-    except (MissingSetting, ValueError):
-        return "Chi phí khớp: chưa có kết quả kiểm toán lần 2, nên sân tập và phòng thi chưa chạy được."
+    except MissingSetting:
+        return f"Chi phí khớp: chưa có kết quả kiểm toán lần 2, {stopped}.", False
+    except ValueError as e:
+        return f"Chi phí khớp: config/settings.yaml điền sai, {stopped}: {e}.", True
+    return f"Chi phí khớp: {COST[settings.require('exam.fill_cost')]}.", False
 
 
 def message(place: lock.Place, settings: Settings, month: str, now: datetime) -> tuple[str, bool]:
@@ -60,8 +64,8 @@ def message(place: lock.Place, settings: Settings, month: str, now: datetime) ->
     ideas, trouble = overview(place, now)                          # tải luôn mọi nhánh trên GitHub về
     if n := _behind(place.root):
         raise registry.NotAllowed(f"bản ở máy này cũ hơn GitHub {n} commit, nên số đếm sẽ sai: chạy git pull --rebase rồi gõ lại")
-    lines = [f"🧪 Tìm chiến lược, tháng {month[5:]}/{month[:4]}", _yard(place, month), *ideas, _cost(settings)]
-    return "\n".join(lines), trouble
+    cost, wrong = _cost(settings)
+    return "\n".join([f"🧪 Tìm chiến lược, tháng {month[5:]}/{month[:4]}", _yard(place, month), *ideas, cost]), trouble or wrong
 
 
 def main(argv: Optional[Sequence[str]] = None, *, place: Optional[lock.Place] = None, now: Optional[datetime] = None,

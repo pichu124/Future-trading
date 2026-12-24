@@ -57,11 +57,24 @@ def _text(place: lock.Place, *args: str) -> str:
 
 def branches(place: lock.Place) -> dict[str, str]:
     """{nhánh đang có trên GitHub: ref vừa tải về}. `--prune`: máy này còn nhớ nhánh đã xoá thì nhánh mới trùng một phần tên không tải về được.
-    Bản chép cụt (phiên cloud chỉ tải vài chục commit) thì tải nốt lịch sử: bản đầu tiên của sổ và của file nến nằm ở đó."""
+    Bản chép cụt (phiên cloud chỉ tải vài chục commit) thì tải nốt lịch sử: bản đầu tiên của sổ và của file nến nằm ở đó.
+
+    Nhánh lưu nến mất thì dừng, trước khi `--prune` xoá nốt bản tải lần trước ở máy này: coi như chưa có sổ nào thì ý đang chạy thử bị quên, và số của nó
+    lại đăng ký được."""
+    names = [ln.split("\trefs/heads/", 1)[1] for ln in _text(place, "ls-remote", "--heads", place.remote).splitlines()]
+    if registry.ARCHIVE not in names:
+        raise lock.Tampered(_archive_is_gone(place))
     whole = ["--unshallow"] * (_text(place, "rev-parse", "--is-shallow-repository") == "true")
     lock.must(place, "fetch", "-q", "--prune", "--no-tags", *whole, place.remote, f"+refs/heads/*:refs/remotes/{place.remote}/*", timeout=600)
-    names = [ln.split("\trefs/heads/", 1)[1] for ln in _text(place, "ls-remote", "--heads", place.remote).splitlines()]
     return {n: f"refs/remotes/{place.remote}/{n}" for n in names}
+
+
+def _archive_is_gone(place: lock.Place) -> str:
+    ref = f"refs/remotes/{place.remote}/{registry.ARCHIVE}"
+    rc, at, _ = lock.git(place.root, "log", "-1", "--format=%cd", "--date=format:%d/%m/%Y %H:%M", ref)
+    back = (f"Máy này còn bản tải về, commit cuối lúc {at.decode().strip()}; không máy nào có bản mới hơn thì đẩy lại bằng git push {place.remote} "
+            f"{ref}:refs/heads/{registry.ARCHIVE}") if rc == 0 else "Tìm bản mới nhất ở các máy khác (thư mục ssi-archive) rồi đẩy lại từ đó"
+    return (f"GitHub không còn nhánh {registry.ARCHIVE}, nơi giữ nến SSI và mọi sổ chạy thử: có ai đã xoá nó. Báo người dùng, đừng tạo nhánh mới. {back}")
 
 
 def registered(place: lock.Place, there: Mapping[str, str]) -> set[str]:
@@ -133,8 +146,8 @@ def preflight(place: lock.Place, idea: str, store: Path, today: date) -> tuple[s
     if x["min_per_day"] != room.min_per_day(load_settings(root / "config" / "settings.yaml")):
         bad.append("số lệnh/phiên tối thiểu trong hồ sơ khác luật")
     want, locks, words, books = registry.bars_manifest(root), lock.locked(place), lock.results(place), ledger.books(place, there)
-    if idea in books:
-        bad.append(f"số {idea} đã có sổ chạy thử trên phiên mới: ý khác thì đăng ký bằng số chưa dùng")
+    if why := ledger.used(books, idea):
+        bad.append(why)
     bad += [f"bản kê nến: {p}" for p in bars.too_short(want, RULES, TradingCalendar.default())]
     if gone := bars.absent(store, want):
         bad.append(f"kho nến {store} thiếu {len(gone)} file: {', '.join(gone[:5])}")

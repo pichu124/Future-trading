@@ -1,21 +1,23 @@
 """Sổ chạy thử trên phiên mới, mỗi ý một file `forward/<mã>.jsonl` trên nhánh lưu nến của GitHub. Hướng dẫn: docs/chay_thu.md.
 
 Nhánh đó chỉ có dữ liệu, không gộp vào đâu và không ai xoá, nên sổ không mất theo nhánh code, và đứng ở nhánh nào cũng đọc được đúng một cuốn. Máy tự ghi:
-mỗi lần một commit thường ở đầu nhánh, không ép, không đụng tới cây làm việc. Sổ chỉ dài thêm. Bản nào lên GitHub trước là bản đúng, bản sau phải nối dài nó.
+mỗi lần một commit thường ở đầu nhánh, không ép, không đụng tới cây làm việc. Sổ chỉ dài thêm: bản nào lên GitHub trước là bản đúng, bản sau phải nối dài nó.
+Chỉ bản nằm trong commit của máy (`_said`) mới là sổ; dòng ai đó thêm bằng tay, hay sổ chép sang số khác, thì không.
 
-Đổi dạng các dòng thì những sổ đang chạy đọc không được nữa: thêm mục mới thì được, đừng đổi tên hay bỏ mục cũ.
+Đổi dạng các dòng, hay câu đầu của lời commit, thì những sổ đang chạy đọc không được nữa: thêm mục mới thì được, đừng đổi tên hay bỏ mục cũ.
 """
 from __future__ import annotations
 
 import json
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from itertools import zip_longest
 from typing import Mapping, Optional, Sequence
 
 from backtest.exam import lock
 from backtest.exam.registry import ARCHIVE, FORWARD, NotAllowed
+from core.calendar import TradingCalendar
 
 BEFORE, PLAYED, SHORT, GONE = "nạp trước", "đã chơi", "chưa đủ lịch sử", "thiếu dữ liệu"
 YES, NOT_YET, NO, BROKE = "XÁC NHẬN", "CHƯA", "KHÔNG XÁC NHẬN", "CODE HỎNG"
@@ -59,38 +61,42 @@ def parse(data: bytes) -> Optional[Rows]:
 
 # ------------------------------------------------------------------- đọc ----
 
+def _said(idea: str) -> str:
+    """Lời commit của máy bắt đầu thế này. Không nhận bằng tên người ghi: biến môi trường của git đè lên được."""
+    return f"Sổ chạy thử ý {idea}: "
+
+
 def books(place: lock.Place, there: Mapping[str, str]) -> dict[str, Book]:
-    """{mã ý: sổ} theo mọi bản từng có trên nhánh lưu nến, kể cả sổ đã bị xoá khỏi nhánh. `there`: `run.branches`."""
-    if ARCHIVE not in there:
-        return {}
-    tip, at = lock.must(place, "log", "-1", "--format=%H %cI", there[ARCHIVE]).decode().split()
+    """{mã ý: sổ} theo mọi bản máy từng ghi lên nhánh lưu nến, kể cả sổ đã bị xoá khỏi nhánh. `there`: `run.branches`."""
+    tip = lock.must(place, "rev-parse", there[ARCHIVE]).decode().strip()
     now = {file: sha for file, (_, _, sha) in _entries(place, tip, FORWARD).items()}
-    past = lock.history(place, [tip], FORWARD) + [(tip, at, file, sha) for file, sha in now.items()]      # bản chỉ có trong một lần gộp nhánh
-    past = [x for x in past if x[3].strip("0")]
-    data, out = dict(zip((x[3] for x in past), lock.blobs(place, [x[3] for x in past]))), {}
-    for idea in sorted({x[2].removeprefix(f"{FORWARD}/").removesuffix(".jsonl") for x in past}):
+    past = [x for x in lock.history(place, [tip], FORWARD) if x[4].strip("0")]
+    shas, out = [*{*now.values(), *(x[4] for x in past)}], {}
+    data = dict(zip(shas, lock.blobs(place, shas)))
+    for idea in sorted({file.removeprefix(f"{FORWARD}/").removesuffix(".jsonl") for file in (*now, *(x[3] for x in past))}):
         if lock.valid_id(idea):
-            mine = [(commit, at, parse(data[sha])) for commit, at, file, sha in past if file == name(idea)]
+            mine = [(commit, at, parse(data[sha])) for commit, at, said, file, sha in past if file == name(idea) and said.startswith(_said(idea))]
             if book := _book(idea, mine, data[now[name(idea)]] if name(idea) in now else None):
                 out[idea] = book
     return out
 
 
 def _book(idea: str, past: Sequence[tuple[str, str, Optional[Rows]]], now: Optional[bytes]) -> Optional[Book]:
+    """`past`: các lần máy ghi, cũ trước mới sau. `now`: file đang nằm trên nhánh."""
     best: Rows = []
     began = commit = ""
     for c, at, rows in past:
         if rows and rows[:len(best)] == best:
             began, commit, best = began or at, c, rows
     mine = parse(now) if now is not None else None
-    if not best:                                                   # chưa bao giờ có dòng đầu: chỉ là một file lạ
-        return None if now is None else Book([], trouble=f"{name(idea)} trên nhánh {ARCHIVE} không đọc được, và chưa từng có bản nào đọc được: xoá file "
-                                             "đó khỏi nhánh, commit rồi push")
+    if not best:                                                   # máy chưa ghi gì cho ý này; nhánh bị gom lại thì lời commit của máy cũng mất
+        return None if now is None else Book([], trouble=f"{name(idea)} trên nhánh {ARCHIVE} không phải do máy ghi, hoặc nhánh đó đã bị viết lại lịch sử. "
+                                             "Báo người dùng. Chỉ khi chắc đó là file ai đặt nhầm vào thì mới xoá nó khỏi nhánh, commit rồi push")
     if mine == best:
         return Book(best, began)
     what = "đã bị xoá" if now is None else "không đọc được" if mine is None else \
-        f"khác bản đã lên đó trước, từ {where(next(a or b for a, b in zip_longest(best, mine) if a != b))}"
-    return Book(best, began, f"{name(idea)} trên nhánh {ARCHIVE} {what}. Bản lên GitHub trước là bản đúng. Trả nó lại: trong thư mục của nhánh đó gõ git pull, "
+        f"khác bản máy đã ghi, từ {where(next(a or b for a, b in zip_longest(best, mine) if a != b))}"
+    return Book(best, began, f"{name(idea)} trên nhánh {ARCHIVE} {what}. Bản máy đã ghi là bản đúng. Trả nó lại: trong thư mục của nhánh đó gõ git pull, "
                              f"git checkout {commit[:12]} -- {name(idea)}, rồi commit và push")
 
 
@@ -111,7 +117,16 @@ def status(rows: Sequence[Mapping]) -> str:
     if x["word"]:
         return f"{out}; {x['word']}, đã đóng sổ"
     (look, left), *more = x["left"].items()
-    return f"{out}; còn {left} phiên tới lần nhìn sau {look} phiên" + "".join(f", {n} tới lần sau {k}" for k, n in more)
+    out += f"; còn {left} phiên tới lần nhìn sau {look} phiên" + "".join(f", {n} tới lần sau {k}" for k, n in more)
+    return out + (f"; sổ ghi tới phiên {vn(x['last'])}" if x["last"] else "")
+
+
+def stuck(rows: Sequence[Mapping], today: date, cal: TradingCalendar) -> str:
+    """Phiên đầu tiên đáng lẽ đã ghi mà chưa ghi, bằng lời; "" = không chậm. Sổ ghi mỗi thứ Bảy, nên chỉ đòi các phiên trước thứ Bảy gần nhất đã qua."""
+    x, saturday = progress(rows), today - timedelta(days=(today.weekday() - 5) % 7 or 7)
+    seen = date.fromisoformat(x["last"]) if x["last"] else date.fromisoformat(x["start"]) - timedelta(days=1)
+    due = cal.next_trading_day(seen)
+    return f"chạy thử đang kẹt, chưa ghi phiên {vn(due)}" if due < saturday and not x["word"] else ""
 
 
 def taken(all_books: Mapping[str, Book]) -> tuple[dict[str, dict], dict[str, str]]:
@@ -122,21 +137,39 @@ def taken(all_books: Mapping[str, Book]) -> tuple[dict[str, dict], dict[str, str
             {i: word or "đang chạy thử" for i, (_, word) in mine.items() if word != BROKE})
 
 
+def used(all_books: Mapping[str, Book], idea: str) -> str:
+    """Vì sao không đăng ký, duyệt hay thi được bằng số này; "" = chưa có sổ nào mang số đó."""
+    if not (book := all_books.get(idea)):
+        return ""
+    return f"số {idea} đã có sổ chạy thử trên phiên mới, không đăng ký, duyệt hay thi lại được: dùng số chưa dùng" if book.rows else book.trouble
+
+
 # ------------------------------------------------------------------- ghi ----
 
-def append(place: lock.Place, idea: str, was: Rows, new: Rows, keep: str) -> None:
+def snapshot(place: lock.Place, idea: str, commit: str) -> str:
+    """Bản chép của `commit` không có commit cha: vẫn đúng code đó, nhưng nhánh lưu nến giữ nó thì không thành chung gốc với nhánh code. Chung gốc là gộp
+    được, mà nhánh lưu nến không có file code nào, nên gộp là mất hết code."""
+    return _commit(place, f"{commit}^{{tree}}", f"Code đã đóng băng của ý {idea}, chép từ commit {commit}")
+
+
+def append(place: lock.Place, idea: str, was: Rows, new: Rows, keep: str = "") -> None:
     """Nối `new` vào sổ trên GitHub. Phép thử duy nhất là nhánh trên GitHub đang có gì, không phải lời báo của `git push`. `was`: cuốn sổ mà `new` được tính ra
     từ đó; nơi khác vừa ghi điều khác thì bỏ, không ghi đè.
 
-    `keep`: commit chứa code đã đóng băng, được nối vào nhánh này cùng với dòng đầu. Nhờ vậy nhánh code có bị gộp kiểu squash rồi xoá thì commit đó vẫn còn
-    trên GitHub."""
-    new, said = json.loads(json.dumps(new)), ""
+    `keep`: `snapshot` của code đã đóng băng, được nối vào nhánh này cùng với dòng đầu. Ý không phải thi thì không có tag nào giữ code đó: nhánh code bị gộp
+    kiểu squash rồi xoá là commit ấy mất khỏi GitHub."""
+    new, said, known = json.loads(json.dumps(new)), "", True       # `known`: đã nhìn GitHub sau lần đẩy gần nhất
     for i in range(place.tries + 1):
         if i > 1:
             place.wait(2.0 ** (i - 1))
         ref = f"refs/remotes/{place.remote}/{ARCHIVE}"
-        lock.must(place, "fetch", "-q", "--no-tags", place.remote, f"+refs/heads/{ARCHIVE}:{ref}", timeout=600)
-        tip = lock.must(place, "rev-parse", ref).decode().strip()
+        rc, _, err = lock.git(place.root, "fetch", "-q", "--no-tags", place.remote, f"+refs/heads/{ARCHIVE}:{ref}", timeout=600)
+        if rc != 0:
+            said = err
+            if lock.HOPELESS.search(said):
+                break
+            continue
+        known, tip = True, lock.must(place, "rev-parse", ref).decode().strip()
         there = _entries(place, tip, FORWARD).get(name(idea))
         data = lock.blobs(place, [there[2]])[0] if there else b""
         now = parse(data) if there else []
@@ -148,14 +181,14 @@ def append(place: lock.Place, idea: str, was: Rows, new: Rows, keep: str) -> Non
             break
         lines = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in new).encode("utf-8")
         what = f"thêm tới phiên {new[-1].get('day') or new[-1]['closed']}" if was else f"đếm từ phiên {new[0]['start']}"
-        if not was:                                                # commit riêng, không đổi file nào: `git log` không kể thay đổi nằm trong commit gộp
+        if keep:                                                   # commit riêng, không đổi file nào: `git log` không kể thay đổi nằm trong commit gộp
             tip = _commit(place, f"{tip}^{{tree}}", f"Giữ lại code đã đóng băng của ý {idea}", tip, keep)
         tree = _with(place, tip, idea, data + b"\n" * (data[-1:] not in (b"", b"\n")) + lines)
-        commit = _commit(place, tree, f"Sổ chạy thử ý {idea}: {what}", tip)
+        commit = _commit(place, tree, _said(idea) + what, tip)
         rc, _, err = lock.git(place.root, "push", "--porcelain", "--no-verify", "--no-signed", "--no-follow-tags", place.remote,
                               f"{commit}:refs/heads/{ARCHIVE}")
-        said = "" if rc == 0 else err
-    raise lock.Unsure(f"chưa ghi được {name(idea)} lên nhánh {ARCHIVE}: {said}. Chưa mất gì; gõ lại đúng lệnh này")
+        said, known = "" if rc == 0 else err, False
+    raise lock.Unsure(f"{'chưa ghi được' if known else 'chưa biết đã ghi được chưa'}: {name(idea)} trên nhánh {ARCHIVE}: {said}. Chưa mất gì; gõ lại đúng lệnh này")
 
 
 def _entries(place: lock.Place, tree: str, *under: str) -> dict[str, tuple[str, str, str]]:
@@ -177,5 +210,5 @@ def _with(place: lock.Place, tip: str, idea: str, data: bytes) -> str:
 
 def _commit(place: lock.Place, tree: str, message: str, *parents: str) -> str:
     """Không cần tên người dùng git trên máy."""
-    return lock.must(place, "-c", "user.name=phong-thi", "-c", "user.email=phong-thi@localhost", "commit-tree", tree,
+    return lock.must(place, "-c", "user.name=phong-thi", "-c", "user.email=phong-thi@localhost", "-c", "i18n.commitEncoding=UTF-8", "commit-tree", tree,
                      *(a for p in parents for a in ("-p", p)), data=message.encode("utf-8")).decode().strip()

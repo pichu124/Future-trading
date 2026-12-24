@@ -170,7 +170,8 @@ rồi in một chữ. Chấm xong sớm máy vẫn đợi đủ khung giờ nó 
 
 **Sau khi có chữ.**
 - **ĐẠT** chưa phải là được bỏ tiền thật. Bạn mở báo cáo xem một mình và chỉ nói với AI đúng một câu "ý 001 ĐẠT". Tiếp theo là chạy thử trên phiên mới
-  (`docs/chay_thu.md`, phiên AI lo mỗi thứ Bảy), rồi paper, rồi bạn quyết định.
+  (`docs/chay_thu.md`, phiên AI lo mỗi thứ Bảy), rồi paper, rồi bạn quyết định. Ngay hôm đó nên gõ `python -m backtest.exam forward` để máy bắt đầu đếm phiên: đợi
+  tới thứ Bảy là mất các phiên trong tuần.
 - **KHÔNG** thì bỏ ý đó. Không hỏi vì sao trượt, không sửa rồi thi lại.
 
 Xem trạng thái mọi ý và kiểm khoá còn nguyên:
@@ -242,6 +243,7 @@ Tắt máy, mất điện hay Ctrl+C lúc nào cũng được: gõ lại đúng 
 | `đã khoá cho một hồ sơ KHÁC` | số này đã khoá cho bản mà lời báo nêu tên | bản đó chưa có chữ thì gõ lệnh `git checkout …` nó nêu rồi gõ lại lệnh thi để chấm nốt. Bản ở đây muốn thi thì đăng ký bằng số chưa dùng |
 | `Đây không phải chữ KHÔNG` | máy chấm hỏng, hoặc tiến trình của ý lúc chết lúc không | gõ lại một lần; vẫn vậy thì dán dòng đó vào phiên AI (không có giá nào trong đó) |
 | `đã bị xoá` / `đã bị ghi đè` | có người đụng vào khoá | dừng, đừng thi thêm ý nào, báo trong phiên AI |
+| `GitHub không còn nhánh claude/ssi-bar-archive` | có người đã xoá nhánh giữ nến SSI và sổ của các ý đang chạy thử | dừng, đừng tạo nhánh mới, dán nguyên lời báo vào phiên AI |
 
 Máy chấm hỏng mà phải sửa code thì AI hỏi bạn trước. Sửa xong, ý đó đăng ký lại bằng **số mới** và mất thêm một lượt; số cũ nằm lại là "đã khoá, chưa có kết quả".
 

@@ -53,9 +53,14 @@ def git(root, *args, ok=True):
     return r.stdout.strip()
 
 
-def commit(root):
+def commit(root, subject="x"):
     git(root, "add", "-A")
-    git(root, "commit", "-qm", "x", "--allow-empty")
+    git(root, "commit", "-qm", subject, "--allow-empty")
+
+
+def with_archive(root, github):
+    """Nhánh lưu nến, một commit không dính gì tới code: GitHub thật có nó từ 16/11/2026, và thiếu nó là có người đã xoá."""
+    git(root, "push", "-q", github, f"{git(root, 'commit-tree', '-m', 'kho nến', 'HEAD:config')}:refs/heads/{registry.ARCHIVE}")
 
 
 def unsettle(root, line, value="null"):
@@ -96,6 +101,7 @@ def built(tmp_path_factory):
     git(root, "gc", "-q")                                          # vài file thay cho vài trăm object lẻ: Windows chép chậm
     git(tmp, "init", "-q", "--template=", "--bare", "-b", "main", tmp / "github.git")
     git(root, "push", "-q", tmp / "github.git", "main")
+    with_archive(root, tmp / "github.git")
     return tmp
 
 
@@ -952,7 +958,7 @@ class TestCommandLine:
         """Ý thi xong ở nhánh khác: quỹ đếm trong log.md của nhánh này thiếu mất nó."""
         lock.acquire(w.place, "001", git(w.place.root, "rev-parse", "HEAD"), w.note("001"))
         assert self.go(w, "list") == 0
-        assert "chưa kể" not in capfd.readouterr().out
+        assert re.search("^001  .*: đã khoá, chưa có kết quả$", out := capfd.readouterr().out, re.M) and "chưa kể" not in out
         git(w.place.root, "reset", "-q", "--hard", git(w.place.root, "rev-list", "--reverse", "HEAD").split()[0])
         assert self.go(w, "list") == 0
         assert re.search(r"0/24 lượt.*chưa kể ý 001", capfd.readouterr().out)
@@ -1004,7 +1010,8 @@ class TestCommandLine:
         assert "VN30F1M/2025-06" in err and "bars check" in err and (w.place.root / registry.MANIFEST).read_bytes() == before
 
     @pytest.mark.parametrize("spoil,why", [(lambda root: (root / "strategy/y_001.py").write_text("x = 1\n", encoding="utf-8"), "chưa commit"),
-                                           (lambda root: ((root / registry.MANIFEST).unlink(), commit(root)), "bản kê"),
+                                           (lambda root: ((root / registry.MANIFEST).unlink(), commit(root)),
+                                            r"chưa có bản kê nến .*người dùng lập.*bars manifest.*docs/phong_thi\.md, bước 4.*AI không tự làm"),
                                            (lambda root: unsettle(root, "fill_cost: measured"), "exam.fill_cost"),
                                            (lambda root: unsettle(root, "stop_fill: 0.25"), "exam.stop_fill"),
                                            (lambda root: unsettle(root, "stop_fill: 0.25", "0,25"), "exam.stop_fill .*dấu chấm.*'0,25'"),
@@ -1101,7 +1108,8 @@ class TestCommandLine:
         commit(w.place.root)
         capfd.readouterr()
         assert register(YARD) == 0
-        assert re.search(r"số 006 trên GitHub đang là “Ý của máy hai” .*, đã duyệt.*nhanh-cu.*số chưa dùng", capfd.readouterr().out)
+        said = capfd.readouterr().out                                                  # dùng lại đúng số là cách không mất thêm lượt (docs/phong_thi.md, bước 5)
+        assert re.search(r"số 006 trên GitHub đang là “Ý của máy hai” .*, đã duyệt.*nhanh-cu.*sẽ thay nó\. Muốn giữ cả hai thì .*Ctrl\+C .*số chưa dùng", said)
         w.push()
         with pytest.raises(registry.NotAllowed, match="git switch main"):
             R.preflight(fast, "006", w.store, TODAY)

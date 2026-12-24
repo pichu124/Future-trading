@@ -186,7 +186,7 @@ Register-ScheduledTask -TaskName "VN30F Morning OI" -Action $act -Trigger $trg -
   ```
 
 ## So paper với bản phát lại (thêm 24/12/2026)
-Kiểm xem bot có làm đúng như chiến lược nói không. Lệnh đọc log của từng phiên, cho chính chiến lược đó chạy lại trên nến đã lưu, rồi so **tín hiệu vào, giờ và giá khớp**.
+Kiểm xem bot có làm đúng như chiến lược nói không. Lệnh đọc log của từng phiên, cho chính chiến lược đó chạy lại trên nến đã lưu, rồi so **tín hiệu vào, hợp đồng, số lượng, giờ và giá khớp**.
 Chạy trên máy chạy bot, sau khi task "VN30F Download History" (15:30) tải xong nến hôm đó:
 ```bat
 .venv\Scripts\python.exe scripts\paper_check.py
@@ -196,9 +196,9 @@ Mỗi phiên một dòng:
 
 | Chữ | Nghĩa |
 |---|---|
-| `KHỚP` | hai bên như nhau, kể cả khi cả hai đều không vào lệnh |
-| `LỆCH` | có chỗ khác; các dòng dưới nói khác ở đâu, dòng thụt vào là lời bot báo quanh lúc đó |
-| `KHÔNG SO ĐƯỢC` | thiếu nến, hoặc log không ghi bot chạy chiến lược nào |
+| `KHỚP` | hai bên như nhau, kể cả khi cả hai đều không vào lệnh, hoặc đều bị luật rủi ro chặn |
+| `LỆCH` | có chỗ khác, hoặc bot tắt khi còn giữ vị thế; các dòng dưới nói khác ở đâu, dòng thụt vào là lời bot báo quanh lúc đó |
+| `KHÔNG SO ĐƯỢC` | thiếu nến, file nến hỏng, log không ghi bot chạy chiến lược nào, hoặc chiến lược đó nay không còn trong code hay cấu hình |
 
 - Lệch dưới 90 giây hoặc dưới 1 điểm thì coi như khớp: nến 1 phút không biết giá từng giây.
 - Đây là phép soát lỗi kỹ thuật, không phải phép đo chiến lược: lệnh không tính lãi lỗ và không in giá nào của bản phát lại.

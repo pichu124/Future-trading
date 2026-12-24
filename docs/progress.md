@@ -1,14 +1,27 @@
 # Tiến độ
 
+## 2026-12-24 — Đề xuất luật tự tắt qua nhiều ngày (chưa viết code) — bước 5 của "AI đề xuất, máy chấm"
+
+- Đề xuất nằm ở cuối mục 7 của `research/self_learning_design_2026-12.md`: (1) trần sụt giảm 200 điểm (20 triệu đồng) tính từ đỉnh lãi của từng chiến lược, chạm là đóng hết và khoá, chỉ người
+  dùng mở lại; (2) code của chiến lược báo lỗi 3 nến liền khi đang giữ lệnh thì đóng hết, khoá tới hết ngày. Đề xuất bỏ CUSUM.
+- Số chọn trần lấy từ mô phỏng `python research/self_learning_sim.py tu_tat` (13 giây): trần 20 triệu tắt oan 5 % chiến lược tốt trong 240 lệnh, trần 15 triệu tắt oan 16 %.
+- **Chờ người dùng duyệt.** Đây là luật rủi ro mới (CLAUDE.md mục 5), nên chưa đụng vào code. Phải xong trước khi có ý nào chạy paper.
+
 ## 2026-12-24 — Vòng tháng (scripts/exam_month.py, docs/vong_thang.md) — bước 3 của "AI đề xuất, máy chấm"
 
 - `docs/vong_thang.md`: quy trình cho một phiên AI riêng mỗi tháng: xem còn được làm không, nghĩ và thử khoảng 10 ý, xin duyệt nhiều nhất một ý, người dùng cho thi, một tin tổng kết.
 - `python scripts/exam_month.py [--month YYYY-MM] [--telegram]`: tin tháng, đủ các mục đã duyệt trong thiết kế: số ý và kiểu ý đã thử (trong tháng và từ đầu), ý chờ duyệt, quỹ còn lại, từng
   ý chạy thử tới đâu và còn bao nhiêu phiên tới mỗi lần nhìn, lỗi dữ liệu, chi phí khớp đang dùng. Không có lãi lỗ. Chỉ đọc.
 - Lần đo nằm ở nhánh chưa gộp cũng được đếm. Bản ở máy cũ hơn GitHub thì lệnh từ chối và nhắc `git pull --rebase`.
-- `python -m backtest.exam list` ghi tên ý trước, trạng thái sau, và nói số phiên còn lại tới mọi lần nhìn, không chỉ lần gần nhất.
-- **Vòng đầu tiên chờ người dùng:** kiểm toán chi phí lần 2 và lời duyệt khuôn. Chưa đặt lịch cho phiên AI hằng tháng.
-- Test: `tests/test_exam_month.py`.
+- Tin và `list` nói thẳng khi việc chạy thử bị kẹt từ phiên nào, và khi ý đã ĐẠT mà chưa ai cho chạy thử (chậm một tuần là mất năm phiên). Người đọc không phải
+  tự so ngày.
+- `python -m backtest.exam list` ghi tên ý trước, trạng thái sau, và nói số phiên còn lại tới mọi lần nhìn, không chỉ lần gần nhất, cùng phiên cuối đã ghi vào sổ.
+- **Vòng đầu tiên chờ người dùng ba việc:** kiểm toán chi phí lần 2, lời duyệt khuôn, máy thi cùng bản kê nến (việc này chỉ chặn đăng ký, không chặn sân tập). Chưa đặt lịch cho phiên AI
+  hằng tháng.
+- Hai người soát đi thử trọn hai tháng trên GitHub giả. Đã sửa: hướng dẫn thiếu bước gộp nhánh tháng trước (phiên AI mới nào cũng đứng ở nhánh mới, nên đếm thiếu); lời duyệt nằm ở nhánh khác
+  thì tin vẫn nói `chờ duyệt`; điền sai ô chi phí thì tin nói là chưa có kết quả; không thấy được việc chạy thử đã kẹt mấy tuần; phiên cloud chỉ tải 50 commit gần nhất nên lệnh gộp
+  trong hướng dẫn hỏng (đã thử lệnh mới trên ba kiểu tải).
+- Test: `tests/test_exam_month.py`; 30 lỗi cài cố ý, 4 cái lọt lần đầu nay có test giữ, 1 cái không đổi gì.
 
 ## 2026-12-24 — So lệnh giấy với bản phát lại (scripts/paper_check.py) — bước 4b của "AI đề xuất, máy chấm"
 
@@ -16,23 +29,30 @@
   không in lãi lỗ, không in giá của bản phát lại. Hướng dẫn: `docs/runner.md`; `docs/golive_checklist.md` mục 6 việc 4 nay có công cụ.
 - Dựng lại được hai sự cố đã có: 02/12 (máy khởi động lại giữa trưa, lỡ quyết định duy nhất) và 21/12 (tưởng mất broker nên đóng sau 42 giây).
 - Ngưỡng coi là khớp: giờ lệch tới 90 giây, giá lệch tới 1 điểm, thiếu nến không quá 5 phút liền. Bản phát lại dùng code và cấu hình hôm nay, nên đổi chiến lược rồi thì ngày cũ có thể ra LỆCH.
-- Test: `tests/test_paper_check.py`, log do chính Runner thật ghi với đồng hồ giả. 51 lỗi cài cố ý: 3 cái lọt, hai cái nay có test giữ, một cái là đoạn code thừa đã bỏ.
+- Hai người soát chạy Runner thật với bốn chiến lược trong khoảng 18 tình huống, nêu 12 lỗi, đã sửa hết. Đáng kể: (1) bot khởi động lại giữa lúc đang giữ lệnh thì ngày đó thành LỆCH oan; (2) lệnh
+  không có tín hiệu nào của chính nó mà vẫn ra KHỚP; (3) log có một dòng cụt vì mất điện là cả lệnh chết; (4) đổi tên một ô cấu hình thì các ngày khác cũng không so được.
+- Sửa kèm: file nến lịch sử hỏng thì lời từ chối lúc bot khởi động nay nêu đúng tên file (`backtest/engine.py`); đọc log gặp byte hỏng thì bỏ byte đó, không chết (`monitoring/logger.py`).
+- Test: `tests/test_paper_check.py` (71), log do chính Runner thật ghi với đồng hồ giả. 107 lỗi cài cố ý qua hai lượt: 12 cái lọt lần đầu, nay có test giữ hoặc là đoạn code thừa đã bỏ.
 - **Chờ người dùng:** chạy một lần trên laptop và gửi kết quả. Chưa chạy trên log thật.
 
 ## 2026-12-24 — Chạy thử trên phiên mới (backtest/exam/forward.py, ledger.py) — bước 4a của "AI đề xuất, máy chấm"
 
 - `python -m backtest.exam forward`, mỗi thứ Bảy sau khi lưu nến SSI (`docs/ssi_archive.md`, bước 6): phát lại các phiên vừa qua bằng đúng code đã khoá, ghi thêm vào sổ, nhìn lãi lỗ đúng sau 120, 240,
   480 phiên. Không có đường đặt lệnh. Hướng dẫn: `docs/chay_thu.md`. Hôm nay chưa có ý nào ở bước này nên lệnh không ghi gì.
-- Sổ `forward/<mã>.jsonl` nằm trên nhánh `claude/ssi-bar-archive`, máy tự ghi và tự đẩy. Bản nào lên GitHub trước là bản đúng; tuần nào cũng tính lại từ đầu rồi so. **Nhánh đó không được xoá hay
-  force-push.** Kho nến của nhánh thì vẫn do phiên lưu nến ghi như cũ.
+- Sổ `forward/<mã>.jsonl` nằm trên nhánh `claude/ssi-bar-archive`, máy tự ghi và tự đẩy. Chỉ bản máy đã ghi mới là sổ; tuần nào cũng tính lại từ đầu rồi so. **Nhánh đó không được xoá,
+  force-push hay gộp vào nhánh code.** Kho nến của nhánh thì vẫn do phiên lưu nến ghi như cũ.
 - Ý không phải thi (nguồn đã dùng dữ liệu Việt Nam 2018–2025, hoặc lý do chỉ đúng từ 2023) vào thẳng bước này với mức chặt hơn 39 lần, và nay được đo báo động giả theo đúng ba lần nhìn đó.
 - Năm người soát độc lập; một người viết lại từ đầu toàn bộ phần tính rồi so: 512 dòng sổ trên 540 phiên giả không khác dòng nào, p-value trùng trong sai số mô phỏng. Đáng kể trong các lỗi đã sửa: (1) sổ
   ban đầu nằm ở nhánh code thì mất theo nhánh khi gộp kiểu squash ⇒ chuyển sang nhánh lưu nến, kèm luôn commit chứa code; (2) ngày nghỉ khai sau dời ngày đáo hạn thì sổ báo nhầm là bị
   sửa ⇒ nay nêu đúng lý do; (3) phiên cloud tải bản git rút gọn thì "bản nến đầu tiên" bị nhận nhầm ⇒ nay tự tải đủ lịch sử; (4) năm chưa khai đủ ngày nghỉ thì không ghi dòng nào.
-- Máy từ chối đếm các phiên đang để dành (15/10/2026 → 31/03/2027) và bảo AI hỏi người dùng. Từ tối 31/03/2027 thì tự bắt đầu từ 01/04/2027.
+- Vòng soát thứ hai (hai người) tìm thêm, đã sửa: (1) xoá nhánh lưu nến thì `list` coi như chưa có sổ nào, và số của ý đang chạy lại đăng ký được ⇒ nay mọi lệnh dừng, nêu cách đẩy lại; (2) dòng
+  "thiếu dữ liệu" thêm bằng tay, hay sổ chép sang số khác, được nhận như thật ⇒ nay chỉ nhận bản do máy ghi; (3) nhánh lưu nến chung gốc với nhánh code nên bấm gộp trên GitHub là mất hết code ⇒ nay
+  không gộp được; (4) `--gone` bỏ luôn cả phiên chưa hỏi người dùng ⇒ nay phải kèm ngày; (5) mất mạng ngay sau khi đẩy thì lần nhìn không hiện ra nữa ⇒ nay thử lại, và chỉ lệnh xem lại.
+- Máy từ chối đếm các phiên đang để dành (15/10/2026 → 31/03/2027) và bảo AI hỏi người dùng. Từ tối 31/03/2027 máy mới bắt đầu, đếm từ phiên kế tiếp sau hôm gõ lệnh.
 - `config/holidays.yaml` năm 2027 còn thiếu Giỗ Tổ, Quốc khánh và các ngày nghỉ bù: phải điền trước khi có ý chạy thử trên phiên của năm đó.
 - Mã hợp đồng năm 2028 chưa xác minh: `scripts/ssi_archive_plan.py` nay cảnh báo khi gặp.
-- Test: `tests/test_exam_forward.py`.
+- Test: `tests/test_exam_forward.py`; 69 lỗi cài cố ý vào phần sửa sau vòng soát thứ hai, 19 cái lọt lần đầu, nay đều có test giữ.
+- CI: ba test xoá thư mục git bằng cách Windows không cho, đã sửa; chia lại nhóm test chạy thử, giới hạn mỗi việc 30 phút (Windows đã tới 15 phút).
 
 ## 2026-12-24 — Sân tập (strategy/template.py, backtest/exam/practice.py) — bước 2 của "AI đề xuất, máy chấm"
 

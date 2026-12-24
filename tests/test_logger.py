@@ -216,6 +216,15 @@ def test_read_events_filters_and_skips_bad_lines(tmp_path):
     assert read_events(p, event="order") == [{"event": "order"}]
 
 
+def test_read_events_survives_a_line_cut_inside_a_letter(tmp_path):
+    """Mất điện giữa một chữ có dấu: chỉ mất dòng đó, kể cả khi bot chạy lại và ghi tiếp vào cùng file."""
+    p, cut = tmp_path / "x.jsonl", '{"msg": "đ'.encode("utf-8")[:-1]
+    p.write_bytes(b'{"event": "a"}\n' + cut)
+    assert read_events(p) == [{"event": "a"}]
+    p.write_bytes(b'{"event": "a"}\n' + cut + b'{"event": "b"}\n{"event": "c"}\n')
+    assert read_events(p) == [{"event": "a"}, {"event": "c"}]
+
+
 def test_log_event_level_and_message():
     recs = []
 
