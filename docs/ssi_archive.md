@@ -71,7 +71,8 @@ python scripts/audit_revisions.py --archive ../ssi-archive --git
 python -m backtest.exam forward
 ```
 
-   `Chưa có ý nào ở bước chạy thử.` ⇒ xong bước này. Có báo cáo ⇒ gửi file cho người dùng mà không mở. Mã thoát 1, hoặc thấy
+   `Chưa có ý nào ở bước chạy thử.` ⇒ xong bước này. Có báo cáo ⇒ gửi file cho người dùng mà không mở, và nhắn nguyên các dòng máy in về
+   lần nhìn đó, kể cả câu `Người dùng mở lại được chiến lược: …` kèm lệnh phải gõ. Mã thoát 1, hoặc thấy
    `Kho nến mới lưu tới …; các phiên tới … chưa lưu` ⇒ tra lời báo ở bảng cuối `docs/chay_thu.md`. Hay gặp nhất là thiếu file nến:
    tải lại đúng tuần đó (bước 2–5 với `--to` = thứ Sáu của tuần đó) rồi gõ lại; vẫn thiếu thì **dừng và hỏi người dùng** hôm đó sàn có
    nghỉ không. Chỉ sau khi người dùng trả lời mới thêm ngày nghỉ vào `config/holidays.yaml` (commit và push nhánh code đang làm việc) hoặc gõ
