@@ -16,8 +16,8 @@ jobs:
           - test_exam_run
           - test_exam_forward and (TestNobodyRewritesTheLedger or TestMissingBars)
           - test_exam_forward and (TestIdeasThatSkipTheExam or TestTheNumbersOfRunningIdeas or TestTheLooks)
-          - test_exam_forward and not (TestNobodyRewritesTheLedger or TestMissingBars or TestIdeasThatSkipTheExam or TestTheNumbersOfRunningIdeas or TestTheLooks)
-          - test_exam_room or test_exam_practice or test_exam_month
+          - test_exam_forward and not (TestNobodyRewritesTheLedger or TestMissingBars or TestIdeasThatSkipTheExam or TestTheNumbersOfRunningIdeas or TestTheLooks or TestASecondRun)
+          - test_exam_room or test_exam_practice or test_exam_month or TestASecondRun
           - test_exam and not (test_exam_run or test_exam_forward or test_exam_room or test_exam_practice or test_exam_month)
           - not test_exam
     steps:
