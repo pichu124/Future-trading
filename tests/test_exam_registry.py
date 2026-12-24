@@ -294,12 +294,43 @@ class TestRegister:
         assert rows[1]["net_adr"] == 3.2 and rows[1]["strategy"] == SPEC and rows[1]["commit"] == "abc"
 
     def test_a_yard_log_broken_by_a_merge_still_counts(self, root):
-        """Dấu xung đột hay dòng trống không được ném lỗi SAU vài phút đo."""
-        G.log_yard(root, "001", SPEC, "abc", {}, date(2027, 1, 4))
+        """Dấu xung đột hay dòng trống không được ném lỗi SAU vài phút đo. Một dòng có ở cả hai bên vẫn là một lần đo."""
+        for commit in ("abc", "def"):
+            G.log_yard(root, "001", SPEC, commit, {}, date(2027, 1, 4))
         f = root / G.YARD_LOG
-        line = f.read_text(encoding="utf-8")
-        f.write_text(f"<<<<<<< HEAD\n{line}=======\n{line}\n[]\n>>>>>>> abc\n", encoding="utf-8")
+        one, two = f.read_text(encoding="utf-8").splitlines()
+        f.write_text(f"<<<<<<< HEAD\n{one}\n=======\n{one}\n{two}\n\n[]\n>>>>>>> abc\n", encoding="utf-8")
         assert G.times_measured(root, "001", "strategy.other:Y") == 2 and G.times_measured(root, "002", "strategy.other:Y") == 0
+
+    def test_a_line_cut_short_swallows_nothing(self, root):
+        """Mất điện giữa lúc ghi, hoặc trình soạn thảo bỏ dấu xuống dòng cuối file: dòng sau không được dính vào, và dòng cụt vẫn là một lần đo."""
+        f = root / G.YARD_LOG
+        for i, cut in enumerate((1, 30, 0)):
+            G.log_yard(root, f"00{i}", SPEC, "abc", {}, date(2027, 1, 4))
+            f.write_bytes(f.read_bytes()[:-cut or None])
+        assert [G.times_measured(root, f"00{i}", "") for i in range(3)] == [1, 0, 1] and G.yard_totals(root)["times"] == 3
+
+    def test_a_title_cannot_split_its_line(self, root):
+        G.log_yard(root, "001", SPEC, "abc", {"title": "một\u2028hai\x85ba\x0cbốn"}, date(2027, 1, 4))
+        assert G.times_measured(root, "001", "") == 1
+
+    def test_a_book_locked_for_a_moment_by_another_program(self, root, monkeypatch):
+        """Windows: phần mềm diệt virus hay trình soạn thảo giữ file vài chục mili giây."""
+        real, left = open, [3]
+
+        def busy(f, *a, **k):
+            if str(f).endswith("yard_log.jsonl") and left[0]:
+                left[0] -= 1
+                raise PermissionError(13, "đang bị khoá", str(f))
+            return real(f, *a, **k)
+        monkeypatch.setattr("builtins.open", busy)
+        G.log_yard(root, "001", SPEC, "abc", {}, date(2027, 1, 4))
+        monkeypatch.undo()
+        assert left == [0] and G.times_measured(root, "001", "") == 1
+        left[0] = 99
+        monkeypatch.setattr("builtins.open", busy)
+        with pytest.raises(G.NotAllowed, match="yard_log.jsonl.*không ghi được"):
+            G.log_yard(root, "001", SPEC, "abc", {}, date(2027, 1, 4))
 
     def test_a_rule_that_changes_its_number_keeps_its_count(self, root):
         """Máy bảo bỏ số 001 để dùng số 002: người duyệt vẫn phải biết luật đó đã đo mấy lần."""

@@ -139,6 +139,8 @@ git push
 | `yard.busy` | tỉ lệ phiên có lệnh; dưới 0,28 thì máy từ chối, dưới khoảng 0,35 thì ý tốt cũng dễ KHÔNG chỉ vì thiếu ngày có lệnh |
 | `yard.false_alarm` | kiểu lãi lỗ này được ĐẠT oan nhiều gấp mấy lần mức định; máy nhận tới 1,5 |
 | `measured` | luật này đã đo ở sân tập mấy lần, kể cả dưới tên, số ý hay tham số khác; càng nhiều lần thì con số trên càng ít giá trị |
+| `tried` | tính tới lúc đăng ký, sân tập đã đo tất cả bao nhiêu lần, bao nhiêu luật, bao nhiêu kiểu. Chọn ra ý đẹp nhất trong rất nhiều ý thì số đẹp cũng chẳng nói gì |
+| `off_template` | để trống là ý chạy qua khuôn vào/ra chung mà bạn đã duyệt (`docs/san_tap.md`). Có chữ thì ý tự viết cách vào, ra hoặc stop: phải đọc cả phần đó |
 | `alike` | phần lệnh trùng với một ý khác |
 | `ruler` | máy chấm hoặc kho nến đã đổi gì so với ý trước |
 
@@ -178,6 +180,9 @@ python -m backtest.exam list
 
 ## Viết code cho ý
 
+Ý thường chỉ gồm một hàm tín hiệu và bốn số, chạy qua khuôn vào/ra chung mà bạn duyệt một lần: xem `docs/san_tap.md`. Ý cần cách vào, ra riêng thì vẫn đăng ký được, nhưng
+máy sẽ nói rõ với người duyệt. Các điều dưới đây áp dụng cho cả hai loại.
+
 - **Ngày mà ý thấy là ngày giả:** mọi ngày bị dời đi cùng một số tuần, mã hợp đồng luôn là `VN30F`. Giờ trong ngày, thứ trong tuần và khoảng cách giữa các ngày thì
   đúng như thật. Nhờ vậy ý không thể thuộc lòng "ngày 16/11/2022 thì mua". Đổi lại, ý theo ngày trong tháng, theo tháng hay theo tuần đáo hạn không thi được ở đây
   (loại đó vốn cũng không đủ 0,56 lệnh/phiên).
@@ -188,8 +193,9 @@ python -m backtest.exam list
 - **Mỗi lệnh đúng 1 hợp đồng.** Đặt 2 thì lệnh vào nào cũng bị từ chối. Khối lượng trong nến luôn là 0.
 - **Mọi con số nằm trong file của ý**, không đọc từ `config/settings.yaml` và không có `from_settings`: người duyệt thấy đủ, và bot live chạy đúng những con số đã thi.
 - **Tối đa 60 con số và chữ**, cộng cả các file `strategy/` mà ý import; cứ 4 chữ số hoặc 4 ký tự tính là 1, bảng viết bằng tên hay `True`/`False` thì mỗi ô là 1, và
-  một lệnh gọi có hơn 9 đối số cũng tính như một dòng bảng. `strategy/indicators.py` tốn 9, `strategy/signals.py` tốn 19. Các chiến lược cũ thì không import được (chúng
-  đọc số từ `settings.yaml`): cần hàm nào thì chép hàm đó sang. Một câu lệnh không quá 100 tên và số, một lớp không quá 60 dòng khai báo, một hàm không quá 60 tham số.
+  một lệnh gọi có hơn 9 đối số cũng tính như một dòng bảng. `strategy/indicators.py` tốn 9, `strategy/signals.py` tốn 19, khuôn `strategy/template.py` tốn 23 và kéo theo
+  `indicators.py`. Các chiến lược cũ thì không import được (chúng đọc số từ `settings.yaml`): cần hàm nào thì chép hàm đó sang. Một câu lệnh không quá 100 tên và số, một lớp
+  không quá 60 dòng khai báo, một hàm không quá 60 tham số.
 - **Trường của mình đừng đặt tên `day`, `month`, `year`**: máy hay tưởng đó là đọc ngày của nến. Đặt `ngay`, `thang` thì không vướng.
 - **Thư viện:** `math`, `bisect`, `itertools`, `strategy/`, và vài tên của `typing`, `statistics`, `enum`, `collections`, `dataclasses`, `datetime`, `core.models`. Không có
   numpy hay pandas. Import thứ khác thì lời từ chối nói rõ được lấy gì. Mọi import nằm ở đầu file.
@@ -214,7 +220,7 @@ Tắt máy, mất điện hay Ctrl+C lúc nào cũng được: gõ lại đúng 
 | `git đang rebase dở`, `git đang merge dở` | lần `git pull` trước bị xung đột, chưa làm xong | nhờ AI gỡ, hoặc gõ lệnh `--abort` nó nêu để quay về như trước khi `git pull` |
 | `commit hiện tại chưa có trên GitHub` | máy này có commit chưa đẩy | gõ lệnh `git push` nó nêu; bị từ chối thì `git pull --rebase`, rồi `git push` |
 | `chưa đối chiếu với bản kê trên máy này` | chưa chạy `bars check`, hoặc kho nến đổi từ lần chạy trước | `python -m backtest.exam bars check` rồi gõ lại |
-| `kho nến tải dở`, `Nến khác bản kê` | file tháng nó nêu thiếu hoặc khác nến | xoá đúng các file đó, chạy lại lệnh tải; vẫn vậy thì chép kho từ bản lưu lúc lập bản kê |
+| `kho nến tải dở`, `Nến khác bản kê` | file tháng nó nêu thiếu hoặc khác nến | xoá đúng các file đó, gõ đúng lệnh tải nó nêu; vẫn vậy thì chép kho từ bản lưu lúc lập bản kê |
 | `kho chỉ có … phiên`, `kho nến sân tập thiếu` | tải hụt vài phiên | xoá file các tháng nó nêu rồi chạy lại lệnh tải (07/2020, 03–09/2023 và 03/2024 thì nguồn vốn thiếu, để yên). Vẫn hụt thì báo AI |
 | `đã có …bars_manifest.json và nó khác kho này` | bản kê chỉ lập một lần | chạy `bars check`, làm theo lời nó |
 | `không có dòng nào chứa … của ý đã khoá` | dòng lần thử của một ý đã khoá bị sửa chữ, hoặc còn nằm ở nhánh khác | làm theo lời báo (AI làm) |

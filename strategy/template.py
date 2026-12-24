@@ -1,10 +1,11 @@
 """Khuôn vào/ra chung của các ý trong ngày: một ý chỉ là hàm `signal` và bốn số (CLAUDE.md mục 6b, docs/san_tap.md).
 
-1. Cuối mỗi nến 1 phút, từ 09:15, hỏi `signal` một con số: dấu là chiều, độ lớn so với `threshold`.
-2. Vào 1 hợp đồng đúng ở nến mà tín hiệu vừa tới ngưỡng, khi đang không giữ gì: theo dấu nếu `side` = 1, ngược dấu nếu `side` = -1.
-   Còn trên ngưỡng thì vẫn là lần đó, không vào thêm; tụt xuống dưới hoặc đổi chiều rồi vượt lại mới là lần khác.
+1. Cuối mỗi nến 1 phút, từ 09:16, hỏi `signal` một con số: dấu là chiều, độ lớn so với `threshold`. None = ở dưới ngưỡng.
+2. Vào 1 hợp đồng đúng ở nến mà tín hiệu vừa tới ngưỡng (hoặc đã ở trên ngay lần hỏi đầu trong ngày), khi đang không giữ gì: theo dấu nếu
+   `side` = 1, ngược dấu nếu `side` = -1. Còn trên ngưỡng thì vẫn là lần đó, không vào thêm; tụt xuống dưới hoặc đổi chiều rồi vượt lại mới
+   là lần khác.
 3. Stop đặt cách giá đóng nến tín hiệu `stop_adr` lần ADR10 (biên độ trung bình 10 phiên trước). Không có chốt lời.
-4. Thoát khi chạm stop, khi đã giữ `hold` nến, hoặc khi bot đóng hết trước phiên ATC. Đang giữ thì không đảo chiều.
+4. Thoát khi chạm stop, khi đã giữ `hold` nến, hoặc khi bot đóng hết (lỗ ngày chạm giới hạn, sắp tới ATC). Đang giữ thì không đảo chiều.
 
 Thiếu ADR10 thì hôm đó không làm gì. Giới hạn số lệnh, lỗ ngày, giờ vào cuối là việc của risk_manager.
 """
@@ -20,7 +21,7 @@ from strategy.base import StrategyContext
 from strategy.indicators import adr_before
 
 _ADR_DAYS = 10
-_FROM = time(9, 15)                          # risk_manager không cho vào sớm hơn
+_FROM = time(9, 16)                          # một phút sau khi risk_manager cho vào: đồng hồ máy chậm một giây cũng không mất lệnh
 
 
 @dataclass
@@ -40,13 +41,16 @@ class Template:
             raise ValueError("side phải là 1 hoặc -1")
         if not 0 < self.threshold < math.inf:
             raise ValueError("threshold phải lớn hơn 0")
-        if not self.hold >= 1 or self.hold != int(self.hold):
-            raise ValueError("hold phải là số nến, từ 1 trở lên")
+        if not 1 <= self.hold < math.inf or self.hold != int(self.hold):
+            raise ValueError("hold phải là số nến, từ 1 trở lên; giữ tới lúc bot đóng hết thì viết 240")
         if not 0 < self.stop_adr < math.inf:
             raise ValueError("stop_adr phải lớn hơn 0")
+        if self.history_days < _ADR_DAYS:
+            raise ValueError(f"history_days phải từ {_ADR_DAYS} trở lên: khuôn cần chừng đó phiên để tính ADR10")
 
     def signal(self, today: Sequence[Bar], history: Sequence[Bar], adr: float) -> Optional[float]:
-        """Của ý. Chỉ dùng nến đã đóng: `today` có cả nến vừa đóng, `history` là các phiên trước. None = không có ý kiến."""
+        """Của ý. Chỉ dùng nến đã đóng: `today` có cả nến vừa đóng, `history` là các phiên trước. None = ở dưới ngưỡng: tín hiệu tính thưa hơn
+        mỗi phút thì ở các phút giữa phải trả lại số cũ."""
         raise NotImplementedError
 
     def morning(self, history: Sequence[Bar], adr: float) -> None:
@@ -56,9 +60,11 @@ class Template:
         now, done = bar.start + timedelta(seconds=bar.interval_s), len(ctx.bars_today)
         if bar.start.date() != self._today:
             self._today, self._way, self._asked = bar.start.date(), 0, 0
-            self._adr = adr_before(ctx.history, self._today, _ADR_DAYS)
-            if self._adr:
-                self.morning(ctx.history, self._adr)
+            self._adr = None
+            adr = adr_before(ctx.history, self._today, _ADR_DAYS)
+            if adr:
+                self.morning(ctx.history, adr)
+            self._adr = adr                          # sau cùng: morning() báo lỗi thì hôm đó không vào lệnh theo con số chưa tính xong
         x = self.signal(ctx.bars_today, ctx.history, self._adr) if self._adr and now.time() >= _FROM else None
         way = 0 if x is None or not abs(x) >= self.threshold else self.side if x > 0 else -self.side      # NaN thì cũng là 0
         fresh, self._way = way and way != self._way, way

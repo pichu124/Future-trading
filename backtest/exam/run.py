@@ -41,6 +41,10 @@ class NotGraded(RuntimeError):
     """Đã khoá mà chưa có phán quyết. Không phải KHÔNG; chạy lại được."""
 
 
+class Killed(RuntimeError):
+    """Tiến trình đo sân tập chết mà không nói gì. Chưa biết gì về ý."""
+
+
 def plain_url(url: str) -> str:
     """`github.com/chủ/kho`, dù viết kiểu https, ssh, kèm tên đăng nhập hay đuôi .git."""
     bare = re.sub(r"^[^/@]*@", "", re.sub(r"^\w+://", "", url.strip()))
@@ -162,9 +166,11 @@ def child(tree: Path, mode: str, *args, hash_seed: int = 0, timeout: Optional[fl
     return code, (err + out).decode("utf-8", "replace")     # đầu ra thường đứng cuối: dòng cuối là câu trả lời, không phải cảnh báo
 
 
-def _yard(code: Optional[int], said: str) -> dict:
+def _yard(spec: str, code: Optional[int], said: str) -> dict:
     if code == BAD_BARS:                                   # lỗi của kho, không phải của ý
         raise bars.BarsError(f"sân tập: {said.strip()}")
+    if code and not said.strip():
+        raise Killed(f"tiến trình đo {spec} bị ngắt giữa chừng (mã {code}), thường là do máy hết bộ nhớ: chưa đo được gì, gõ lại lệnh")
     if code != 0:
         raise NotAllowed(f"sân tập: {said[-3000:].strip() or 'đo quá lâu'}")
     return json.loads(said.splitlines()[-1])
@@ -172,7 +178,7 @@ def _yard(code: Optional[int], said: str) -> dict:
 
 def measure(tree: Path, spec: str, store: Path, *how: str, stop: Callable[[], bool] = lambda: False) -> dict:
     """Số đo sân tập của ý `spec`, chạy trong bản chép sạch `tree` của một commit. `how`: xem `child.py`."""
-    return _yard(*child(tree, "yard", spec, Path(store).resolve(), *how, timeout=REHEARSAL_SECONDS, stop=stop))
+    return _yard(spec, *child(tree, "yard", spec, Path(store).resolve(), *how, timeout=REHEARSAL_SECONDS, stop=stop))
 
 
 def compare_yard(now: Mapping, then: Mapping) -> None:
@@ -209,7 +215,7 @@ def rehearse(tree: Path, x: Mapping, store: Path) -> int:
         if code not in (None, PASSED, FAILED):
             raise NotAllowed(f"diễn tập trên nến giả bị lỗi:\n{said[-3000:]}")
     if yard[0] is not None:
-        compare_yard(_yard(*yard[:2]), x["yard"])
+        compare_yard(_yard(x["strategy"], *yard[:2]), x["yard"])
     if None in (yard[0], *(p[0] for p in plays)):
         raise NotAllowed(f"diễn tập hoặc đo lại sân tập quá lâu (hơn {REHEARSAL_SECONDS // 60} phút)")
     one, two = (json.loads(said.splitlines()[-1]) for _, said, _ in plays)

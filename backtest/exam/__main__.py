@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import tempfile
@@ -28,14 +29,18 @@ from core.settings import REPO_ROOT, BadSettings, MissingSetting, Settings, load
 from utils.atomic_io import write_json_atomic
 
 _TEXTS = {"title": "tên ý", "kind": "loại hiệu ứng", "reason": "lý do kinh tế", "source": "nguồn"}
-_EXPECTED = (registry.NotAllowed, lock.Refused, lock.Unsure, lock.Tampered, runner.NotGraded, bars.BarsError, SealedDates,
+_EXPECTED = (registry.NotAllowed, lock.Refused, lock.Unsure, lock.Tampered, runner.NotGraded, runner.Killed, bars.BarsError, SealedDates,
              MissingSetting, BadSettings)
 
 
 def default_store(data_dir: Path, cmd: str) -> Path:
-    """Đo ở sân tập thì ưu tiên kho chỉ có nến sân tập (import_entrade_1m.py --yard): máy của AI không cần cầm nến phòng thi."""
-    yard = Path(data_dir) / "ext" / "entrade_yard"
-    return yard if cmd in ("try", "register") and yard.is_dir() else yard.with_name("entrade_1m")
+    """`try` đo trên kho chỉ có nến sân tập (import_entrade_1m.py --yard): phiên AI không cần cầm nến phòng thi. `register` dùng đúng kho mà `run`
+    sẽ dùng, khi máy này có kho đó."""
+    full = Path(data_dir) / "ext" / "entrade_1m"
+    yard = full.with_name("entrade_yard")
+    if (cmd == "try" and yard.is_dir()) or (cmd in ("try", "register") and not full.is_dir()):
+        return yard
+    return full
 
 
 def _unused(place: lock.Place, idea: str, now: datetime) -> tuple[dict[str, dict], dict[str, str]]:
@@ -55,8 +60,9 @@ def _costs(settings: Settings) -> None:
     """Hai ô chi phí còn trống hay điền sai kiểu thì dừng ở đây."""
     try:
         room.exam_settings(settings)
-    except ValueError as e:
-        raise registry.NotAllowed(f"config/settings.yaml: {e}") from None
+    except (MissingSetting, ValueError) as e:
+        raise registry.NotAllowed(f"config/settings.yaml: {e.args[0]}. Hai ô này lấy từ kết quả kiểm toán chi phí mà người dùng chạy trên laptop "
+                                  "(python -m backtest.cost_audit; docs/phong_thi.md, bước 6). AI không tự điền") from None
 
 
 def _register(a, place: lock.Place, settings: Settings, store: Path, now: datetime) -> int:
@@ -72,10 +78,13 @@ def _register(a, place: lock.Place, settings: Settings, store: Path, now: dateti
     for branch, x in runner.latest(others):
         print(f"Phải nói với người duyệt: số {a.idea} trên GitHub đang là {registry.card(x)}, {'đã' if x['approval'] else 'chưa'} duyệt, nhánh "
               f"{branch}; bản đăng ký bây giờ sẽ thay nó. Ý khác thì bấm Ctrl+C và dùng số chưa dùng.")
-    rule = registry.rule(root, a.strategy, commit)
+    rule, code = registry.rule(root, a.strategy, commit), next(iter(registry.sources(root, a.strategy, commit).values()))
+    own = practice.off_template(root, commit, code)
+    registry.gather(place)                                          # sau khi tải mọi nhánh về (`runner.branches`)
 
     def note(result: dict) -> None:
-        registry.log_yard(root, a.idea, a.strategy, commit, {"title": a.title, "kind": a.kind, "rule": rule, **result}, now.date())
+        about = {"title": a.title, "kind": a.kind, "rule": rule, "code": hashlib.sha256(code).hexdigest()}
+        registry.log_yard(root, a.idea, a.strategy, commit, {**about, **result}, now.date(), place.state)
         print(f"Đã ghi lần đo này vào {registry.YARD_LOG}; nhớ commit, kể cả khi ý bị từ chối.")
     print("Đang đo ở sân tập, mất vài phút…", flush=True)
     try:
@@ -89,16 +98,17 @@ def _register(a, place: lock.Place, settings: Settings, store: Path, now: dateti
     print(f"Sân tập (không phải bằng chứng): {json.dumps(shown, ensure_ascii=False)}")
     note(shown)
     alike, ruler = registry.lookalikes(root, a.idea, yard["entries"], locks), registry.ruler_changes(root, locks)
-    if (times := registry.times_measured(root, a.idea, a.strategy, rule)) > 1:
-        n = registry.yard_totals(root)
-        print(f"Phải nói với người duyệt: ý này đã được đo {times} lần ở sân tập, trong tổng số {n['times']} lần đo của {n['rules']} luật "
-              f"({registry.YARD_LOG}).")
+    times, n = registry.times_measured(root, a.idea, a.strategy, rule), registry.yard_totals(root)
+    print(f"Phải nói với người duyệt: ý này đã được đo {times} lần ở sân tập, trong tổng số {n['times']} lần đo của {n['rules']} luật, {n['kinds']} kiểu "
+          f"({registry.YARD_LOG}).")
+    if own:
+        print(f"Phải nói với người duyệt: ý này không theo khuôn vào/ra chung ({'; '.join(own)}), nên phải đọc cả phần vào, ra và stop của nó.")
     for idea, share in alike.items():
         print(f"Phải nói với người duyệt: {share:.0%} lệnh sân tập trùng ngày và chiều với ý {idea}.")
     if ruler:
         print(f"Phải nói với người duyệt: từ lần khoá gần nhất, máy chấm đã đổi: {'; '.join(ruler)}")
     registry.register(root, a.idea, a.strategy, text, yard, room.min_per_day(settings), now, commit, alike, ruler,
-                      {mark for x in others.values() for mark in registry.marks(x)})
+                      {mark for x in others.values() for mark in registry.marks(x)}, own)
     print(f"Đã ghi {registry.IDEAS}/{a.idea}.json. Commit cả hai file, rồi hỏi người dùng duyệt.")
     return 0
 
@@ -127,7 +137,7 @@ def _bars(a, place: lock.Place, settings: Settings, store: Path) -> int:
     n = bars.survey(bars.load(store, first, last, cal, "exam", settings.require("contract.roll_days_before_expiry")), first, last, cal, settings)
     print(f"{n['sessions']} phiên có nến, thiếu {n['missing']} phiên so với lịch, quãng thiếu dài nhất {n['longest']} phiên.")
     print(f"{n['rolls']} lần đổi hợp đồng, đo được chênh giá ở {n['measured']} lần.")
-    bars.must_be_whole(n)
+    bars.must_be_whole(n, store)
     if a.what == "manifest":
         want = bars.manifest(store, last)
         if short := bars.too_short(want, RULES, cal):

@@ -11,7 +11,7 @@ from typing import Callable, ContextManager, Sequence
 
 from backtest import fence
 from backtest.engine import BacktestEngine, detect_lookahead
-from backtest.exam.bars import RELOAD, BarsError, adr_table, day_ranges, load, must_be_whole, survey
+from backtest.exam.bars import BarsError, adr_table, day_ranges, load, must_be_whole, reload, survey
 from backtest.exam.idea_process import Start
 from backtest.exam.rules import RULES, Rules, day_scores, false_alarm
 from backtest.report import TradeRecord
@@ -157,8 +157,9 @@ def _yard_bars(store: Path, settings: Settings, cal: TradingCalendar, parts: Seq
         want = [d for d in (first + timedelta(days=i) for i in range((last - first).days + 1)) if cal.is_trading_day(d)]
         gone = sorted(set(want) - set(day_ranges(bars, cal)))
         if len(gone) > MAX_GONE * len(want):
-            raise BarsError(f"kho nến sân tập thiếu {len(gone)}/{len(want)} phiên (tháng {', '.join(sorted({f'{d:%Y-%m}' for d in gone}))}). {RELOAD}")
-        must_be_whole(survey(bars, first, last, cal, settings))
+            raise BarsError(f"kho nến sân tập thiếu {len(gone)}/{len(want)} phiên (tháng {', '.join(sorted({f'{d:%Y-%m}' for d in gone}))}). "
+                            f"{reload(store)}")
+        must_be_whole(survey(bars, first, last, cal, settings), store)
     return out
 
 

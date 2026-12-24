@@ -34,8 +34,17 @@ class BarsError(RuntimeError):
     """Kho nến thiếu, hỏng hoặc khác bản kê."""
 
 
+def reload(store: Path) -> str:
+    """Cách sửa một kho đo ở sân tập. Kho không có tháng nào của phòng thi (phiên AI) thì chỉ bảo tải nến sân tập: làm theo lời báo mà cầm luôn
+    nến phòng thi thì mất lớp niêm phong."""
+    sealed_until = f"{fence.spans(fence.YARD)[0][0]:%Y-%m}"
+    if any(month < sealed_until for series in SERIES for month in _months(store, series)):
+        return RELOAD
+    return f'Sửa: xoá các file đó nếu có, rồi gõ python scripts/import_entrade_1m.py --yard --out "{store}"'
+
+
 def _broken(f: Path, why: str) -> BarsError:
-    return BarsError(f"{f.parent.name}/{f.stem}: {why}. {RELOAD}")
+    return BarsError(f"{f.parent.name}/{f.stem}: {why}. {reload(f.parents[1])}")
 
 
 def _calendar_days(first: date, last: date) -> Iterable[date]:
@@ -73,8 +82,8 @@ def load(store: Path, first: date, last: date, cal: TradingCalendar, purpose: st
     for series in SERIES:
         files = {m: f for m, f in _months(store, series).items() if f"{first:%Y-%m}" <= m <= f"{last:%Y-%m}"}
         if not files:
-            raise BarsError(f"Không có file {series} nào từ {first:%Y-%m} tới {last:%Y-%m} trong {store}. Tải: python "
-                            f"scripts/import_entrade_1m.py --symbol {series}")
+            full = f"Tải: python scripts/import_entrade_1m.py --symbol {series}"
+            raise BarsError(f"Không có file {series} nào từ {first:%Y-%m} tới {last:%Y-%m} trong {store}. {full if purpose == 'exam' else reload(store)}")
         for f in files.values():
             df = _read_month(f)
             for day, rows in df.groupby(df["ts"].dt.date) if len(df) else ():
@@ -132,10 +141,10 @@ def survey(bars: Iterable[Bar], first: date, last: date, cal: TradingCalendar, s
     return n
 
 
-def must_be_whole(found: Mapping) -> None:
-    """`found` = kết quả `survey`. Tải dở ⇒ `BarsError` nêu tên file và cách sửa."""
+def must_be_whole(found: Mapping, store: Path) -> None:
+    """`found` = kết quả `survey` của kho `store`. Tải dở ⇒ `BarsError` nêu tên file và cách sửa."""
     if bad := found["bad"]:
-        raise BarsError(f"kho nến tải dở: {'; '.join(bad[:5])}{' …' if len(bad) > 5 else ''}. {RELOAD}")
+        raise BarsError(f"kho nến tải dở: {'; '.join(bad[:5])}{' …' if len(bad) > 5 else ''}. {reload(store)}")
 
 
 # ------------------------------------------------------------------ ADR10 ----

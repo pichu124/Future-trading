@@ -62,14 +62,14 @@ class TestEntry:
     def test_when_the_signal_reaches_the_threshold(self, side, value, action, stop):
         assert walk(Idea(side=side), [0.49, -0.49] * 10 + [value, 0]) == [("09:21", action, stop)]
 
-    def test_not_before_the_risk_manager_allows_one(self):
-        """Vượt ngưỡng từ trước thì vào ngay khi được phép, chứ không bỏ lỡ."""
-        wait = load_settings().require("risk.no_entry_open_minutes")
-        first = datetime(2026, 9, 9, 9) + timedelta(minutes=wait)
-        assert walk(Idea(), [0.9] * 16)[0][:2] == (f"{first:%H:%M}", LONG)
+    def test_a_minute_after_the_risk_manager_allows_one(self):
+        """Vượt ngưỡng từ trước thì vào ngay khi được phép, chứ không bỏ lỡ. Đúng phút được phép thì chưa hỏi: nến chốt lúc 09:15:00 mà đồng hồ
+        máy còn 09:14:59 thì lệnh bị từ chối, và khuôn đã tính đó là lần vượt của hôm nay."""
+        first = datetime(2026, 9, 9, 9) + timedelta(minutes=load_settings().require("risk.no_entry_open_minutes") + 1)
+        assert walk(Idea(), [0.9] * 17)[0][:2] == (f"{first:%H:%M}", LONG)
 
     def test_one_crossing_gives_one_trade(self):
-        assert [x[:2] for x in walk(Idea(), [0.9] * 100)] == [("09:15", LONG), ("09:18", EXIT)]
+        assert [x[:2] for x in walk(Idea(), [0.9] * 100)] == [("09:16", LONG), ("09:19", EXIT)]
 
     @pytest.mark.parametrize("gap,again,action", [([0.1], 0.9, LONG), ([None], 0.9, LONG), ([math.nan], 0.9, LONG), ([], -0.9, SHORT)])
     def test_a_new_crossing_gives_a_new_trade(self, gap, again, action):
@@ -78,15 +78,15 @@ class TestEntry:
         assert got[2][:2] == (f"09:{31 + len(gap)}", action) and len(got) == 4
 
     def test_a_crossing_while_holding_is_skipped(self):
-        """09:15 vào, giữ 20 nến; 09:25 tụt, 09:26 vượt lại và còn vượt khi đã thoát ⇒ không vào nữa. Vượt chiều kia cũng không đảo lệnh."""
+        """09:16 vào, giữ 20 nến; 09:25 tụt, 09:26 vượt lại và còn vượt khi đã thoát ⇒ không vào nữa. Vượt chiều kia cũng không đảo lệnh."""
         for back in (0.9, -0.9):
             got = walk(Idea(hold=20), [0.9] * 24 + [0.1] + [back] * 40)
-            assert [x[:2] for x in got] == [("09:15", LONG), ("09:35", EXIT)]
+            assert [x[:2] for x in got] == [("09:16", LONG), ("09:36", EXIT)]
 
     def test_the_signal_is_followed_even_on_the_bar_of_the_exit(self):
-        """Tụt đúng ở nến báo thoát (09:18) rồi vượt lại ngay nến sau: vẫn là một lần vượt mới."""
-        got = walk(Idea(), [0.9] * 17 + [0.1] + [0.9] * 10)
-        assert [x[:2] for x in got] == [("09:15", LONG), ("09:18", EXIT), ("09:19", LONG), ("09:22", EXIT)]
+        """Tụt đúng ở nến báo thoát (09:19) rồi vượt lại ngay nến sau: vẫn là một lần vượt mới."""
+        got = walk(Idea(), [0.9] * 18 + [0.1] + [0.9] * 10)
+        assert [x[:2] for x in got] == [("09:16", LONG), ("09:19", EXIT), ("09:20", LONG), ("09:23", EXIT)]
 
     @pytest.mark.parametrize("nothing", [None, math.nan, 0, 0.0])
     def test_no_signal_no_trade(self, nothing):
@@ -129,7 +129,7 @@ class TestDays:
         """Hôm trước đóng cửa khi tín hiệu còn vượt ngưỡng; hôm sau biên độ đã khác."""
         idea, next_day = Idea(hold=300), DAY + timedelta(days=1)
         walk(idea, [0.9] * 240)
-        assert walk(idea, [0.9] * 20, day=next_day, history=past(next_day, spread=30)) == [("09:15", LONG, 988.0)]
+        assert walk(idea, [0.9] * 20, day=next_day, history=past(next_day, spread=30)) == [("09:16", LONG, 988.0)]
 
     def test_nothing_is_carried_over_when_the_first_bars_are_missing(self):
         """Nến đầu ngày tới lúc 09:20 đã vượt ngưỡng như lúc đóng cửa hôm trước: vẫn là lần vượt của hôm nay."""
@@ -152,14 +152,36 @@ class TestDays:
 
             def signal(self, today, history, adr):
                 return self.level
-        assert walk(Slow(), [None] * 20)[0][0] == "09:15"
+        assert walk(Slow(), [None] * 20)[0][0] == "09:16"
         assert calls == [(10, ADR)]
         assert walk(Slow(), [None] * 20, history=past(n=9)) == [] and len(calls) == 1          # chưa có ADR10 thì không hỏi gì ý
+
+    def test_a_morning_that_fails_means_no_trade_that_day_and_one_alarm(self):
+        """Bot thật báo Telegram, bỏ qua nến mà ý báo lỗi rồi chạy tiếp: không được vào lệnh theo con số chưa tính xong, cũng không báo lại
+        mỗi phút một lần tới hết ngày."""
+        class Broken(Idea):
+            fails: tuple = (DAY + timedelta(days=1),)
+
+            def morning(self, history, adr):
+                if self._today in self.fails:
+                    raise ZeroDivisionError
+
+        idea, alarms, out = Broken(values=(0.9,) * 60), 0, []
+        for day in (DAY + timedelta(days=i) for i in range(3)):
+            today = []
+            for t in MINUTES[:40]:
+                today.append(Bar("VN30F", datetime.combine(day, t), PRICE, PRICE, PRICE, PRICE, 0, 60, False))
+                try:
+                    out += idea.on_bar(today[-1], StrategyContext(0, None, tuple(today), past()))
+                except ZeroDivisionError:
+                    alarms += 1
+        assert alarms == 1 and [f"{s.ts:%d %H:%M}" for s in out] == [f"{DAY.day + i:02d} 09:16" for i in (0, 2)]
 
 
 class TestNumbers:
     @pytest.mark.parametrize("wrong", [{"side": 0}, {"side": 2}, {"side": 0.5}, {"threshold": 0}, {"threshold": -1}, {"threshold": math.nan},
-                                       {"hold": 0}, {"hold": 2.5}, {"stop_adr": 0}, {"stop_adr": -0.4}, {"stop_adr": math.inf}])
+                                       {"hold": 0}, {"hold": 2.5}, {"hold": math.inf}, {"hold": math.nan}, {"stop_adr": 0}, {"stop_adr": -0.4},
+                                       {"stop_adr": math.inf}, {"history_days": 9}])
     def test_nonsense_is_refused(self, wrong):
         with pytest.raises(ValueError, match=next(iter(wrong))):
             Idea(**wrong)

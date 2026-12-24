@@ -11,7 +11,9 @@ import ast
 import hashlib
 import json
 import math
+import os
 import re
+import time
 from collections import Counter
 from dataclasses import asdict
 from datetime import date, datetime
@@ -25,6 +27,7 @@ from backtest.exam.rules import DAT, RULES, Rules
 from utils.atomic_io import write_json_atomic, write_text_atomic
 
 IDEAS, MANIFEST, LOG = "research/exam/ideas", "research/exam/bars_manifest.json", "research/log.md"
+_COPY = "yard_log.jsonl"                              # bản của sổ sân tập ở thư mục state, git không đụng tới
 YARD_LOG = "research/exam/yard_log.jsonl"          # sổ riêng của sân tập: mỗi lần `register` hay `try` đo là một dòng, kể cả bị từ chối
 # mọi thư mục mà đường chấm import, cộng cấu hình và lịch nghỉ
 CODE_DIRS = ("backtest", "brokers", "config", "core", "monitoring", "risk", "strategy", "utils")
@@ -267,35 +270,79 @@ def yard_problems(yard: Mapping, min_per_day: float) -> list[str]:
     return out
 
 
-def log_yard(root: Path, idea: str, spec: str, commit: str, result: Mapping, today: date) -> None:
-    """Thêm một dòng vào sổ sân tập. Không tăng `n_trials`, nhưng người duyệt thấy ý đã được đo bao nhiêu lần (`times_measured`)."""
-    f = Path(root) / YARD_LOG
-    f.parent.mkdir(parents=True, exist_ok=True)
-    with open(f, "a", encoding="utf-8", newline="\n") as h:
-        h.write(json.dumps({"date": today.isoformat(), "idea": idea, "strategy": spec, "commit": commit, **result}, ensure_ascii=False) + "\n")
+def _append(f: Path, lines: Iterable[str]) -> None:
+    """Ghi thêm các dòng vào sổ. Dòng trước bị cụt (mất điện, trình soạn thảo bỏ dấu xuống dòng cuối) thì không để dòng mới dính vào nó."""
+    for wait in (0.02, 0.1, 0.5, None):                            # Windows: chương trình khác có thể giữ file một lát
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            with open(f, "a+b") as h:
+                if h.seek(0, os.SEEK_END):
+                    h.seek(-1, os.SEEK_END)
+                    lines = [""] * (h.read(1) != b"\n") + [*lines]
+                h.write("".join(f"{ln}\n" for ln in lines).encode("utf-8"))
+            return
+        except OSError as e:
+            if wait is None:
+                raise NotAllowed(f"{f}: không ghi được ({e.strerror}). Đóng chương trình đang mở nó rồi gõ lại") from None
+            time.sleep(wait)
+
+
+def log_yard(root: Path, idea: str, spec: str, commit: str, result: Mapping, today: date, state: Optional[Path] = None) -> None:
+    """Thêm một dòng vào sổ sân tập, và một bản ở `state` để `gather` tìm lại. Không tăng `n_trials`, nhưng người duyệt thấy ý đã được đo bao
+    nhiêu lần (`times_measured`)."""
+    line = json.dumps({"date": today.isoformat(), "idea": idea, "strategy": spec, "commit": commit, **result}, ensure_ascii=False)
+    for f in ([Path(state) / _COPY] if state else []) + [Path(root) / YARD_LOG]:
+        _append(f, [line])
+
+
+def _lines(text: str) -> list[str]:
+    """Mỗi lần đo một dòng, bỏ dòng trống và dấu xung đột của git. Một dòng nằm ở cả hai bên của lần gộp nhánh vẫn là một lần đo."""
+    return list(dict.fromkeys(ln.rstrip("\r") for ln in text.split("\n") if ln.startswith("{")))
+
+
+def _yard_lines(root: Path) -> list[str]:
+    return _lines(_read(root, YARD_LOG)) if (Path(root) / YARD_LOG).is_file() else []
+
+
+def gather(place: lock.Place) -> None:
+    """Sổ sân tập là một cuốn, lần đo nằm ở nhánh nào cũng vậy: chép vào file ở đây mọi dòng mà máy này biết và file chưa có, tức là dòng ở
+    nhánh chưa gộp, dòng đã commit rồi bị xoá, dòng vừa ghi thì `git checkout` hay `git stash` cuốn mất."""
+    root, copy, f = place.root, Path(place.state) / _COPY, Path(place.root) / YARD_LOG
+    commits = dict.fromkeys(_git(root, "for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes").split())
+    there = [at(root, c, YARD_LOG).decode("utf-8", "replace") for c in commits if names(root, c, YARD_LOG)]
+    there += [copy.read_text(encoding="utf-8", errors="replace")] if copy.is_file() else []
+    here = {*_yard_lines(root)}
+    new = [ln for ln in dict.fromkeys(ln for text in there for ln in _lines(text)) if ln not in here]
+    if new or f.exists():                                          # không có gì mới cũng mở thử: sổ hỏng thì biết ngay, chứ không sau vài phút đo
+        _append(f, new)
 
 
 def _measured(root: Path) -> list[dict]:
-    """Mọi dòng đọc được của sổ sân tập; dòng trống, dấu xung đột của git thì bỏ qua."""
+    """Mọi lần đo trong sổ. Dòng cụt cũng là một lần đo, chỉ không biết của ý nào."""
     out = []
-    for line in _read(root, YARD_LOG).splitlines() if (Path(root) / YARD_LOG).is_file() else ():
+    for line in _yard_lines(root):
         try:
             x = json.loads(line)
         except ValueError:
-            continue
-        out += [x] if isinstance(x, dict) and {"idea", "strategy"} <= {*x} else []
+            x = {}
+        out.append({"idea": "", "strategy": line, **x})
     return out
+
+
+def _tries(rows: Iterable[Mapping]) -> int:
+    """Số lần thử: đo lại đúng code cũ trên đúng nến cũ thì ra đúng số cũ, không có thêm cơ may nào."""
+    return len({(x["code"], x.get("bars")) if x.get("code") else i for i, x in enumerate(rows)})
 
 
 def times_measured(root: Path, idea: str, spec: str, rule: str = "") -> int:
     """Số lần đã đo dưới số này, dưới số khác mà cũng là lớp `spec`, hoặc dưới tên và tham số khác mà cũng là luật `rule`."""
-    return sum(x["idea"] == idea or x["strategy"] == spec or (rule != "" and x.get("rule") == rule) for x in _measured(root))
+    return _tries(x for x in _measured(root) if x["idea"] == idea or spec in (x["strategy"], x.get("spec")) or (rule != "" and x.get("rule") == rule))
 
 
 def yard_totals(root: Path) -> dict[str, int]:
     """Đã đo bao nhiêu lần, bao nhiêu luật (bỏ tên và số), bao nhiêu kiểu: càng thử nhiều thì số đẹp ở sân tập càng dễ là may."""
     rows = _measured(root)
-    return {"times": len(rows), "rules": len({x.get("rule") or x["strategy"] for x in rows}),
+    return {"times": _tries(rows), "rules": len({x.get("rule") or x["strategy"] for x in rows}),
             "kinds": len({str(x["kind"]).strip(" .").casefold() for x in rows if x.get("kind")})}
 
 
@@ -312,10 +359,11 @@ def must_skip(text: Mapping[str, str]) -> list[str]:
 
 
 def register(root: Path, idea: str, spec: str, text: Mapping[str, str], yard: Mapping, min_per_day: float, now: datetime,
-             commit: str, alike: Mapping[str, float] = {}, ruler: Iterable[str] = (), seen: Iterable[str] = ()) -> dict:
+             commit: str, alike: Mapping[str, float] = {}, ruler: Iterable[str] = (), seen: Iterable[str] = (),
+             off_template: Iterable[str] = ()) -> dict:
     """Ghi ý vào sổ khi đủ điều kiện, không thì `NotAllowed`. `yard` do máy đo ở sân tập trên bản chép của `commit` (lấy từ `ready`);
-    `alike` và `ruler` là hai điều phải nói với người duyệt (`lookalikes`, `ruler_changes`); `seen`: `marks` của mọi bản khác của ý đang có
-    trên GitHub, tức là các bản mà bản này thay."""
+    `alike`, `ruler` và `off_template` là những điều phải nói với người duyệt (`lookalikes`, `ruler_changes`, `practice.off_template`); `seen`:
+    `marks` của mọi bản khác của ý đang có trên GitHub, tức là các bản mà bản này thay."""
     f = _file(root, idea)
     clean = {k: " ".join(str(text.get(k) or "").split()) for k in _TEXTS}
     bad = [f"thiếu {k}" for k, v in clean.items() if not v]
@@ -323,7 +371,8 @@ def register(root: Path, idea: str, spec: str, text: Mapping[str, str], yard: Ma
     if bad:
         raise NotAllowed("; ".join(bad))
     x = {"id": idea, **clean, "answers": {k: text[k] for k in QUESTIONS}, "strategy": spec, "min_per_day": min_per_day,
-         "alike": dict(alike), "ruler": list(ruler), "measured": times_measured(root, idea, spec, rule(root, spec, commit)), "yard": dict(yard),
+         "alike": dict(alike), "ruler": list(ruler), "off_template": list(off_template),
+         "measured": times_measured(root, idea, spec, rule(root, spec, commit)), "tried": yard_totals(root), "yard": dict(yard),
          "frozen": _frozen(root, commit), "seen": sorted(seen), "registered": now.isoformat(timespec="seconds"), "approval": None}
     write_json_atomic(x, f)
     return x
@@ -430,6 +479,18 @@ def rule(root: Path, spec: str, commit: str = "HEAD") -> str:
 def _one_rule(a: tuple[str, set[str]], b: tuple[str, set[str]]) -> bool:
     """File chính của ý này là một file của ý kia, hoặc ngược lại, sau khi bỏ tên, số và chữ. File dùng chung đổi thế nào cũng không che được."""
     return a[0] in b[1] or b[0] in a[1]
+
+
+def known_rules(root: Path) -> dict[str, str]:
+    """{dấu của mỗi file mà một ý trong sổ dùng: số của ý đó}. Hồ sơ hay commit không đọc được ở đây thì bỏ qua: `register` mới là chỗ chặn."""
+    out: dict[str, str] = {}
+    for f in sorted((Path(root) / IDEAS).glob("0??.json")):
+        try:
+            x = load(root, f.stem)
+            out |= dict.fromkeys(_bones(root, x["strategy"], x["frozen"]["commit"])[1], f.stem)
+        except (NotAllowed, lock.Unsure):
+            continue
+    return out
 
 
 def twins(root: Path, spec: str, commit: str, locks: Mapping[str, Mapping], words: Mapping[str, str]) -> list[str]:

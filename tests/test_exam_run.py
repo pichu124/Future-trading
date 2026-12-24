@@ -1,4 +1,5 @@
 """Chạy thi trọn đường: diễn tập → khoá → chấm trong tiến trình riêng → một chữ. Kho git cục bộ, nến giả; không đụng GitHub."""
+import hashlib
 import json
 import os
 import re
@@ -21,6 +22,7 @@ from backtest.exam import bars, idea_process, lock, registry
 from backtest.exam import run as R
 from backtest.exam.rules import DAT, KHONG, RULES
 from tests.exam_tools import FIRST, IDEA, LAST, REPO, WINDOWS, edit, exam_store, sessions, small_tree, write_manifest
+from tests.test_template import IDEA as TEMPLATE_IDEA
 
 NOW = datetime(2027, 2, 1, 9)
 TODAY = NOW.date()
@@ -1084,6 +1086,7 @@ class TestCommandLine:
         row, = self.yard_log(w)
         assert (row["idea"], row["net_adr"], row["title"], row["kind"]) == ("006", 3.2, TEXT["title"], TEXT["kind"])
         assert row["rule"] == registry.rule(w.place.root, "strategy.y_moi:FirstHour")            # để lần thử sau dưới tên khác vẫn được cộng vào
+        assert row["code"] == hashlib.sha256((w.place.root / "strategy/y_moi.py").read_bytes()).hexdigest()       # để đo lại y nguyên thì không tính thêm
 
     def test_registering_again_is_the_newest_version_too(self, w, register, capfd):
         """Bản cũ đã duyệt ở máy có đồng hồ chạy nhanh: đăng ký bản mới ở đây rồi thì `run` ở máy kia phải biết bản đó đã cũ. Còn người đăng ký
@@ -1123,11 +1126,42 @@ class TestCommandLine:
 
     def test_the_person_who_approves_sees_how_often_it_was_measured(self, w, register, capfd):
         """Đo rồi sửa rồi đo lại cho tới khi đẹp thì con số cuối nói ít đi: người duyệt phải biết là lần thứ mấy."""
-        registry.log_yard(w.place.root, "001", "strategy.y_001:FirstHour", "ab", {"net_adr": 9.0}, TODAY)       # số đo của ý khác
-        for net in (-1.0, 0.0, 3.2):
-            register({**YARD, "net_adr": net})
-        assert registry.load(w.place.root, "006")["measured"] == 3
-        assert "Phải nói với người duyệt: ý này đã được đo 3 lần ở sân tập" in capfd.readouterr().out
+        registry.log_yard(w.place.root, "001", "strategy.y_001:FirstHour", "ab", {"net_adr": 9.0, "kind": "khác"}, TODAY)       # ý khác
+        for i, net in enumerate((-1.0, 0.0, 3.2, 3.2)):
+            if i < 3:
+                edit(w.place.root / "strategy/y_moi.py", f"min_move: float = 0.0{i + 2}", f"min_move: float = 0.0{i + 3}")
+                commit(w.place.root)
+            register({**YARD, "net_adr": net})                      # lượt cuối: đo lại y nguyên thì không phải một lần thử nữa
+        x, out = registry.load(w.place.root, "006"), capfd.readouterr().out
+        assert x["measured"] == 3 and x["tried"] == {"times": 4, "rules": 2, "kinds": 2}
+        assert "Phải nói với người duyệt: ý này đã được đo 3 lần ở sân tập, trong tổng số 4 lần đo của 2 luật, 2 kiểu" in out
+
+    def test_a_first_measurement_is_told_too(self, w, register, capfd):
+        """Ý sửa một chút trên đường sang strategy/ thì trông như mới đo lần đầu: tổng số lần thử vẫn phải nói ra."""
+        for i in range(7):
+            registry.log_yard(w.place.root, "", f"research/exam/yard/2027-01/y{i}.py", "ab", {"rule": str(i), "kind": "đà"}, TODAY)
+        assert register(YARD) == 0
+        assert "Phải nói với người duyệt: ý này đã được đo 1 lần ở sân tập, trong tổng số 8 lần đo của 8 luật, 2 kiểu" in capfd.readouterr().out
+
+    def test_what_the_ai_measured_on_a_branch_of_its_own_is_counted(self, w, register, capfd):
+        """AI đo trên nhánh của nó rồi chỉ chuyển file ý sang: sổ nằm lại ở nhánh đó, mà người duyệt vẫn phải nghe đủ số lần."""
+        ai, rule = w.machine("may2"), registry.rule(w.place.root, "strategy.y_moi:FirstHour")
+        for i in range(3):
+            registry.log_yard(ai.root, "", "research/exam/yard/2027-01/y.py", "ab", {"rule": rule, "kind": "đà", "code": str(i), "bars": "ab"}, TODAY)
+        w.push(ai, "ai/thang-1")
+        assert register(YARD) == 0
+        assert "ý này đã được đo 4 lần ở sân tập, trong tổng số 4 lần đo của 1 luật" in capfd.readouterr().out
+        assert len(self.yard_log(w)) == 4 and registry.load(w.place.root, "006")["measured"] == 4
+
+    def test_the_person_who_approves_is_told_when_the_way_in_and_out_is_not_the_common_one(self, w, register, monkeypatch, capfd):
+        """Bạn chỉ duyệt khuôn chung một lần: ý tự viết cách vào, ra thì phải đọc cả phần đó."""
+        assert register(YARD) == 0
+        assert registry.load(w.place.root, "006")["off_template"] == ["lớp FirstHour không kế thừa Template (strategy/template.py)"]
+        assert re.search("Phải nói với người duyệt: ý này không theo khuôn .*không kế thừa Template", capfd.readouterr().out)
+        (w.place.root / "strategy/y_khuon.py").write_text(TEMPLATE_IDEA, encoding="utf-8", newline="\n")
+        commit(w.place.root)
+        assert self.go(w, "register", "007", "--strategy", "strategy.y_khuon:FirstHour", *asked()) == 0
+        assert registry.load(w.place.root, "007")["off_template"] == [] and "không theo khuôn" not in capfd.readouterr().out
 
     def test_the_person_who_approves_is_told_about_a_lookalike(self, w, register, capfd):
         lock.acquire(w.place, "002", git(w.place.root, "rev-parse", "HEAD"), w.note("002"))

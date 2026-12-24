@@ -6,12 +6,17 @@
   khuôn** (bốn điều viết bằng lời ở đầu `docs/san_tap.md`).
 - `python -m backtest.exam try <file hoặc thư mục>`: đo cả loạt ý ở `research/exam/yard/<YYYY-MM>/` bằng đúng máy chấm, song song, khoảng 11 giây một ý. File nào thiếu tên,
   kiểu, lý do, nguồn, hoặc phạm bộ soát code thì nêu hết lỗi và chưa đo ý nào. Mỗi lần đo một dòng ở `research/exam/yard_log.jsonl`; `n_trials` không đổi (15).
-- Người duyệt được báo luật này đã đo mấy lần, kể cả dưới tên hay tham số khác, trong tổng số bao nhiêu lần đo, bao nhiêu luật, bao nhiêu kiểu.
+- Người duyệt được báo luật này đã đo mấy lần, kể cả dưới tên hay tham số khác, trong tổng số bao nhiêu lần đo, bao nhiêu luật, bao nhiêu kiểu. Sổ tự gom dòng ở mọi nhánh.
+- Ba người soát độc lập và hai người kiểm chéo nêu 34 phát hiện (một số trùng nhau), đã sửa trước khi đo ý nào. Đáng kể: (1) khuôn hỏi ý từ 09:15 đúng lúc bot vừa cho vào ⇒ đồng hồ
+  máy chậm một giây là mất lệnh cả ngày ⇒ nay từ 09:16; (2) ý tự đổi được `self.hold` giữa chừng, tức là chốt lời lén, mà sổ vẫn ghi số cũ ⇒ nay từ chối; (3) kho nến
+  thiếu thì lời báo xui phiên AI tải cả nến phòng thi ⇒ nay luôn là `--yard`; (4) sửa dần một file, hoặc đo ở nhánh chưa gộp, thì người duyệt nghe số lần đo thấp hơn thật;
+  (5) bốn luật viết bằng lời thiếu một cách ra: chạm giới hạn lỗ ngày.
+- Ý không theo khuôn vẫn đăng ký được, nhưng máy nói rõ với người duyệt và ghi vào hồ sơ (`off_template`). Khuôn đổi dù một chữ thì lệnh đo từ chối (`practice.TEMPLATE`).
 - `scripts/import_entrade_1m.py --yard`: chỉ tải các ngày của sân tập vào kho riêng `data/ext/entrade_yard`, để phiên AI không cầm nến phòng thi.
-- Thử máy bằng 107 ý ngẫu nhiên trên nến giả: −0,042 ADR mỗi lệnh, đúng bằng phí và trượt giá (phần còn lại −0,003 ± 0,012).
+- Thử máy bằng 108 ý ngẫu nhiên trên nến giả: −0,042 ADR mỗi lệnh, đúng bằng phí và trượt giá (phần còn lại −0,002 ± 0,005).
 - Sửa kèm một lỗi có sẵn ở máy đo sân tập: kho nến hỏng ở đoạn sau mà ý dở ngay ở đoạn đầu thì ý bị ghi "không ra tín hiệu" trên một kho hỏng ⇒ nay soát đủ hai đoạn
   trước khi hỏi ý.
-- Test: `tests/test_template.py`, `tests/test_exam_practice.py`; 49 lỗi cài cố ý, mười cái lọt lần đầu nay đều có test giữ. Hướng dẫn: `docs/san_tap.md`.
+- Test: `tests/test_template.py`, `tests/test_exam_practice.py`; 118 lỗi cài cố ý, 17 cái lọt lần đầu nay đều có test giữ. Hướng dẫn: `docs/san_tap.md`.
 - Chưa đo ý thật nào. Hai ô `exam.*` trong `settings.yaml` còn trống nên lệnh `try` từ chối tới khi có kết quả kiểm toán chi phí.
 
 ## 2026-12-24 — Công cụ kiểm toán chi phí lần 2 (backtest/stop_audit.py, backtest/cost_audit.py) — bước 0 của "AI đề xuất, máy chấm"
