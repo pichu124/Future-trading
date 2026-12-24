@@ -165,6 +165,17 @@ def _elsewhere(place: lock.Place, used: Mapping[str, Mapping]) -> str:
     return f", chưa kể {' và '.join(out)}" if out else ""
 
 
+def _runs(idea: str, books: Mapping[str, ledger.Book], today: date, cal: TradingCalendar) -> tuple[list[str], bool]:
+    """(các lượt chạy thử của ý, bằng lời; có lượt nào đang kẹt hay sổ hỏng không)."""
+    out, trouble = [], False
+    for name, what in ((idea, ""), (idea + ledger.AGAIN, "lượt thứ hai: ")):
+        book = books.get(name, ledger.Book([]))
+        bad = [x for x in (ledger.stuck(book.rows, today, cal) if book.rows else "", book.trouble) if x]
+        out += ([what + ledger.status(book.rows)] if book.rows else []) + bad
+        trouble = trouble or bool(bad)
+    return out, trouble
+
+
 def overview(place: lock.Place, now: datetime) -> tuple[list[str], bool]:
     """(mỗi ý một dòng, quỹ, khoá trên GitHub; có chỗ nào hỏng không). Không có con số lãi lỗ nào."""
     out: list[str] = []
@@ -173,10 +184,9 @@ def overview(place: lock.Place, now: datetime) -> tuple[list[str], bool]:
     books, twice = ledger.books(place, there), registry.doubled(place.root)
     trouble = bool(twice)
     cal = TradingCalendar.from_dates(load_holidays(place.root / forward.HOLIDAYS))
-    for idea in sorted({*locks, *books, *runner.registered(place, there)}):
+    for idea in sorted({*locks, *map(ledger.idea_of, books), *runner.registered(place, there)}):
         book = books.get(idea, ledger.Book([]))
-        late = ledger.stuck(book.rows, now.date(), cal) if book.rows else ""
-        said = [x for x in (ledger.status(book.rows) if book.rows else "", late, book.trouble) if x]
+        said, wrong = _runs(idea, books, now.date(), cal)
         note = locks[idea]["note"] if idea in locks else None
         try:
             branch, x = _record(place, there, idea, note["content"] if note else book.rows[0]["content"] if book.rows else "")
@@ -184,7 +194,7 @@ def overview(place: lock.Place, now: datetime) -> tuple[list[str], bool]:
             line = f"{title}: {'; '.join([*_state(x, note, words.get(idea, ''), book), *said])}"
         except registry.NotAllowed as e:                            # hồ sơ hỏng: các ý khác vẫn phải hiện ra
             line, trouble = "; ".join([e.args[0], *said]), True
-        trouble = trouble or bool(book.trouble or late)
+        trouble = trouble or wrong
         out.append(f"{idea}  {line}")
     out.append(". ".join([f"Quỹ: đã dùng {registry.trials_used(place.root)}/{RULES.quota} lượt{_elsewhere(place, {**ledger.taken(books)[0], **locks})}", *twice]) + ".")
     if registry.time_is_up(locks, words, now.date()):

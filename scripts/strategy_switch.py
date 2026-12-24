@@ -1,13 +1,17 @@
-"""Bật và xem các chiến lược của bot: luật trần sụt giảm, CLAUDE.md mục 5. Hướng dẫn: docs/runner.md, mục "Luật tự tắt".
+"""Bật, xem và mở lại các chiến lược của bot: luật trần sụt giảm, CLAUDE.md mục 5. Hướng dẫn: docs/runner.md, mục "Luật tự tắt".
 
     python scripts/strategy_switch.py on strategy.morning_momentum:MorningMomentum             # bật cho chạy giấy
     python scripts/strategy_switch.py on strategy.morning_momentum:MorningMomentum --live      # bật cho chạy thật
     python scripts/strategy_switch.py status                                                   # tổng lãi, khoá của mọi chiến lược
+    python scripts/strategy_switch.py reopen strategy.y_004:TenLop                             # xin mở lại một chiến lược đã bị khoá
 
 Gõ trên máy chạy bot, lúc bot đang tắt. Mỗi chiến lược chỉ cần bật một lần cho mỗi chế độ; gõ lại không mất số cũ. Lệnh này không đặt lệnh mua bán nào, và
 `--live` ở đây chỉ mở sổ đếm: muốn giao dịch thật vẫn phải qua đủ các chốt của bot.
 
-Mã thoát: 0 = xong, 1 = chưa làm được, màn hình nói vì sao.
+`reopen` lần đầu thì bắt đầu một lượt chạy thử mới trên phiên mới (docs/chay_thu.md), các lần sau thì xem nó tới đâu. Chỉ khi lượt đó ra XÁC NHẬN lệnh mới bỏ
+khoá, và mỗi chiến lược một lần.
+
+Mã thoát: 0 = xong, 1 = chưa làm được, màn hình nói vì sao, 130 = bạn bấm Ctrl+C.
 """
 from __future__ import annotations
 
@@ -30,8 +34,7 @@ from monitoring.logger import setup_logging  # noqa: E402
 from recorder.tick_recorder import assert_not_in_sync_folder  # noqa: E402
 from utils.text import vn  # noqa: E402
 
-RESTART = ('Bot đọc số này lúc khởi động. Nếu hôm nay bot đã tự thoát vì chiến lược chưa bật thì cho nó chạy lại: Start-ScheduledTask -TaskName '
-           '"VN30F Paper Runner"')
+RESTART = 'Bot đọc số này lúc khởi động. Nếu hôm nay bot đã tự thoát thì cho nó chạy lại: Start-ScheduledTask -TaskName "VN30F Paper Runner"'
 
 
 @contextmanager
@@ -72,6 +75,27 @@ def switch_on(spec: str, mode: str, settings: Settings, now: datetime) -> str:
     return f"{said}\n{RESTART}" if mode == "paper" else said
 
 
+def reopen(spec: str, settings: Settings, now: datetime, place=None) -> str:
+    """Bỏ khoá khi lượt chạy thử thứ hai đã XÁC NHẬN; chưa có lượt đó thì bắt đầu nó. Mọi ngả khác đều ném `NotNow` và để nguyên khoá."""
+    from backtest.exam import forward, ledger                       # chỉ lệnh này cần tới phòng thi
+    from backtest.exam.__main__ import EXPECTED, here
+    check_allowed_machine(settings.get("live.allowed_machine"))
+    since = StrategyFile(settings.path("paths.state_dir"), spec, "paper").may_reopen()
+    print("Đang hỏi GitHub về lượt chạy thử của chiến lược này…", flush=True)
+    try:
+        idea, rows = forward.second(place or here(settings), now, spec, since)
+    except EXPECTED as exc:
+        raise NotNow(exc.args[0]) from None
+    word, so_far = ledger.progress(rows)["word"], f"Lượt chạy thử thứ hai của ý {idea}: {ledger.status(rows)}."
+    if not word:
+        raise NotNow(f"Chưa mở lại được. {so_far} Sổ được ghi thêm mỗi thứ Bảy. Khi nào nó ra {ledger.YES} thì gõ lại đúng lệnh này để bỏ khoá.")
+    if word != ledger.YES:
+        raise NotNow(f"Không mở lại được nữa. {so_far} Mỗi ý chỉ được chạy thử lại một lần.")
+    with _bot_off(settings) as state:
+        StrategyFile(state, spec, "paper").reopen(idea, now)
+    return f"Đã mở khoá, tổng lãi đếm lại từ 0. {so_far} Đây là lần mở lại duy nhất: chạm trần lần nữa thì chiến lược bị khoá hẳn.\n{RESTART}"
+
+
 def status(state: Path, ceiling: float) -> tuple[str, bool]:
     """(tổng lãi và khoá của mọi chiến lược đã bật, có file nào hỏng không)."""
     lines, broken = [], False
@@ -91,18 +115,21 @@ def status(state: Path, ceiling: float) -> tuple[str, bool]:
     return "\n".join(lines) or "Chưa bật chiến lược nào trên máy này.", broken
 
 
-def main(argv: Optional[Sequence[str]] = None, *, settings: Optional[Settings] = None, now: Optional[datetime] = None) -> int:
-    ap = argparse.ArgumentParser(description="Bật và xem các chiến lược của bot (luật trần sụt giảm)")
-    sub = ap.add_subparsers(dest="what", required=True, metavar="{on,status}")
+def main(argv: Optional[Sequence[str]] = None, *, settings: Optional[Settings] = None, now: Optional[datetime] = None, place=None) -> int:
+    ap = argparse.ArgumentParser(description="Bật, xem và mở lại các chiến lược của bot (luật trần sụt giảm)")
+    sub = ap.add_subparsers(dest="what", required=True, metavar="{on,status,reopen}")
     on = sub.add_parser("on", help="bật một chiến lược; mỗi chiến lược một lần cho mỗi chế độ")
     on.add_argument("strategy", help="module:Class, vd strategy.morning_momentum:MorningMomentum")
     on.add_argument("--live", action="store_true", help="cho chạy thật; không có cờ này là cho chạy giấy")
     sub.add_parser("status", help="tổng lãi và khoá của mọi chiến lược đã bật")
+    sub.add_parser("reopen", help="xin mở lại một chiến lược đã bị khoá: cần một lượt chạy thử mới trên phiên mới").add_argument("strategy", help="module:Class")
     a = ap.parse_args(argv)
     settings, now, broken = settings or load_settings(), now or SystemClock().now(), False
     try:
         if a.what == "on":
             text = switch_on(a.strategy, "live" if a.live else "paper", settings, now)
+        elif a.what == "reopen":
+            text = reopen(a.strategy, settings, now, place)
         else:
             text, broken = status(settings.path("paths.state_dir"), settings.require("risk.max_strategy_drawdown_points"))
     except OSError as exc:
@@ -111,6 +138,9 @@ def main(argv: Optional[Sequence[str]] = None, *, settings: Optional[Settings] =
     except (NotNow, MachineNotAllowed, ValueError) as exc:
         print(exc, file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("Đã dừng. Làm tiếp: gõ lại đúng lệnh vừa rồi.", file=sys.stderr)
+        return 130
     print(text)
     return 1 if broken else 0
 

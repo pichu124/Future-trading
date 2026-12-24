@@ -7,6 +7,7 @@ Lãi lỗ chỉ được nhìn sau 120 / 240 / 480 phiên ĐÃ CHƠI.
 - Dòng đầu lên GitHub trước phiên đầu tiên, và bản lên trước là bản đúng: xoá đi làm lại không đổi được gì.
 - Nến của một phiên là BẢN ĐẦU TIÊN được lưu sau khi phiên đó xong (SSI có sửa ngược); mỗi dòng ghi dấu của đúng những file đã dùng.
 - Phiên đã ghi thì chính sổ nói ngày nào là phiên; sửa lịch nghỉ sau đó chỉ ảnh hưởng tới các phiên chưa ghi.
+- Một ý chỉ chạy thử lần thứ hai khi bot đã khoá nó vì chạm trần sụt giảm và người dùng xin mở lại (`second`).
 """
 from __future__ import annotations
 
@@ -253,6 +254,11 @@ def _changed(place: lock.Place, commit: str, x: Mapping) -> list[str]:
     return [d for d, sha in registry.trees(place.root, commit).items() if x["frozen"]["trees"].get(d) != sha]
 
 
+def _must_be_measured(place: lock.Place, job: Job) -> None:
+    if other := _changed(place, job.commit, job.x):
+        raise lock.Tampered(f"thư mục {', '.join(other)} ở commit {job.commit[:12]} khác bản đã đo ở sân tập. Báo người dùng")
+
+
 # ------------------------------------------------------------------- chơi ----
 
 @contextmanager
@@ -267,7 +273,7 @@ def _tree(place: lock.Place, commit: str, cal: TradingCalendar) -> Iterator[tupl
 
 def _play(tree: Path, idea: str, start: str, data: Sequence[Bar], out: Path) -> dict:
     """Giao việc cho tiến trình chấm của bản đóng băng. α và các mốc nhìn cũng do bản đó trả lời."""
-    task = {"idea": idea, "start": start, "bars": [[b.symbol, b.start.isoformat(), b.open, b.high, b.low, b.close] for b in data]}
+    task = {"idea": ledger.idea_of(idea), "start": start, "bars": [[b.symbol, b.start.isoformat(), b.open, b.high, b.low, b.close] for b in data]}
     out.mkdir()
     (f := out / "viec.json").write_text(json.dumps(task), encoding="utf-8")
     code, said = runner.child(tree, "forward", f, out, timeout=runner.SCORING_SECONDS)
@@ -324,7 +330,7 @@ def _same(rows: Rows, mine: Rows) -> None:
 # ---------------------------------------------------------- một ý, một lần ----
 
 def _name(idea: str, job: Job) -> str:
-    return f"Ý {idea} “{job.x['title']}”"
+    return f"Ý {ledger.idea_of(idea)} “{job.x['title']}”" + ", lượt chạy thử thứ hai" * idea.endswith(ledger.AGAIN)
 
 
 def _nothing_new(idea: str, job: Job, rows: Rows) -> str:
@@ -359,7 +365,8 @@ def _begin(week: Week, idea: str, job: Job) -> Rows:
                          f"lần chạy đầu tiên từ tối {vn(free - timedelta(1))} sẽ tự bắt đầu")
     if not cal.known(start.year):
         raise NotAllowed(_unknown(start.year))
-    keep = ledger.snapshot(week.place, idea, job.commit) if registry.skips_exam(job.x) else ""     # đã thi thì tag của khoá giữ code
+    # đã thi thì tag của khoá giữ code; lượt thứ hai thì sổ của lượt đầu đã giữ
+    keep = ledger.snapshot(week.place, idea, job.commit) if registry.skips_exam(job.x) and idea == ledger.idea_of(idea) else ""
     job = replace(job, commit=keep or job.commit)
     with _tree(week.place, job.commit, cal) as (tree, out):
         got = _play(tree, idea, str(start), [], out)               # chưa đưa nến nào: chỉ hỏi ý cần bao nhiêu phiên lịch sử, và luật của bản khoá
@@ -401,6 +408,8 @@ def _more(week: Week, idea: str, job: Job, rows: Rows) -> None:
             week.say(_look_line(x, mine[0]["alpha"], pages[x["look"]]))
         if "closed" in x:
             week.say(f"  Code của ý báo lỗi ở phiên {vn(x['closed'])}: {BROKE}. Sửa code là một ý mới, phải đăng ký bằng số chưa dùng.")
+    if idea != ledger.idea_of(idea) and ledger.progress(mine)["word"] == YES:
+        week.say(f"  Người dùng mở lại được chiến lược: trên máy chạy bot, tắt bot rồi gõ python scripts/strategy_switch.py reopen {job.x['strategy']}")
 
 
 def _again(week: Week, idea: str, job: Job, rows: Rows) -> None:
@@ -437,16 +446,55 @@ def _look_line(x: Mapping, alpha: float, page: Path) -> str:
             f"{number(alpha, '.3g')}): {x['word']}. Báo cáo cho người dùng: {page}")
 
 
-def run(place: lock.Place, now: datetime, reports: Path, gone: Iterable[date] = (), again: str = "", say: Callable[[str], None] = print) -> int:
-    """Mỗi ý ở bước chạy thử: thêm các phiên vừa lưu; hoặc chỉ làm lại báo cáo của ý `again`. Ý này trục trặc thì các ý khác vẫn chạy.
-    Mã thoát 1 = còn việc phải làm."""
+def _github(place: lock.Place, now: datetime, reports: Path, gone: Iterable[date], say: Callable[[str], None]):
+    """(lần gõ lệnh này, nhánh, khoá, chữ, sổ), sau khi tải GitHub về và chắc khoá còn nguyên."""
     there = runner.branches(place)
     registry.clean(place.root, but=(registry.YARD_LOG,))
     if bad := lock.audit(place):
         raise lock.Tampered("; ".join(bad))
-    locks, words, books = lock.locked(place), lock.results(place), ledger.books(place, there)
-    files = _files(place, there[ARCHIVE])
-    week = Week(place, files, TradingCalendar.from_dates(load_holidays(place.root / HOLIDAYS)), now.date(), reports, frozenset(gone), say)
+    cal = TradingCalendar.from_dates(load_holidays(place.root / HOLIDAYS))
+    week = Week(place, _files(place, there[ARCHIVE]), cal, now.date(), reports, frozenset(gone), say)
+    return week, there, lock.locked(place), lock.results(place), ledger.books(place, there)
+
+
+def second(place: lock.Place, now: datetime, spec: str, locked_at: datetime, say: Callable[[str], None] = print) -> tuple[str, Rows]:
+    """Lượt chạy thử thứ hai, điều kiện để mở lại chiến lược `spec` mà bot đã khoá lúc `locked_at` (scripts/strategy_switch.py): (số của ý, sổ của lượt đó).
+    Chưa có sổ thì ghi dòng đầu ngay, đúng code và luật của lượt đầu; từ đó `run` ghi tiếp mỗi tuần. Mỗi ý một lần."""
+    week, there, locks, words, books = _github(place, now, Path(), (), say)
+    first = {i: b.rows for i, b in books.items() if b.rows and i == ledger.idea_of(i)}
+    mine = {i: rows for i, rows in first.items() if registry.as_locked(place.root, i, rows[0])["strategy"] == spec}
+    if not mine:
+        raise NotAllowed(f"{spec} không có sổ chạy thử nào, mà chỉ ý đã được {YES} mới mở lại được. Muốn dùng tiếp nó thì đăng ký như một ý mới "
+                         "(docs/phong_thi.md)")
+    if not (done := [i for i, rows in mine.items() if ledger.progress(rows)["word"] == YES]):
+        raise NotAllowed(f"chỉ ý đã được {YES} mới mở lại được. " + ". ".join(f"Ý {i} chưa được: {ledger.status(rows)}" for i, rows in mine.items()))
+    here, differ = registry.sources(place.root, spec), {}
+    for i in done:
+        was = registry.sources(place.root, spec, mine[i][0]["commit"])
+        differ[i] = sorted(f for f in {*here, *was} if here.get(f) != was.get(f))
+    if not (same := [i for i in done if not differ[i]]):
+        raise NotAllowed(f"{', '.join(differ[done[-1]])} ở đây khác bản đã được {YES} (ý {done[-1]}), nên chạy thử lại bản cũ không nói gì về bản bot đang "
+                         "chạy. Trả code về bản cũ rồi gõ lại, hoặc đăng ký bản mới như một ý mới, trong file mang tên khác")
+    idea, again = same[-1], same[-1] + ledger.AGAIN
+    for book in (books[idea], books.get(again, ledger.Book([]))):
+        if book.trouble:
+            raise lock.Tampered(book.trouble)
+    if again not in books:
+        job = _job(place, there, idea, mine[idea], locks, words)
+        _must_be_measured(place, job)
+        books[again] = ledger.Book(_begin(week, again, job))
+        runner.archive_only_grows(place)
+    rows = books[again].rows
+    if date.fromisoformat(rows[0]["start"]) <= locked_at.date():
+        raise NotAllowed(f"lượt chạy thử thứ hai của ý {idea} bắt đầu từ {vn(rows[0]['start'])}, trước lúc chiến lược bị khoá ({locked_at:%d/%m/%Y}), nên "
+                         "không nói gì về những phiên sau đó. Mỗi ý chỉ được chạy thử lại một lần: không mở lại được nữa")
+    return idea, rows
+
+
+def run(place: lock.Place, now: datetime, reports: Path, gone: Iterable[date] = (), again: str = "", say: Callable[[str], None] = print) -> int:
+    """Mỗi ý ở bước chạy thử: thêm các phiên vừa lưu; hoặc chỉ làm lại báo cáo của ý `again`. Ý này trục trặc thì các ý khác vẫn chạy.
+    Mã thoát 1 = còn việc phải làm."""
+    week, there, locks, words, books = _github(place, now, reports, gone, say)
     ideas, busy, trouble = [again] if again else sorted({*books, *locks, *runner.registered(place, there)}), False, 0
     for idea in ideas:
         book = books.get(idea, ledger.Book([]))
@@ -455,11 +503,10 @@ def run(place: lock.Place, now: datetime, reports: Path, gone: Iterable[date] = 
                 raise NotAllowed("chưa có sổ chạy thử")
             if book.trouble:
                 raise lock.Tampered(book.trouble)
-            if not (job := _job(place, there, idea, book.rows, locks, words)):
+            if not (job := _job(place, there, ledger.idea_of(idea), book.rows, locks, words)):
                 continue
             busy = True
-            if other := _changed(place, job.commit, job.x):
-                raise lock.Tampered(f"thư mục {', '.join(other)} ở commit {job.commit[:12]} khác bản đã đo ở sân tập. Báo người dùng")
+            _must_be_measured(place, job)
             if again:
                 _again(week, idea, job, book.rows)
             elif not book.rows:
@@ -477,7 +524,7 @@ def run(place: lock.Place, now: datetime, reports: Path, gone: Iterable[date] = 
     if not busy and not trouble:
         say("Chưa có ý nào ở bước chạy thử.")
     if busy and not again:
-        newest, due = max((d for _, d in files.first), default=date.min), week.cal.previous_trading_day(now.date())
+        newest, due = max((d for _, d in week.files.first), default=date.min), week.cal.previous_trading_day(now.date())
         if newest < due:
             say(f"Kho nến mới lưu tới {vn(newest)}; các phiên tới {vn(due)} chưa lưu (docs/ssi_archive.md).")
     return trouble

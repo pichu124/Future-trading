@@ -188,7 +188,10 @@ class StrategyFile:
 
     def may_reopen(self) -> datetime:
         """Bị khoá lúc nào, nếu còn được mở lại; không thì ném `NotNow`."""
-        doc = self._read()
+        try:
+            doc = self._read()
+        except NotNow as exc:
+            raise NotNow(f"{exc}. Lấy lại số cũ và khoá cũ từ log trước đã:\n{self.command('on')}") from None
         if not doc["lock"]:
             raise NotNow("Chiến lược này không bị khoá.")
         if doc["reopened"]:

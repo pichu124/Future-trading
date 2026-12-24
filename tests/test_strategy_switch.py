@@ -1,4 +1,4 @@
-"""Lệnh người dùng gõ cho luật trần sụt giảm (scripts/strategy_switch.py): bật từng chiến lược, xem tổng lãi."""
+"""Lệnh người dùng gõ cho luật trần sụt giảm (scripts/strategy_switch.py): bật từng chiến lược, xem tổng lãi, mở lại sau khi bị khoá."""
 import json
 import logging
 import os
@@ -10,10 +10,12 @@ from pathlib import Path
 
 import pytest
 
+from backtest.exam import forward, lock, registry
 from core.models import StrategyTotal
-from core.settings import Settings, load_settings
+from core.settings import MissingSetting, Settings, load_settings
 from live.instance_lock import InstanceLock
 from live.strategy_file import Held, StrategyFile
+from monitoring.logger import setup_logging
 from scripts import strategy_switch as S
 
 SPEC = "strategy.morning_momentum:MorningMomentum"
@@ -30,18 +32,22 @@ class World:
         self.settings = Settings({**raw, "paths": {**raw["paths"], "state_dir": str(self.state), "log_dir": str(self.logs)},
                                   "live": {**raw["live"], "allowed_machine": socket.gethostname()}})
 
-    def type(self, *args, now=NOW, settings=None):
+    def type(self, *args, now=NOW, settings=None, place=None):
         """(mã thoát, chữ in ra) khi người dùng gõ lệnh."""
         self.capfd.readouterr()
-        code = S.main([*args], settings=settings or self.settings, now=now)
+        code = S.main([*args], settings=settings or self.settings, now=now, place=place)
         out, err = self.capfd.readouterr()
         return code, out + err
 
     def bot(self, spec=SPEC, mode="paper", held=(), **total):
-        """Bot chạy một ngày rồi ghi file."""
-        f = StrategyFile(self.state, spec, mode)
-        f.load()
-        f.save(StrategyTotal(**total), held)
+        """Bot chạy một ngày rồi ghi file. Như bot thật, lần ghi nào cũng có trong log ngày của bot."""
+        handler, f = setup_logging(self.logs, console=False), StrategyFile(self.state, spec, mode)
+        try:
+            f.load()
+            f.save(StrategyTotal(**total), held)
+        finally:
+            logging.getLogger().removeHandler(handler)
+            handler.close()
 
     def locked(self, spec=SPEC, mode="paper"):
         self.bot(spec, mode, net=-60.0, peak=140.0, locked="Đã tụt 200,0 điểm (docs/runner.md)", locked_at=LATER)
@@ -196,10 +202,135 @@ def test_status_says_a_damaged_file(w):
     assert f.read_bytes() == b"\0" * 40
 
 
+# ------------------------------------------------------------------ mở lại ----
+
+EVENING = datetime(2027, 1, 12, 20, 0)
+
+
+class Run:
+    """Đứng thay `forward.second`: lượt chạy thử thứ hai đang ở đâu. Đi hết đường thật thì xem TestASecondRun trong tests/test_exam_forward.py."""
+
+    def __init__(self, monkeypatch):
+        self.asked, self.end, self.refuses = [], [], None
+        monkeypatch.setattr(forward, "second", self.second)
+
+    def second(self, place, now, spec, locked_at, say=print):
+        self.asked.append((spec, now, locked_at))
+        if self.refuses:
+            raise self.refuses
+        return "004", [{"start": "2027-01-13", "looks": [120, 240, 480]}, *self.end]
+
+
+@pytest.fixture
+def run(monkeypatch):
+    return Run(monkeypatch)
+
+
+@pytest.fixture
+def shut(w):
+    """Chiến lược đã bị khoá lúc 10:31 ngày 12/01/2027."""
+    w.type("on", SPEC)
+    w.locked()
+    return w
+
+
+LOOK = {"look": 120, "day": "2027-07-05", "p": 0.01, "net_adr": 1.0, "trades": 118}
+
+
+def test_a_locked_strategy_waits_for_its_new_run(shut, run):
+    f = StrategyFile(shut.state, SPEC, "paper").path
+    was = f.read_bytes()
+    code, said = shut.type("reopen", SPEC, now=EVENING)
+    assert code == 1 and run.asked == [(SPEC, EVENING, LATER)]
+    assert "Chưa mở lại được" in said and "ý 004" in said and "còn 120 phiên" in said and "gõ lại đúng lệnh này" in said
+    assert f.read_bytes() == was and not (shut.state / "bot.lock").exists()
+
+
+def test_it_opens_when_the_new_run_confirms_the_idea(shut, run):
+    run.end = [LOOK | {"word": "XÁC NHẬN"}]
+    code, said = shut.type("reopen", SPEC, now=EVENING)
+    assert code == 0 and "Đã mở khoá" in said and "đếm lại từ 0" in said and "lần mở lại duy nhất" in said
+    assert 'Start-ScheduledTask -TaskName "VN30F Paper Runner"' in said
+    total = shut.total()
+    assert (total.locked, total.unusable, total.net, total.peak) == ("", "", 0.0, 0.0)
+    doc = json.loads(StrategyFile(shut.state, SPEC, "paper").path.read_text(encoding="utf-8"))
+    assert doc["reopened"] == {"at": EVENING.isoformat(), "idea": "004"} and doc["past"][0]["paper"]["net"] == -60.0
+    assert not (shut.state / "bot.lock").exists()
+
+
+def test_it_opens_only_once(shut, run):
+    run.end = [LOOK | {"word": "XÁC NHẬN"}]
+    shut.type("reopen", SPEC, now=EVENING)
+    code, said = shut.type("reopen", SPEC, now=EVENING)            # gõ lại khi đã mở: không có gì để mở
+    assert code == 1 and "không bị khoá" in said
+    shut.locked()
+    code, said = shut.type("reopen", SPEC, now=EVENING)
+    assert code == 1 and "một lần" in said and len(run.asked) == 1 and shut.total().locked
+
+
+@pytest.mark.parametrize("end", [[LOOK | {"word": "KHÔNG XÁC NHẬN"}], [{"closed": "2027-02-01", "word": "CODE HỎNG"}]])
+def test_a_run_that_did_not_confirm_keeps_it_locked_for_good(shut, run, end):
+    run.end = end
+    code, said = shut.type("reopen", SPEC, now=EVENING)
+    assert code == 1 and "Không mở lại được nữa" in said and end[0]["word"] in said and "gõ lại" not in said and shut.total().locked
+
+
+@pytest.mark.parametrize("why", [registry.NotAllowed("chưa được XÁC NHẬN"), lock.Tampered("sổ bị xoá"), lock.Unsure("GitHub không trả lời"),
+                                 MissingSetting("ô còn trống")])
+def test_what_the_new_run_refuses_is_said(shut, run, why):
+    run.refuses = why
+    code, said = shut.type("reopen", SPEC, now=EVENING)
+    assert code == 1 and why.args[0] in said and "Traceback" not in said and shut.total().locked
+
+
+def test_stopping_it_halfway_is_no_harm(shut, run):
+    """Hỏi GitHub có thể mất cả phút; bấm Ctrl+C thì được nói là gõ lại được, không phải một trang lỗi."""
+    run.refuses = KeyboardInterrupt()
+    code, said = shut.type("reopen", SPEC, now=EVENING)
+    assert code == 130 and "Đang hỏi GitHub" in said and "Đã dừng" in said and "gõ lại" in said and shut.total().locked
+
+
+def test_only_the_last_step_needs_the_bot_off(shut, run):
+    """Bắt đầu lượt chạy thử và xem nó tới đâu thì không đụng gì tới bot; bỏ khoá thì phải chờ bot tắt."""
+    held = InstanceLock(shut.state / "bot.lock", mode="paper").acquire()
+    try:
+        assert "Chưa mở lại được" in shut.type("reopen", SPEC, now=EVENING)[1]
+        run.end = [LOOK | {"word": "XÁC NHẬN"}]
+        code, said = shut.type("reopen", SPEC, now=EVENING)
+        assert code == 1 and "Tắt bot" in said and shut.total().locked
+    finally:
+        held.release()
+    assert shut.type("reopen", SPEC, now=EVENING)[0] == 0
+
+
+def test_a_strategy_that_is_not_locked_starts_no_run(w, run):
+    w.type("on", SPEC)
+    code, said = w.type("reopen", SPEC, now=EVENING)
+    assert code == 1 and "không bị khoá" in said and run.asked == []
+
+
+def test_reopening_only_on_the_machine_that_runs_the_bot(shut, run):
+    """Mở lại là quyền của người dùng: phiên AI trên cloud không bắt đầu được lượt chạy thử, dù có chép file sang."""
+    other = Settings({**shut.settings._data, "live": {**shut.settings._data["live"], "allowed_machine": "MAY-KHAC"}})
+    code, said = shut.type("reopen", SPEC, now=EVENING, settings=other)
+    assert code == 1 and "MAY-KHAC" in said and run.asked == []
+
+
+@pytest.mark.parametrize("harm", [Path.unlink, lambda f: f.write_text("{", encoding="utf-8")])
+def test_a_lost_file_is_read_back_from_the_log_first(shut, run, harm):
+    harm(StrategyFile(shut.state, SPEC, "paper").path)
+    code, said = shut.type("reopen", SPEC, now=EVENING)
+    [line] = [ln for ln in said.splitlines() if "strategy_switch.py on " in ln]
+    assert code == 1 and run.asked == []
+    code, said = shut.type(*line[line.index("strategy_switch.py ") + len("strategy_switch.py "):].split(), now=EVENING)
+    assert code == 1 and "Đã lấy lại số cũ" in said and "đang bị khoá" in said
+    assert "Chưa mở lại được" in shut.type("reopen", SPEC, now=EVENING)[1] and len(run.asked) == 1
+
+
 # ------------------------------------------------------------------ lệnh ----
 
 def test_an_unknown_command_is_refused(w):
-    for args in ([], ["off", SPEC], ["on"], ["status", SPEC]):
+    for args in ([], ["off", SPEC], ["on"], ["status", SPEC], ["reopen"], ["reopen", SPEC, "--live"]):
         with pytest.raises(SystemExit):
             S.main(args, settings=w.settings, now=NOW)
 

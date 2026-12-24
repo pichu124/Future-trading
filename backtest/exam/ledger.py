@@ -1,4 +1,5 @@
 """Sổ chạy thử trên phiên mới, mỗi ý một file `forward/<mã>.jsonl` trên nhánh lưu nến của GitHub. Hướng dẫn: docs/chay_thu.md.
+Lượt chạy thử thứ hai của một ý (`forward.second`) ghi vào sổ riêng, tên có thêm `AGAIN`: `forward/<mã>-2.jsonl`.
 
 Nhánh đó chỉ có dữ liệu, không gộp vào đâu và không ai xoá, nên sổ không mất theo nhánh code, và đứng ở nhánh nào cũng đọc được đúng một cuốn. Máy tự ghi:
 mỗi lần một commit thường ở đầu nhánh, không ép, không đụng tới cây làm việc. Sổ chỉ dài thêm: bản nào lên GitHub trước là bản đúng, bản sau phải nối dài nó.
@@ -22,6 +23,7 @@ from core.calendar import TradingCalendar
 BEFORE, PLAYED, SHORT, GONE = "nạp trước", "đã chơi", "chưa đủ lịch sử", "thiếu dữ liệu"
 YES, NOT_YET, NO, BROKE = "XÁC NHẬN", "CHƯA", "KHÔNG XÁC NHẬN", "CODE HỎNG"
 _HEAD = {"start", "from", "commit", "content", "alpha", "looks"}
+AGAIN = "-2"
 _KINDS = {"day", "state", "contract", "bars"}, {"look", "day", "p", "net_adr", "trades", "word"}, {"closed", "word", "contract", "bars"}
 Rows = list[dict]
 
@@ -32,6 +34,11 @@ class Book:
     rows: Rows
     began: str = ""
     trouble: str = ""
+
+
+def idea_of(book: str) -> str:
+    """Số của ý mà cuốn sổ mang tên này ghi."""
+    return book.removesuffix(AGAIN)
 
 
 def name(idea: str) -> str:
@@ -67,14 +74,14 @@ def _said(idea: str) -> str:
 
 
 def books(place: lock.Place, there: Mapping[str, str]) -> dict[str, Book]:
-    """{mã ý: sổ} theo mọi bản máy từng ghi lên nhánh lưu nến, kể cả sổ đã bị xoá khỏi nhánh. `there`: `run.branches`."""
+    """{tên sổ: sổ} theo mọi bản máy từng ghi lên nhánh lưu nến, kể cả sổ đã bị xoá khỏi nhánh. `there`: `run.branches`."""
     tip = lock.must(place, "rev-parse", there[ARCHIVE]).decode().strip()
     now = {file: sha for file, (_, _, sha) in _entries(place, tip, FORWARD).items()}
     past = [x for x in lock.history(place, [tip], FORWARD) if x[4].strip("0")]
     shas, out = [*{*now.values(), *(x[4] for x in past)}], {}
     data = dict(zip(shas, lock.blobs(place, shas)))
     for idea in sorted({file.removeprefix(f"{FORWARD}/").removesuffix(".jsonl") for file in (*now, *(x[3] for x in past))}):
-        if lock.valid_id(idea):
+        if lock.valid_id(idea_of(idea)):
             mine = [(commit, at, parse(data[sha])) for commit, at, said, file, sha in past if file == name(idea) and said.startswith(_said(idea))]
             if book := _book(idea, mine, data[now[name(idea)]] if name(idea) in now else None, place.remote):
                 out[idea] = book
@@ -132,8 +139,9 @@ def stuck(rows: Sequence[Mapping], today: date, cal: TradingCalendar) -> str:
 
 def taken(all_books: Mapping[str, Book]) -> tuple[dict[str, dict], dict[str, str]]:
     """(khoá, chữ) của mọi ý có sổ, cùng dạng với `lock.locked` và `lock.results`: mỗi ý chiếm một số và một lượt như ý đã khoá, và chiếm cả luật của nó.
-    Riêng code hỏng thì chưa ai biết luật đó ra sao, nên sửa xong được đi lại bằng số mới."""
-    mine = {i: (b, progress(b.rows)["word"]) for i, b in all_books.items() if b.rows}
+    Riêng code hỏng thì chưa ai biết luật đó ra sao, nên sửa xong được đi lại bằng số mới. Lượt thứ hai vẫn là ý đó nên không chiếm thêm gì, và ra chữ gì
+    cũng không thay chữ của lượt đầu."""
+    mine = {i: (b, progress(b.rows)["word"]) for i, b in all_books.items() if b.rows and i == idea_of(i)}
     return ({i: {"commit": b.rows[0]["commit"], "time": b.began} for i, (b, _) in mine.items()},
             {i: word or "đang chạy thử" for i, (_, word) in mine.items() if word != BROKE})
 
