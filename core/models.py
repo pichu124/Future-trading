@@ -227,6 +227,18 @@ class Position:
 
 
 @dataclass
+class StrategyTotal:
+    """Tổng lãi ròng của MỘT chiến lược, cộng dồn qua nhiều ngày từ lúc người dùng bật nó (CLAUDE.md mục 5, trần sụt giảm).
+
+    Điểm × số HĐ, sau phí. Runner giữ nó trong một file riêng của chiến lược; bản phát lại (backtest, phòng thi) không có tổng này."""
+    net: float = 0.0
+    peak: float = 0.0                        # mức cao nhất từng có, tính trên lãi đã chốt; bắt đầu từ 0
+    locked: str = ""                         # vì sao bị khoá; "" = không khoá. Chỉ người dùng mở lại được
+    locked_at: Optional[datetime] = None
+    unusable: str = ""                       # vì sao chưa chắc về tổng (file mất, hỏng, ghi trượt) ⇒ không mở lệnh mới
+
+
+@dataclass
 class AccountState:
     """Trạng thái tài khoản cho risk manager. Có thể thay đổi.
 
@@ -254,6 +266,9 @@ class AccountState:
     unwinding: set[str] = field(default_factory=set)  # symbol đang gỡ hedge dở (fill không tính là lượt)
     # (bắt đầu, chạy lại) của lần tiến trình bị treo gần nhất (`RiskManager.note_stall`); risk xoá khi đã phẳng
     stall_window: Optional[tuple[datetime, datetime]] = None
+    day_lock_reason: str = ""                # vì sao `locked_for_day`; "" = chạm ngưỡng lỗ ngày
+    strategy_error_bars: int = 0             # số nến liền nhau mà code của chiến lược báo lỗi khi đang giữ lệnh
+    strategy_total: Optional[StrategyTotal] = None  # None ⇒ không theo dõi (bản phát lại)
 
     def net_qty(self, symbol: str) -> int:
         """Vị thế ròng của một hợp đồng cộng trên MỌI broker (CLAUDE.md mục 3)."""

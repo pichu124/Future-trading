@@ -21,6 +21,10 @@ hệ số nhân. Ngưỡng lỗ ngày tính SAU phí và gồm cả lỗ chưa c
 Bảo vệ stop-loss: vị thế net ≠ 0 phải được phủ bởi lệnh `tag="stop"` ngược chiều mà broker
 ĐÃ XÁC NHẬN (PENDING / PARTIALLY_FILLED; NEW chưa tính). Thiếu quá `stop_grace_seconds` ⇒
 FLATTEN_SYMBOL ("không có stop → huỷ vị thế").
+
+Tự tắt (người dùng duyệt 24/12/2026): (1) tổng lãi ròng nhiều ngày của chiến lược (`state.strategy_total`) tụt
+`max_strategy_drawdown_points` dưới mức cao nhất ⇒ đóng hết, khoá chiến lược; bản phát lại không có tổng đó nên không theo dõi.
+(2) code của chiến lược báo lỗi `max_strategy_error_bars` nến liền khi đang giữ lệnh ⇒ đóng hết, khoá tới hết ngày.
 """
 from __future__ import annotations
 
@@ -34,6 +38,7 @@ from core.clock import MarketClock, SessionSchedule, SessionState
 from core.models import (MAX_CLIENT_ORDER_ID_LEN, AccountState, Fill, Order, OrderStatus,
                          OrderType, Position, Side)
 from core.settings import REPO_ROOT, Settings
+from utils.text import vn
 
 STOP_TAG = "stop"
 CLOSE_TAGS = ("exit", "flatten", "emergency", "unwind")
@@ -54,6 +59,8 @@ class RejectCode(str, Enum):
     STALE_STATE = "STALE_STATE"
     LOCKED_FOR_DAY = "LOCKED_FOR_DAY"
     DAILY_LOSS = "DAILY_LOSS"
+    STRATEGY_LOCKED = "STRATEGY_LOCKED"
+    STRATEGY_TOTAL_UNKNOWN = "STRATEGY_TOTAL_UNKNOWN"
     NO_MARK_PRICE = "NO_MARK_PRICE"
     FEED_UNHEALTHY = "FEED_UNHEALTHY"
     NOT_PRIMARY_BROKER = "NOT_PRIMARY_BROKER"
@@ -139,6 +146,8 @@ class RiskLimits:
     broker_timeout_seconds: float
     stop_grace_seconds: float
     flatten_on_feed_silence_seconds: float
+    max_strategy_drawdown_points: float
+    max_strategy_error_bars: int
     primary_broker: str
     multiplier_vnd_per_point: float
 
@@ -166,6 +175,9 @@ class RiskLimits:
             stop_grace_seconds=_number("stop_grace_seconds", r("stop_grace_seconds"), 0, False),
             flatten_on_feed_silence_seconds=_number("flatten_on_feed_silence_seconds",
                                                     r("flatten_on_feed_silence_seconds"), _EPS, False),
+            max_strategy_drawdown_points=_number("max_strategy_drawdown_points",
+                                                 r("max_strategy_drawdown_points"), _EPS, False),
+            max_strategy_error_bars=_number("max_strategy_error_bars", r("max_strategy_error_bars"), 1, True),
             primary_broker=str(s.require("brokers.primary")),
             multiplier_vnd_per_point=_number("multiplier",
                                              s.require("contract.multiplier_vnd_per_point"),
@@ -301,7 +313,8 @@ class RiskManager:
                        f"Sổ sách của ngày {state.trading_day}, hôm nay {now.date()} — runner phải "
                        "gọi new_day() trước")
         if state.locked_for_day:
-            return rej(RejectCode.LOCKED_FOR_DAY, "Bot đã khoá đến hết ngày (chạm ngưỡng lỗ ngày)")
+            return rej(RejectCode.LOCKED_FOR_DAY,
+                       f"Bot đã khoá đến hết ngày ({state.day_lock_reason or 'chạm ngưỡng lỗ ngày'})")
         pnl = self.daily_pnl_points(state)
         if pnl is None:
             return rej(RejectCode.NO_MARK_PRICE,
@@ -310,6 +323,12 @@ class RiskManager:
             state.locked_for_day = True
             return rej(RejectCode.DAILY_LOSS,
                        f"Lãi/lỗ ngày {pnl:.1f} điểm ≤ -{L.max_daily_loss_points:g} — khoá đến hết ngày")
+        total = state.strategy_total
+        if total is not None:
+            if total.unusable:
+                return rej(RejectCode.STRATEGY_TOTAL_UNKNOWN, f"Chưa chắc về tổng lãi của chiến lược: {total.unusable}")
+            if fell := total.locked or self._strategy_fell(state):
+                return rej(RejectCode.STRATEGY_LOCKED, fell)
         if not state.feed_healthy:
             return rej(RejectCode.FEED_UNHEALTHY, "Feed lệch giá hoặc im lặng — ngừng mở vị thế mới")
         if order.broker != L.primary_broker:
@@ -419,6 +438,17 @@ class RiskManager:
                                    " — khoá đến hết ngày")
         elif state.locked_for_day and exposed:
             flatten_reasons.append("Bot đã khoá trong ngày nhưng còn vị thế/lệnh chờ")
+        if state.strategy_error_bars >= L.max_strategy_error_bars and not state.locked_for_day:
+            state.locked_for_day = True
+            state.day_lock_reason = f"code của chiến lược báo lỗi {state.strategy_error_bars} nến liền khi đang giữ lệnh"
+            flatten_reasons.append(f"{state.day_lock_reason[0].upper()}{state.day_lock_reason[1:]} — khoá đến hết ngày")
+        total = state.strategy_total
+        if total is not None:
+            if not total.locked and (fell := self._strategy_fell(state)):
+                total.locked, total.locked_at = fell, now
+                flatten_reasons.append(fell)
+            elif total.locked and exposed:
+                flatten_reasons.append("Chiến lược đang bị khoá nhưng còn vị thế/lệnh chờ")
         if now.time() >= L.flatten_time and exposed:
             flatten_reasons.append(f"Đến giờ flatten {L.flatten_time:%H:%M} (trước ATC)")
         silent = self._data_silence(state, now)
@@ -444,6 +474,26 @@ class RiskManager:
                         f"{(now - since).total_seconds():.1f}s (≥ {L.stop_grace_seconds:g}s)",
                         symbol=symbol))
         return actions + self._emergencies(state, now)
+
+    def _strategy_fell(self, state: AccountState) -> str:
+        """Tổng lãi của chiến lược đã tụt tới trần chưa; "" = chưa. Lỗ của lệnh đang giữ thì tính luôn (bot đóng nó ngay lúc chạm trần); lãi của
+        lệnh đang giữ thì chưa phải lãi: không nâng mức cao nhất, cũng không bù cho phần đã tụt."""
+        total, limit = state.strategy_total, self.limits.max_strategy_drawdown_points
+        held = sum(p.unrealized_points(state.last_prices[p.symbol]) for p in state.positions.values()
+                   if p.qty != 0 and p.symbol in state.last_prices)
+        fall = total.peak - total.net - min(0.0, held)
+        if fall < limit - _EPS:
+            return ""
+        return (f"Tổng lãi của chiến lược từ lúc bật là {vn(total.net, sign=True)} điểm, cao nhất từng là {vn(total.peak, sign=True)}"
+                + (f", lệnh đang giữ lỗ {vn(-held)} điểm" if held < 0 else "")
+                + f". Đã tụt {vn(fall)} điểm ({vn(fall * self.limits.multiplier_vnd_per_point / 1e6)} triệu đồng), chạm trần {vn(limit)} "
+                "⇒ khoá chiến lược, chỉ bạn mở lại được (docs/runner.md)")
+
+    def note_strategy_bar(self, state: AccountState, ok: bool) -> None:
+        """Runner báo code của chiến lược vừa chạy trót lọt, hay vừa báo lỗi, ở một nến. Chỉ đếm các nến lỗi liền nhau lúc đang giữ lệnh:
+        không có vị thế thì lỗi không làm mất tiền, và runner đã báo Telegram."""
+        holding = any(p.qty != 0 for p in state.positions.values())
+        state.strategy_error_bars = state.strategy_error_bars + 1 if holding and not ok else 0
 
     def note_stall(self, state: AccountState, seconds: float) -> None:
         """Runner báo cả tiến trình vừa đứng yên `seconds` giây (máy ngủ, console QuickEdit…), tính tới bây giờ.
@@ -546,10 +596,13 @@ class RiskManager:
         net_after = state.net_qty(fill.symbol)
 
         delta = new.realized_points - old.realized_points
-        state.realized_points_today += delta
-        state.fees_points_today += fill.fee_vnd / self.limits.multiplier_vnd_per_point
-
         fee_pts = fill.fee_vnd / self.limits.multiplier_vnd_per_point
+        state.realized_points_today += delta
+        state.fees_points_today += fee_pts
+        if (total := state.strategy_total) is not None:
+            total.net += delta - fee_pts
+            total.peak = max(total.peak, total.net)
+
         if unwinding:                             # không phải lượt mới, không kết thúc lượt nào
             if any(p.qty != 0 for p in state.positions.values() if p.symbol == fill.symbol):
                 state.unwinding.add(fill.symbol)  # nhớ cho chân sau (kể cả khi chân sau mất tag)
@@ -601,13 +654,15 @@ class RiskManager:
         self._refresh_protection(state, order.symbol, self.clock.now())
 
     def new_day(self, state: AccountState, d: date) -> None:
-        """Đặt lại bộ đếm trong ngày. Vị thế thật, kill-switch và khoá khẩn cấp KHÔNG bị xoá."""
+        """Đặt lại bộ đếm trong ngày. Vị thế thật, kill-switch, khoá khẩn cấp và tổng lãi (cả khoá) của chiến lược KHÔNG bị xoá."""
         state.trading_day = d
         state.trades_today = 0
         state.consecutive_losses = 0
         state.realized_points_today = 0.0
         state.fees_points_today = 0.0
         state.locked_for_day = False
+        state.day_lock_reason = ""
+        state.strategy_error_bars = 0
         state.approved_order_ids.clear()
         open_symbols = {p.symbol for p in state.positions.values() if p.qty != 0}
         state.round_trip_points = {s: v for s, v in state.round_trip_points.items()

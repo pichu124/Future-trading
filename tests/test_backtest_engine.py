@@ -29,7 +29,8 @@ def bt_settings(session_cfg, **risk_over) -> Settings:
     risk = dict(max_contracts=1, max_daily_loss_points=50, max_trades_per_day=5,
                 max_consecutive_losses=3, no_entry_open_minutes=15, last_entry_time="14:15",
                 flatten_time="14:25", trade_on_expiry_day=False, broker_timeout_seconds=10,
-                stop_grace_seconds=5, flatten_on_feed_silence_seconds=30)
+                stop_grace_seconds=5, flatten_on_feed_silence_seconds=30, max_strategy_drawdown_points=200,
+                max_strategy_error_bars=3)
     risk.update(risk_over)
     return Settings({
         "contract": {"multiplier_vnd_per_point": 100000, "tick_size_points": 0.1,

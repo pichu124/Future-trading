@@ -10,7 +10,8 @@ from itertools import count
 import pytest
 
 from core.clock import FakeClock, MarketClock, SessionSchedule
-from core.models import AccountState, Fill, Order, OrderStatus, OrderType, Position, Side
+from core.models import (AccountState, Fill, Order, OrderStatus, OrderType, Position, Side,
+                         StrategyTotal)
 from core.settings import MissingSetting, Settings
 from risk.risk_manager import (ActionKind, Approved, OrderIdFactory, RejectCode, Rejected,
                                RiskLimits, RiskManager)
@@ -35,6 +36,8 @@ def risk_cfg(**over) -> dict:
         "broker_timeout_seconds": 10,
         "stop_grace_seconds": 5,
         "flatten_on_feed_silence_seconds": 30,
+        "max_strategy_drawdown_points": 200,
+        "max_strategy_error_bars": 3,
     }
     cfg.update(over)
     return cfg
@@ -140,7 +143,8 @@ def kinds(actions) -> list[ActionKind]:
 # ---------------------------------------------------------------- cấu hình ----
 
 class TestConfig:
-    @pytest.mark.parametrize("key", ["max_daily_loss_points", "max_trades_per_day", "max_consecutive_losses"])
+    @pytest.mark.parametrize("key", ["max_daily_loss_points", "max_trades_per_day", "max_consecutive_losses",
+                                     "max_strategy_drawdown_points", "max_strategy_error_bars"])
     def test_repo_settings_with_null_risk_values_refuse_to_start(self, cal, key):
         """Settings của repo nhưng một giới hạn rủi ro về null ⇒ risk manager không được chạy."""
         import copy
@@ -158,12 +162,16 @@ class TestConfig:
         lim = RiskManager.from_settings(s, MarketClock.from_settings(s, calendar=cal)).limits
         assert (lim.max_daily_loss_points, lim.max_trades_per_day, lim.max_consecutive_losses) == (15, 2, 2)
         assert s.get("backtest.initial_capital_vnd") == 100_000_000
+        # duyệt 24/12/2026: trần sụt giảm 200 điểm = 20 triệu đồng với 1 hợp đồng; code lỗi 3 nến liền thì đóng
+        assert (lim.max_strategy_drawdown_points, lim.max_strategy_error_bars) == (200, 3)
+        assert lim.max_strategy_drawdown_points * lim.multiplier_vnd_per_point * lim.max_contracts == 20_000_000
 
     @pytest.mark.parametrize("key", ["max_contracts", "max_daily_loss_points", "max_trades_per_day",
                                      "max_consecutive_losses", "no_entry_open_minutes",
                                      "last_entry_time", "flatten_time", "trade_on_expiry_day",
                                      "broker_timeout_seconds", "stop_grace_seconds",
-                                     "flatten_on_feed_silence_seconds"])
+                                     "flatten_on_feed_silence_seconds",
+                                     "max_strategy_drawdown_points", "max_strategy_error_bars"])
     def test_every_rule_key_is_required(self, session_cfg, key):
         with pytest.raises(MissingSetting):
             RiskLimits.from_settings(make_settings(session_cfg, **{key: None}))
@@ -179,6 +187,8 @@ class TestConfig:
         {"max_consecutive_losses": -1}, {"no_entry_open_minutes": -1},
         {"broker_timeout_seconds": 0}, {"stop_grace_seconds": -1},
         {"flatten_on_feed_silence_seconds": 0},
+        {"max_strategy_drawdown_points": 0}, {"max_strategy_drawdown_points": "200"},
+        {"max_strategy_error_bars": 0}, {"max_strategy_error_bars": 2.5},
         {"trade_on_expiry_day": "no"},
         {"last_entry_time": "14:25"},                  # phải TRƯỚC flatten_time
         {"flatten_time": "14:30"},                     # phải TRƯỚC ATC
@@ -769,3 +779,245 @@ class TestProcessStallFlatten:
     def test_negative_or_zero_stall_rejected(self, env):
         with pytest.raises(ValueError):
             env.rm.note_stall(env.state, 0)
+
+
+# ---------------------------- luật: trần sụt giảm của chiến lược (duyệt 24/12/2026) ----
+
+class TestStrategyDrawdown:
+    """Tổng lãi ròng của chiến lược, cộng dồn qua nhiều ngày, tụt 200 điểm dưới mức cao nhất ⇒ đóng hết, khoá chiến lược."""
+
+    @pytest.fixture
+    def env(self, make_env):
+        e = make_env(max_daily_loss_points=1000, max_trades_per_day=99, max_consecutive_losses=99)
+        e.state.strategy_total = StrategyTotal()
+        return e
+
+    def trip(self, env, points, fee_vnd=0.0, broker="dnse"):
+        """Một lượt mua rồi bán, lãi `points` điểm trước phí."""
+        env.fill(Side.BUY, 1, MARK, broker, fee_vnd=fee_vnd)
+        env.fill(Side.SELL, 1, MARK + points, broker, fee_vnd=fee_vnd)
+
+    def test_every_fill_books_the_net_result(self, env):
+        self.trip(env, 7.0, fee_vnd=25_000)                            # phí 0,25 điểm mỗi chiều
+        self.trip(env, -3.0)
+        assert env.state.strategy_total.net == pytest.approx(7.0 - 0.5 - 3.0)
+        assert env.state.strategy_total.peak == pytest.approx(6.5)
+
+    def test_the_peak_never_falls_and_never_starts_below_zero(self, env):
+        self.trip(env, -40.0)
+        assert (env.state.strategy_total.net, env.state.strategy_total.peak) == (-40.0, 0.0)
+        self.trip(env, 60.0)
+        self.trip(env, -5.0)
+        assert (env.state.strategy_total.net, env.state.strategy_total.peak) == (15.0, 20.0)
+
+    def test_the_total_is_carried_into_the_next_day(self, env):
+        self.trip(env, -40.0)
+        env.at(datetime(2026, 11, 10, 10, 0))
+        assert env.state.realized_points_today == 0.0
+        assert env.state.strategy_total.net == -40.0
+
+    def test_both_legs_of_an_emergency_count(self, env):
+        """Đối ứng ở broker dự phòng rồi gỡ cả hai chân: lãi lỗ và phí của mọi chân đều vào tổng."""
+        env.fill(Side.BUY, 1, 1350.0, "dnse", fee_vnd=20_000)
+        env.fill(Side.SELL, 1, 1340.0, "ssi", fee_vnd=20_000)
+        env.fill(Side.SELL, 1, 1330.0, "dnse", fee_vnd=20_000)
+        env.fill(Side.BUY, 1, 1335.0, "ssi", fee_vnd=20_000)
+        assert env.state.strategy_total.net == pytest.approx(-20.0 + 5.0 - 0.8)
+
+    def test_a_fall_just_short_of_the_ceiling_changes_nothing(self, env):
+        env.state.strategy_total = StrategyTotal(net=-149.9, peak=50.0)
+        env.open_position(Side.BUY, 1)
+        assert env.actions() == []
+        assert not env.state.strategy_total.locked
+
+    def test_a_loss_from_the_start_locks(self, env):
+        """Chưa từng lãi mà lỗ tới 200 điểm cũng khoá."""
+        self.trip(env, -200.0)
+        assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]
+        assert env.state.strategy_total.locked
+
+    def test_a_fall_from_the_peak_locks_even_while_still_in_profit(self, env):
+        """Đang lãi 30 triệu mà rơi còn 10 triệu thì cũng khoá."""
+        env.state.strategy_total = StrategyTotal(net=300.0, peak=300.0)
+        self.trip(env, -200.0)
+        assert env.state.strategy_total.net == 100.0
+        assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]
+        assert env.state.strategy_total.locked
+
+    def test_the_open_loss_counts_so_the_position_is_closed_in_time(self, env):
+        env.state.strategy_total = StrategyTotal(net=-190.0)
+        env.open_position(Side.BUY, 1)
+        env.state.last_prices[SYM] = MARK - 9.9
+        assert env.actions() == []
+        env.state.last_prices[SYM] = MARK - 10.0
+        [action] = env.actions()
+        assert action.kind is ActionKind.FLATTEN_ALL and "lệnh đang giữ lỗ 10 điểm" in action.reason
+        assert env.state.strategy_total.locked and env.state.strategy_total.net == -190.0
+
+    def test_an_open_profit_neither_raises_the_peak_nor_saves_the_strategy(self, env):
+        env.state.strategy_total = StrategyTotal(net=-195.0)
+        env.open_position(Side.BUY, 1)
+        env.state.last_prices[SYM] = MARK + 30.0
+        assert env.actions() == [] and env.state.strategy_total.peak == 0.0
+        env.state.strategy_total.net = -200.0
+        assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]
+
+    def test_a_missing_price_does_not_hide_a_booked_fall(self, env):
+        env.open_position(Side.BUY, 1)
+        del env.state.last_prices[SYM]
+        env.state.strategy_total.net = -199.0
+        assert env.actions() == []
+        env.state.strategy_total.net = -200.0
+        assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]
+
+    def test_the_message_says_how_much_and_who_reopens(self, env):
+        env.state.strategy_total = StrategyTotal(net=100.0, peak=300.5)
+        [action] = env.actions()
+        for part in ("+100 điểm", "+300,5", "200,5 điểm", "20,05 triệu đồng", "khoá chiến lược", "chỉ bạn mở lại được"):
+            assert part in action.reason, (part, action.reason)
+        assert "đang giữ" not in action.reason
+        assert env.state.strategy_total.locked == action.reason
+        assert env.state.strategy_total.locked_at == env.now
+
+    def test_a_locked_strategy_opens_nothing_but_may_always_close(self, env):
+        env.open_position(Side.BUY, 1, protect=False)
+        env.state.strategy_total.locked = "thử"
+        assert_rejected(env.approve(env.order(Side.BUY, 1)), RejectCode.STRATEGY_LOCKED)
+        assert_approved(env.approve(env.order(Side.SELL, 1, stop=None, tag="flatten")))
+
+    def test_the_lock_outlives_the_day_and_a_recovery(self, env):
+        self.trip(env, -200.0)
+        env.actions()
+        env.at(datetime(2026, 11, 10, 10, 0))
+        self.trip(env, 500.0)
+        assert_rejected(env.approve(env.order()), RejectCode.STRATEGY_LOCKED)
+
+    def test_the_first_lock_keeps_its_reason_and_time(self, env):
+        env.state.strategy_total.net = -200.0
+        first = env.actions()[0].reason
+        env.state.strategy_total.net = -500.0
+        env.at(datetime(2026, 11, 9, 11, 0))
+        env.actions()
+        assert env.state.strategy_total.locked == first
+        assert env.state.strategy_total.locked_at == datetime(2026, 11, 9, 10, 0)
+
+    def test_closing_is_asked_again_until_nothing_is_left(self, env):
+        env.state.strategy_total = StrategyTotal(net=-300.0)
+        env.open_position(Side.BUY, 1)
+        assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]
+        assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]
+        env.fill(Side.SELL, 1)
+        env.state.working_orders.clear()
+        assert env.actions() == []
+
+    def test_an_order_between_two_checks_is_refused_too(self, env):
+        self.trip(env, -200.0)                                         # check() chưa kịp chạy
+        assert_rejected(env.approve(env.order()), RejectCode.STRATEGY_LOCKED)
+        assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]        # lần khoá vẫn được báo, lệnh kia không nuốt mất nó
+
+    def test_an_unknown_total_opens_nothing_and_closes_nothing(self, env):
+        """File ghi tổng mất hoặc hỏng: không mở lệnh mới, còn vị thế đang có thì vẫn giữ cùng stop."""
+        env.state.strategy_total = StrategyTotal(unusable="file ghi tổng không có")
+        env.open_position(Side.BUY, 1)
+        assert env.actions() == []
+        decision = env.approve(env.order(Side.BUY, 1))
+        assert_rejected(decision, RejectCode.STRATEGY_TOTAL_UNKNOWN)
+        assert "file ghi tổng không có" in decision.reason
+        assert_approved(env.approve(env.order(Side.SELL, 1, stop=None, tag="exit")))
+
+    def test_a_file_that_cannot_be_written_does_not_stop_the_watch(self, env):
+        env.state.strategy_total = StrategyTotal(net=-200.0, unusable="không ghi được file")
+        assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]
+        assert env.state.strategy_total.locked
+
+    def test_the_ceiling_comes_from_settings(self, make_env):
+        e = make_env(max_strategy_drawdown_points=50)
+        e.state.strategy_total = StrategyTotal(net=-50.0)
+        assert kinds(e.actions()) == [ActionKind.FLATTEN_ALL]
+
+    def test_a_replay_has_no_total_and_is_not_watched(self, make_env):
+        """Backtest, sân tập, phòng thi và chạy thử không có tổng nhiều ngày: kết quả của chúng không đổi vì luật này."""
+        e = make_env(max_daily_loss_points=1000, max_trades_per_day=99, max_consecutive_losses=99)
+        assert e.state.strategy_total is None
+        self.trip(e, -900.0)
+        assert e.actions() == []
+        assert_approved(e.approve(e.order()))
+
+
+# ---------------------------------- luật: code của chiến lược báo lỗi (duyệt 24/12/2026) ----
+
+class TestStrategyErrors:
+    """Lỗi 3 nến liền khi đang giữ lệnh ⇒ đóng hết và khoá tới hết ngày."""
+
+    def bars(self, env, *results):
+        for ok in results:
+            env.rm.note_strategy_bar(env.state, ok=ok)
+
+    def test_the_third_bad_bar_in_a_row_closes_and_locks_the_day(self, env):
+        env.open_position(Side.BUY, 1)
+        self.bars(env, False, False)
+        assert env.actions() == [] and not env.state.locked_for_day
+        self.bars(env, False)
+        [action] = env.actions()
+        assert action.kind is ActionKind.FLATTEN_ALL and "3 nến liền" in action.reason
+        assert env.state.locked_for_day
+
+    def test_one_good_bar_starts_the_count_again(self, env):
+        env.open_position(Side.BUY, 1)
+        self.bars(env, False, False, True, False, False)
+        assert env.actions() == []
+
+    def test_bad_bars_without_a_position_do_not_count(self, env):
+        self.bars(env, False, False, False, False)
+        env.open_position(Side.BUY, 1)
+        self.bars(env, False, False)
+        assert env.actions() == []
+
+    def test_the_count_ends_with_the_position(self, env):
+        env.open_position(Side.BUY, 1, protect=False)
+        self.bars(env, False, False)
+        env.fill(Side.SELL, 1)
+        self.bars(env, False)
+        env.open_position(Side.BUY, 1)
+        self.bars(env, False, False)
+        assert env.actions() == []
+
+    def test_a_position_closed_just_before_the_check_still_locks_the_day(self, env):
+        env.open_position(Side.BUY, 1, protect=False)
+        self.bars(env, False, False, False)
+        env.fill(Side.SELL, 1)
+        assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]
+        assert env.state.locked_for_day
+        assert env.actions() == []                                     # đã phẳng, đã khoá: không lặp lại
+
+    def test_the_day_lock_names_its_own_cause(self, env):
+        """Lời từ chối trước đây luôn nói là chạm ngưỡng lỗ ngày; nay phải đúng nguyên nhân."""
+        env.open_position(Side.BUY, 1, protect=False)
+        self.bars(env, False, False, False)
+        env.actions()
+        decision = env.approve(env.order(Side.BUY, 1))
+        assert_rejected(decision, RejectCode.LOCKED_FOR_DAY)
+        assert "báo lỗi" in decision.reason and "lỗ ngày" not in decision.reason
+        assert_approved(env.approve(env.order(Side.SELL, 1, stop=None, tag="flatten")))
+
+    def test_a_loss_lock_still_says_loss(self, env):
+        env.state.realized_points_today = -20.0
+        env.actions()
+        assert "ỗ ngày" in env.approve(env.order()).reason
+        env.state.day_lock_reason = ""                                 # sổ cũ chưa ghi nguyên nhân
+        assert "lỗ ngày" in env.approve(env.order()).reason
+
+    def test_the_next_day_starts_clean(self, env):
+        env.open_position(Side.BUY, 1)
+        self.bars(env, False, False, False)
+        env.actions()
+        env.at(datetime(2026, 11, 10, 10, 0))
+        assert not env.state.locked_for_day and not env.state.day_lock_reason
+        assert env.state.strategy_error_bars == 0
+        assert env.actions() == []
+
+    def test_the_number_of_bars_comes_from_settings(self, make_env):
+        e = make_env(max_strategy_error_bars=1)
+        e.open_position(Side.BUY, 1)
+        self.bars(e, False)
+        assert kinds(e.actions()) == [ActionKind.FLATTEN_ALL]

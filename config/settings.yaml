@@ -104,6 +104,10 @@ risk:
   # Đang có vị thế mà KHÔNG có dữ liệu thị trường quá N giây trong phiên liên tục ⇒ đóng hết bằng
   # MTL (stop do bot giữ thì mất feed = stop mù). Nghỉ trưa không tính. Lệch giá DNSE/SSI chỉ chặn mở.
   flatten_on_feed_silence_seconds: 30
+  # Tự tắt (người dùng duyệt 24/12/2026, docs/runner.md). Tổng lãi ròng của chiến lược, cộng dồn từ lúc bật, tụt N điểm dưới mức
+  # cao nhất từng có ⇒ đóng hết, khoá chiến lược. 200 điểm = 20 triệu đồng với 1 hợp đồng. Bản phát lại không dùng số này.
+  max_strategy_drawdown_points: 200
+  max_strategy_error_bars: 3            # code của chiến lược báo lỗi N nến liền khi đang giữ lệnh ⇒ đóng hết, khoá tới hết ngày
 
 # Tham số chiến lược. Mỗi lần đổi cấu hình để thử ⇒ ghi một dòng vào research/log.md và tăng
 # --n-trials khi chạy backtest (CLAUDE.md mục 6). KHÔNG tối ưu trên toàn bộ dữ liệu.
