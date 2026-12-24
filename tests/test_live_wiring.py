@@ -22,7 +22,7 @@ from live.wiring import LiveSetup, build_live
 from risk.risk_manager import RiskManager
 from tests.test_broker_ssi import PRIVATE_KEY
 from tests.test_risk_manager import make_settings
-from tests.test_runner import FakeFeed, Plan
+from tests.test_runner import FakeFeed, Plan, switched_on
 
 T0 = datetime(2026, 11, 9, 9, 30, 0)
 
@@ -194,7 +194,8 @@ class AuthRig:
         async def fetch():
             self.clock.set(self.clock.now() + timedelta(seconds=100))
             return self.script.pop(0) if self.script else []
-        self.runner = Runner(settings=self.settings, strategy=Plan({}), feed=FakeFeed(), broker=self.primary,
+        self.runner = Runner(settings=self.settings, strategy=Plan({}), strategy_file=switched_on(tmp_path, mode="live"),
+                             feed=FakeFeed(), broker=self.primary,
                              backup_broker=self.backup, market_clock=self.mclock, risk=self.risk,
                              state=AccountState(), notify=self.notes.append, fetch_commands=fetch,
                              state_path=tmp_path / "s.json", report_dir=tmp_path / "r",
@@ -510,3 +511,5 @@ def test_main_live_passes_auth_preflight_background_to_runner(monkeypatch, live_
     assert R.main(["--live", "--assume-computed-contract"]) == 0
     assert captured["auth"] is sentinel_auth and captured["preflight"] is sentinel_pre
     assert captured["background"] is sentinel_bg and captured["backup_broker"].name == "tcbs"
+    f = captured["strategy_file"]                                     # trần sụt giảm: tổng của chạy thật, đúng chiến lược, trong state_dir
+    assert (f.spec, f.mode, f.path.parents[1]) == ("strategy.baseline_orb:OpeningRangeBreakout", "live", tmp_path / "state")

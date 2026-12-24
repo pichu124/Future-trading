@@ -72,6 +72,16 @@ class TestStateStore:
                 fresh.emergency_reason, fresh.approved_order_ids) == \
             (3, 2, -12.5, 0.8, True, "telegram", "dnse", {"A", "B"})
 
+    def test_why_the_day_is_locked_survives_a_restart(self, tmp_path):
+        p = tmp_path / "state.json"
+        save_daily_state(AccountState(trading_day=date(2026, 11, 9), locked_for_day=True, day_lock_reason="code báo lỗi"), p)
+        fresh = AccountState(trading_day=date(2026, 11, 9))
+        load_daily_state(p, fresh)
+        assert fresh.locked_for_day and fresh.day_lock_reason == "code báo lỗi"
+        next_day = AccountState(trading_day=date(2026, 11, 10))
+        load_daily_state(p, next_day)
+        assert next_day.day_lock_reason == ""
+
     def test_other_day_only_keeps_manual_locks(self, tmp_path):
         s = AccountState(trading_day=date(2026, 11, 9), trades_today=3, realized_points_today=-30,
                          locked_for_day=True, kill_reason="file KILL", emergency_reason="dnse")

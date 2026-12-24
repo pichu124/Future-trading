@@ -180,6 +180,8 @@ def test_runner_main_passes_setting_to_loader(monkeypatch, tmp_path, cal):
             return 0
     monkeypatch.setattr(R, "Runner", FakeRunner)
     assert R.main(["--assume-computed-contract", "--strategy", "tests.test_live_history:HistStrategy"]) == 0
+    f = captured["strategy_file"]                                     # trần sụt giảm: tổng của chạy giấy, đúng chiến lược, trong state_dir
+    assert (f.spec, f.mode, f.path.parents[1]) == ("tests.test_live_history:HistStrategy", "paper", tmp_path / "state")
     store(tmp_path / "hist", data())
     h = captured["history_loader"](D20)                               # HistStrategy: 2 phiên = 18/11, 19/11
     v = h.view(DEC)

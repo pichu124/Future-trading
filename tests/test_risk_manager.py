@@ -949,9 +949,9 @@ class TestStrategyDrawdown:
 class TestStrategyErrors:
     """Lỗi 3 nến liền khi đang giữ lệnh ⇒ đóng hết và khoá tới hết ngày."""
 
-    def bars(self, env, *results):
+    def bars(self, env, *results, symbol=SYM):
         for ok in results:
-            env.rm.note_strategy_bar(env.state, ok=ok)
+            env.rm.note_strategy_bar(env.state, symbol, ok=ok)
 
     def test_the_third_bad_bar_in_a_row_closes_and_locks_the_day(self, env):
         env.open_position(Side.BUY, 1)
@@ -972,6 +972,16 @@ class TestStrategyErrors:
         env.open_position(Side.BUY, 1)
         self.bars(env, False, False)
         assert env.actions() == []
+
+    def test_only_the_contract_we_hold_counts(self, env):
+        """Lệnh thoát nằm ở nến của hợp đồng đang giữ. Nến lành của hợp đồng khác không được xoá số đếm, nến lỗi của nó cũng không tính."""
+        env.open_position(Side.BUY, 1)
+        for _ in range(2):
+            self.bars(env, False)
+            self.bars(env, True, False, symbol="VN30F2612")
+        assert env.actions() == []
+        self.bars(env, False)
+        assert kinds(env.actions()) == [ActionKind.FLATTEN_ALL]
 
     def test_the_count_ends_with_the_position(self, env):
         env.open_position(Side.BUY, 1, protect=False)
@@ -1021,3 +1031,37 @@ class TestStrategyErrors:
         e.open_position(Side.BUY, 1)
         self.bars(e, False)
         assert kinds(e.actions()) == [ActionKind.FLATTEN_ALL]
+
+
+class TestVanishedPosition:
+    """Bot chết lúc đang giữ lệnh, chạy lại thì broker không còn lệnh đó: không ai báo đã thoát ở giá nào ⇒ tính như đã thoát ở stop."""
+
+    @pytest.fixture(autouse=True)
+    def total(self, env):
+        env.state.strategy_total = StrategyTotal(net=5.0, peak=8.0)
+        return env.state.strategy_total
+
+    @pytest.mark.parametrize("qty, price, stop, points", [(1, 1350.0, 1345.0, -5.0), (-2, 1350.0, 1352.5, -5.0), (1, 1350.0, 1354.0, 4.0)])
+    def test_it_counts_as_out_at_the_stop(self, env, total, qty, price, stop, points):
+        assert env.rm.note_vanished(env.state, qty, price, stop, today=True) == points
+        assert (total.net, total.peak) == (5.0 + points, max(8.0, 5.0 + points))
+        assert env.state.realized_points_today == points
+
+    def test_an_unknown_stop_counts_as_the_daily_limit_for_each_contract(self, env, total):
+        limit = env.rm.limits.max_daily_loss_points
+        assert env.rm.note_vanished(env.state, -2, 1350.0, None, today=True) == -2 * limit
+        assert total.net == 5.0 - 2 * limit
+
+    def test_a_loss_joins_the_losing_streak_and_a_gain_ends_it(self, env):
+        env.state.consecutive_losses = 1
+        env.rm.note_vanished(env.state, 1, 1350.0, 1349.0, today=True)
+        assert env.state.consecutive_losses == 2
+        env.rm.note_vanished(env.state, 1, 1350.0, 1350.0, today=True)
+        assert env.state.consecutive_losses == 2                       # hoà vốn thì giữ nguyên, như một lượt thường
+        env.rm.note_vanished(env.state, 1, 1350.0, 1351.0, today=True)
+        assert env.state.consecutive_losses == 0
+
+    def test_a_trade_of_an_earlier_day_leaves_today_alone(self, env, total):
+        env.rm.note_vanished(env.state, 1, 1350.0, 1345.0, today=False)
+        assert total.net == 0.0
+        assert env.state.realized_points_today == 0.0 and env.state.consecutive_losses == 0

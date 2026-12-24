@@ -457,8 +457,8 @@ class RiskManager:
                                    f"{L.flatten_on_feed_silence_seconds:g}s) khi đang có vị thế — stop đang mù")
         stall = self._stall_blind_seconds(state)
         if stall is not None:
-            total, blind = stall
-            flatten_reasons.append(f"Tiến trình bị treo {total:.0f}s ({blind:.0f}s trong phiên liên tục, > "
+            frozen, blind = stall
+            flatten_reasons.append(f"Tiến trình bị treo {frozen:.0f}s ({blind:.0f}s trong phiên liên tục, > "
                                    f"{L.flatten_on_feed_silence_seconds:g}s) khi đang có vị thế — stop đã mù")
         if flatten_reasons:
             actions.append(RiskAction(ActionKind.FLATTEN_ALL, "; ".join(flatten_reasons)))
@@ -489,11 +489,30 @@ class RiskManager:
                 + f". Đã tụt {vn(fall)} điểm ({vn(fall * self.limits.multiplier_vnd_per_point / 1e6)} triệu đồng), chạm trần {vn(limit)} "
                 "⇒ khoá chiến lược, chỉ bạn mở lại được (docs/runner.md)")
 
-    def note_strategy_bar(self, state: AccountState, ok: bool) -> None:
-        """Runner báo code của chiến lược vừa chạy trót lọt, hay vừa báo lỗi, ở một nến. Chỉ đếm các nến lỗi liền nhau lúc đang giữ lệnh:
-        không có vị thế thì lỗi không làm mất tiền, và runner đã báo Telegram."""
-        holding = any(p.qty != 0 for p in state.positions.values())
-        state.strategy_error_bars = state.strategy_error_bars + 1 if holding and not ok else 0
+    def note_strategy_bar(self, state: AccountState, symbol: str, ok: bool) -> None:
+        """Runner báo code của chiến lược vừa chạy trót lọt, hay vừa báo lỗi, ở một nến của `symbol`. Chỉ đếm các nến lỗi liền nhau của hợp đồng
+        đang giữ: không có vị thế thì lỗi không làm mất tiền, và runner đã báo Telegram."""
+        if state.net_qty(symbol) != 0:
+            state.strategy_error_bars = 0 if ok else state.strategy_error_bars + 1
+        elif all(p.qty == 0 for p in state.positions.values()):
+            state.strategy_error_bars = 0
+
+    def note_vanished(self, state: AccountState, qty: int, price: float, stop: Optional[float], *, today: bool) -> float:
+        """Bot chết lúc đang giữ `qty` hợp đồng (có dấu), chạy lại thì broker không còn: không ai báo đã thoát ở giá nào. Tính như đã thoát ở stop (chưa trừ
+        phí của lần thoát); không biết stop thì mỗi hợp đồng coi như lỗ bằng ngưỡng lỗ ngày. `today`: lệnh của hôm nay nên vào cả sổ hôm nay."""
+        points = -self.limits.max_daily_loss_points * abs(qty) if stop is None else qty * (stop - price)
+        self._add_to_total(state, points)
+        if today:
+            state.realized_points_today += points
+            if points:
+                state.consecutive_losses = state.consecutive_losses + 1 if points < 0 else 0
+        return points
+
+    @staticmethod
+    def _add_to_total(state: AccountState, points: float) -> None:
+        if (total := state.strategy_total) is not None:
+            total.net += points
+            total.peak = max(total.peak, total.net)
 
     def note_stall(self, state: AccountState, seconds: float) -> None:
         """Runner báo cả tiến trình vừa đứng yên `seconds` giây (máy ngủ, console QuickEdit…), tính tới bây giờ.
@@ -599,9 +618,7 @@ class RiskManager:
         fee_pts = fill.fee_vnd / self.limits.multiplier_vnd_per_point
         state.realized_points_today += delta
         state.fees_points_today += fee_pts
-        if (total := state.strategy_total) is not None:
-            total.net += delta - fee_pts
-            total.peak = max(total.peak, total.net)
+        self._add_to_total(state, delta - fee_pts)
 
         if unwinding:                             # không phải lượt mới, không kết thúc lượt nào
             if any(p.qty != 0 for p in state.positions.values() if p.symbol == fill.symbol):

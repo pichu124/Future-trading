@@ -23,7 +23,7 @@ from risk.risk_manager import RiskManager
 from tests.test_broker_ssi import API_KEY, API_SECRET, OTP, FakeSsi, Wall
 from tests.test_live_wiring import AuthBroker
 from tests.test_risk_manager import make_settings
-from tests.test_runner import FakeFeed, Plan
+from tests.test_runner import FakeFeed, Plan, switched_on
 
 T0 = datetime(2026, 11, 9, 9, 30)
 ENV = {"DNSE_API_KEY": "k", "DNSE_API_SECRET": "s", "SSI_API_KEY": "sk", "SSI_API_SECRET": "ss"}
@@ -126,7 +126,7 @@ def rig(session_cfg, cal, tmp_path, script, auth, broker=None):
     if broker is None:
         broker = AuthBroker("dnse")
         broker.trading_ready = True
-    r = Runner(settings=s, strategy=Plan({}), feed=FakeFeed(), broker=broker, market_clock=mclock,
+    r = Runner(settings=s, strategy=Plan({}), strategy_file=switched_on(tmp_path), feed=FakeFeed(), broker=broker, market_clock=mclock,
                risk=RiskManager.from_settings(s, mclock, kill_file=tmp_path / "KILL"), state=AccountState(),
                notify=notes.append, fetch_commands=fetch, state_path=tmp_path / "s.json",
                report_dir=tmp_path / "r", config=RunnerConfig(tick_s=0, command_poll_s=0, otp_wait_s=250),

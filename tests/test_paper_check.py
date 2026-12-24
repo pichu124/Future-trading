@@ -27,7 +27,7 @@ from scripts import paper_check as P
 from strategy.baseline_orb import OpeningRangeBreakout
 from strategy.morning_momentum import MorningMomentum
 from tests.exam_tools import CAL
-from tests.test_runner import FakeFeed, FakeLock
+from tests.test_runner import FakeFeed, FakeLock, switched_on
 
 DAY = date(2026, 12, 21)
 
@@ -63,7 +63,8 @@ class Bot:
         self.log = logging.getLogger()
         self.log.addHandler(self.handler)
         self.log.setLevel(logging.INFO)
-        self.runner = Runner(settings=w.settings, strategy=strategy.from_settings(w.settings), feed=self.feed, broker=self.broker, market_clock=self.mclock, risk=self.risk,
+        self.runner = Runner(settings=w.settings, strategy=strategy.from_settings(w.settings), strategy_file=switched_on(w.tmp), feed=self.feed,
+                             broker=self.broker, market_clock=self.mclock, risk=self.risk,
                              state=self.state, lock=FakeLock(), notify=lambda text: None, state_path=w.tmp / "state.json", config=RunnerConfig(),
                              mode="paper@may", today_bars_loader=lambda day, sym: [("recorder", lambda: w.bars[day])],
                              history_loader=lambda today: load_live_history(w.dirs, today, 10, CAL, self.mclock.trading_contract))

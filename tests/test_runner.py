@@ -13,11 +13,21 @@ from core.models import AccountState, Order, OrderType, Side, Signal, SignalActi
 from feeds.base import DataFeed
 from live.instance_lock import LockHeld
 from live.runner import Runner, RunnerConfig
+from live.strategy_file import StrategyFile
 from risk.risk_manager import RejectCode, RiskManager
 from tests.test_risk_manager import make_settings
 
 SYM = "VN30F2611"
 T0 = datetime(2026, 11, 9, 10, 0, 0)
+SPEC = "tests.test_runner:Plan"
+
+
+def switched_on(state_dir, spec=SPEC, mode="paper"):
+    """File tổng lãi của chiến lược sau khi người dùng đã gõ lệnh bật. Bật rồi thì giữ nguyên số, như khi bot khởi động lại."""
+    f = StrategyFile(state_dir, spec, mode)
+    if not f.path.exists():
+        f.switch_on(T0, None)
+    return f
 
 
 class FakeFeed(DataFeed):
@@ -71,7 +81,7 @@ class FakeLock:
 
 
 class Rig:
-    def __init__(self, session_cfg, cal, tmp_path, start=T0, plan=None, commands=None, **risk_over):
+    def __init__(self, session_cfg, cal, tmp_path, start=T0, plan=None, commands=None, strategy_file=None, **risk_over):
         self.clock = FakeClock(start)
         self.mclock = MarketClock(SessionSchedule.from_mapping(session_cfg), cal, self.clock)
         self.settings = make_settings(session_cfg, **risk_over)
@@ -89,7 +99,8 @@ class Rig:
             out, self.cmd_queue = self.cmd_queue, []
             return out
 
-        self.runner = Runner(settings=self.settings, strategy=Plan(plan or {}), feed=self.feed,
+        self.runner = Runner(settings=self.settings, strategy=Plan(plan or {}),
+                             strategy_file=strategy_file or switched_on(tmp_path), feed=self.feed,
                              broker=self.broker, market_clock=self.mclock, risk=self.risk,
                              state=self.state, lock=self.lock, notify=self.notes.append,
                              fetch_commands=fetch_commands, state_path=tmp_path / "state.json",

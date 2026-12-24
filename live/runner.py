@@ -3,7 +3,9 @@
 Khởi động (`startup`):
   ngày nghỉ ⇒ thoát 0; `risk.new_day`; nạp bộ đếm trong ngày đã lưu (`live/state_store.py` —
   khởi động lại giữa phiên không xoá giới hạn lỗ ngày/lượt giao dịch); ĐỐI SOÁT vị thế + lệnh chờ
-  từ broker (broker là sự thật); thấy vị thế có sẵn ⇒ cảnh báo (risk sẽ đòi stop hoặc đóng).
+  từ broker (broker là sự thật); thấy vị thế có sẵn ⇒ cảnh báo (risk sẽ đòi stop hoặc đóng);
+  tổng lãi nhiều ngày của chiến lược (`live/strategy_file.py`): chưa bật, file hỏng hoặc đang bị khoá ⇒ báo
+  Telegram, thoát 2; broker còn vị thế thì chạy tiếp chỉ để giữ và đóng nó, không mở lệnh mới.
 Mỗi vòng (`step`, mặc định mỗi giây):
   1. heartbeat khoá phiên (mỗi `heartbeat_s`) — mất khoá ⇒ DỪNG NGAY, không gửi thêm lệnh (thoát 3);
      lưu bộ đếm trong ngày;
@@ -59,9 +61,11 @@ from live import warmup  # noqa: E402
 from live.emergency import EmergencyHandler  # noqa: E402
 from live.instance_lock import LockHeld  # noqa: E402
 from live.state_store import load_daily_state, save_daily_state  # noqa: E402
-from risk.risk_manager import RiskManager  # noqa: E402
+from live.strategy_file import Held, StrategyFile  # noqa: E402
+from risk.risk_manager import STOP_TAG, RiskManager  # noqa: E402
 from strategy.base import Strategy, StrategyContext, history_days  # noqa: E402
 from utils.atomic_io import write_text_atomic  # noqa: E402
+from utils.text import vn  # noqa: E402
 
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
@@ -84,7 +88,7 @@ class RunnerConfig:
 
 
 class Runner:
-    def __init__(self, *, settings: Settings, strategy: Strategy, feed: DataFeed,
+    def __init__(self, *, settings: Settings, strategy: Strategy, strategy_file: StrategyFile, feed: DataFeed,
                  broker: BrokerAdapter, market_clock: MarketClock, risk: RiskManager,
                  state: AccountState, backup_broker: Optional[BrokerAdapter] = None, lock=None,
                  notify: Optional[Callable[[str], Any]] = None,
@@ -98,6 +102,9 @@ class Runner:
                  stall: Optional[StallDetector] = None,
                  today_bars_loader: Optional[Callable[[date, str], Sequence[Any]]] = None):
         self.settings, self.strategy, self.feed = settings, strategy, feed
+        # tổng lãi nhiều ngày của chiến lược; BẮT BUỘC có, vì quên nối thì trần sụt giảm tắt mà không ai biết
+        self.strategy_file = strategy_file
+        self._stops: dict[tuple[str, str], float] = {}  # (broker, hợp đồng) → stop cuối cùng đã đặt cho vị thế đang mở
         # history_loader(hôm nay) → đối tượng có `.view(hđ)` (live/history.py); chỉ gọi khi chiến lược cần
         self.history_loader = history_loader
         self._history = None
@@ -198,8 +205,10 @@ class Runner:
 
     def _counters(self) -> tuple:
         s = self.state
+        total = s.strategy_total
         return (s.trades_today, s.consecutive_losses, s.realized_points_today, s.fees_points_today,
-                s.locked_for_day, s.kill_reason, s.emergency_reason, len(s.approved_order_ids))
+                s.locked_for_day, s.kill_reason, s.emergency_reason, len(s.approved_order_ids),
+                total and (total.net, total.peak, total.locked), self._held())
 
     def _save_if_changed(self) -> None:
         """Lưu ngay khi bộ đếm rủi ro đổi — mất điện ngay sau khi chạm ngưỡng không được làm mất khoá (golive #12)."""
@@ -208,7 +217,33 @@ class Runner:
             self._save()
             self._saved_key = key
 
+    def _held(self) -> tuple[Held, ...]:
+        """Vị thế đang mở, kèm stop. Đang đóng thì lệnh stop đã huỷ: giữ giá stop cuối cùng."""
+        self._stops |= {(o.broker, o.symbol): o.price for o in self.state.working_orders.values() if o.tag == STOP_TAG}
+        held = [p for p in self.state.positions.values() if p.qty != 0]
+        self._stops = {k: v for k, v in self._stops.items() if k in {(p.broker, p.symbol) for p in held}}
+        return tuple(Held(p.broker, p.symbol, p.qty, p.avg_price, self._stops.get((p.broker, p.symbol))) for p in held)
+
+    def _save_total(self) -> None:
+        """Ghi tổng lãi nhiều ngày của chiến lược. Ghi trượt ⇒ không mở lệnh mới tới khi ghi lại được (thử lại mỗi nhịp tim)."""
+        total = self.state.strategy_total
+        if total is None or not self.strategy_file.loaded:
+            return                                     # chưa đọc được file: để nguyên cho người dùng xử lý
+        try:
+            self.strategy_file.save(total, self._held())
+        except Exception as exc:
+            log.exception("runner: ghi tổng lãi của chiến lược lỗi")
+            if not total.unusable:
+                self.queue_alert(f"🚨 Không ghi được file tổng lãi của chiến lược ({type(exc).__name__}: {exc}) — không mở lệnh mới "
+                                 "tới khi ghi lại được")
+            total.unusable = f"chưa ghi được file {self.strategy_file.path.name}"
+            return
+        if total.unusable:
+            self.queue_alert("✅ Đã ghi lại được file tổng lãi của chiến lược")
+        total.unusable = ""
+
     def _save(self) -> None:
+        self._save_total()
         if self.state_path is not None:
             try:
                 save_daily_state(self.state, self.state_path)
@@ -251,6 +286,15 @@ class Runner:
         if restored:
             await self._say(f"Khôi phục bộ đếm hôm nay: {self.state.trades_today} lượt, "
                             f"lãi/lỗ {self.state.realized_points_today:+.1f} điểm")
+        total, before = self.strategy_file.load()
+        self.state.strategy_total = total
+        self._stops = {(h.broker, h.symbol): h.stop for h in before if h.stop is not None}
+        off = bool(total.locked or total.unusable)
+        if total.locked:
+            await self._say(f"🛑 Chiến lược đang bị khoá từ {total.locked_at:%H:%M %d/%m/%Y} — KHÔNG giao dịch. {total.locked}")
+        elif total.unusable:
+            await self._say(f"🚨 Chưa biết tổng lãi nhiều ngày của chiến lược ({total.unusable}) — KHÔNG giao dịch. Muốn chạy chiến lược này "
+                            f"thì gõ lệnh dưới đây trong thư mục của bot, rồi khởi động lại bot (docs/runner.md):\n{self.strategy_file.command('on')}")
         for b in self.brokers.values():
             await b.connect()
         for a in self.auth.values():
@@ -277,13 +321,33 @@ class Runner:
         if held:
             await self._say(f"⚠️ Khởi động thấy vị thế có sẵn trên broker: {', '.join(held)} — bot nhận "
                             "vị thế này; thiếu stop sẽ bị đóng sau stop_grace_seconds")
+        await self._count_vanished(before, today=restored)
+        if off:
+            if self._flat():
+                self._save()
+                await self._say_queued()
+                return 2
+            await self._say("⚠️ Broker còn vị thế hoặc lệnh chờ: bot chạy tiếp chỉ để giữ và đóng nó, không mở lệnh mới")
         await self._warmup(self.clock.now())
         self._last_heartbeat = now
         self.state.market_data_at = now                  # mốc chờ dữ liệu đầu tiên sau khởi động
         self._save()
         name = getattr(self.strategy, "TITLE", None) or type(self.strategy).__name__
-        await self._say(f"🤖 Runner {self.mode} khởi động {now:%Y-%m-%d %H:%M:%S} · chiến lược {name}")
+        await self._say(f"🤖 Runner {self.mode} khởi động {now:%Y-%m-%d %H:%M:%S} · chiến lược {name}{self._total_line()}")
         return None
+
+    async def _count_vanished(self, before: Sequence[Held], today: bool) -> None:
+        """Lần trước bot chết lúc đang giữ lệnh: phần nào broker không còn giữ thì tính nốt vào tổng lãi, như đã thoát ở stop."""
+        for h in before:
+            now = self.state.positions.get(f"{h.broker}:{h.symbol}")
+            left = now.qty if now is not None and now.qty * h.qty > 0 else 0
+            if abs(left) >= abs(h.qty):
+                continue
+            gone = h.qty - left
+            points = self.risk.note_vanished(self.state, gone, h.price, h.stop, today=today)
+            how = "coi như lỗ bằng ngưỡng lỗ ngày (không biết stop ở đâu)" if h.stop is None else f"tính như đã thoát ở stop {vn(h.stop)}"
+            await self._say(f"⚠️ Lần trước bot dừng lúc đang giữ {h.symbol} {gone:+d} giá {vn(h.price)}, giờ broker không còn: không biết đã thoát ở "
+                            f"giá nào nên {how}, {vn(points, sign=True)} điểm vào tổng lãi của chiến lược")
 
     def _otp_targets(self) -> dict[str, Any]:
         out = {n: b for n, b in self.brokers.items() if callable(getattr(b, "submit_otp", None))}
@@ -339,9 +403,12 @@ class Runner:
         await asyncio.gather(*self._bg_tasks, return_exceptions=True)
         self._bg_tasks = []
 
-    async def _check_background(self) -> None:
+    async def _say_queued(self) -> None:
         while self._queued:
             await self._say(self._queued.popleft())
+
+    async def _check_background(self) -> None:
+        await self._say_queued()
         for i, t in enumerate(self._bg_tasks):
             if t.done() and i not in self._bg_alerted and not t.cancelled() and t.exception() is not None:
                 self._bg_alerted.add(i)
@@ -474,13 +541,14 @@ class Runner:
                             "từ bây giờ, có thể lỡ quyết định của hôm nay")
             return
         bars, src, gaps, errors = warmup.choose_bars(sources, now, sched, symbol=sym, day=day)
-        missed = []
+        missed, broke = [], []
         for bar in bars:
             ctx = self._ctx(bar)
             try:
                 signals = list(self.strategy.on_bar(bar, ctx) or ())
-            except Exception:
+            except Exception as exc:
                 log.exception("runner: strategy lỗi khi nạp lại bar %s", bar.start)
+                broke.append((bar, exc))
                 continue
             for sig in signals:
                 log_event(log, "replay_signal", symbol=sig.symbol, action=sig.action, signal_ts=sig.ts,
@@ -501,6 +569,10 @@ class Runner:
         if problems:
             await self._say("⚠️ Nạp lại nến hôm nay chưa đủ: " + " · ".join(problems)
                             + " — quyết định của chiến lược hôm nay có thể sai lệch")
+        if broke:
+            bar, exc = broke[0]
+            await self._say(f"⚠️ Code của chiến lược báo lỗi ở {len(broke)} nến khi nạp lại nến hôm nay, đầu tiên là nến {bar.start:%H:%M} "
+                            f"({type(exc).__name__}: {exc}) — quyết định của chiến lược hôm nay có thể sai lệch")
         if self.state.net_qty(sym) == 0:
             for bar, sig in missed:
                 await self._say(f"⚠️ Chiến lược có tín hiệu {getattr(sig.action, 'value', sig.action)} ở nến "
@@ -512,8 +584,10 @@ class Runner:
             signals = list(self.strategy.on_bar(bar, ctx) or ())
         except Exception:
             log.exception("runner: strategy lỗi ở bar %s", bar.start)
+            self.risk.note_strategy_bar(self.state, bar.symbol, ok=False)      # đang giữ lệnh mà lỗi nhiều nến liền ⇒ risk đóng hết
             await self._say(f"⚠️ Strategy lỗi ở bar {bar.start:%H:%M} — bỏ qua bar này")
             return
+        self.risk.note_strategy_bar(self.state, bar.symbol, ok=True)
         for sig in signals:
             log_event(log, "signal", symbol=sig.symbol, action=sig.action, signal_ts=sig.ts, qty=sig.qty,
                       stop_loss=sig.stop_loss, take_profit=sig.take_profit, reason=sig.reason, bar=bar.start)
@@ -581,26 +655,33 @@ class Runner:
             if not ok:
                 await self._say(f"⚠️ {b.name}: OTP không được chấp nhận — xin mã mới rồi /otp {b.name} lại")
 
+    def _total_line(self) -> str:
+        """Dòng tổng lãi nhiều ngày của chiến lược, để nối vào cuối một tin."""
+        total = self.state.strategy_total
+        return "" if total is None else "\n" + self.strategy_file.line(total, self.risk.limits.max_strategy_drawdown_points)
+
     def status_text(self) -> str:
         now = self.clock.now()
+        total = self.state.strategy_total
         pos = ", ".join(f"{p.symbol} {p.qty:+d} @{p.avg_price:.1f} ({p.broker})"
                         for p in self.state.positions.values() if p.qty) or "phẳng"
         seen = {b: f"{(now - t).total_seconds():.0f}s" for b, t in self.state.broker_last_seen.items()}
         locks = [x for x in (self.state.kill_reason and f"kill: {self.state.kill_reason}",
                              self.state.emergency_reason and f"khẩn cấp: {self.state.emergency_reason}",
-                             self.state.locked_for_day and "khoá ngày (lỗ)") if x]
+                             self.state.locked_for_day and f"khoá ngày ({self.state.day_lock_reason or 'lỗ'})",
+                             total and total.locked and "khoá chiến lược (chạm trần sụt giảm)") if x]
         return (f"📟 Trạng thái {now:%H:%M:%S} ({self.mode})\n"
                 f"Vị thế: {pos}\nLệnh chờ: {len(self.state.working_orders)}\n"
                 f"Feed khoẻ: {self.state.feed_healthy} · broker ping: {seen}\n"
                 f"Lượt hôm nay: {self.state.trades_today} · thua liên tiếp: {self.state.consecutive_losses}\n"
-                f"Khoá: {', '.join(locks) or 'không'}")
+                f"Khoá: {', '.join(locks) or 'không'}{self._total_line()}")
 
     def pnl_text(self) -> str:
         pnl = self.risk.daily_pnl_points(self.state)
         pnl_txt = "—" if pnl is None else f"{pnl:+.1f} điểm ({pnl * self.multiplier:+,.0f} VNĐ)"
         return (f"💰 P&L hôm nay (sau phí, gồm chưa chốt): {pnl_txt}\n"
                 f"Đã chốt {self.state.realized_points_today:+.1f} điểm, phí "
-                f"{self.state.fees_points_today:.2f} điểm")
+                f"{self.state.fees_points_today:.2f} điểm{self._total_line()}")
 
     # ------------------------------------------------------------------ cuối ngày ----
 
@@ -611,7 +692,7 @@ class Runner:
         lines = [f"📊 Báo cáo {now:%Y-%m-%d} ({self.mode}) — kết thúc: {reason}",
                  f"Lệnh: {m['n_trades']} (thắng {m['n_wins']} / thua {m['n_losses']}) · "
                  f"P&L sau phí: {m['total_pnl_vnd']:,.0f} VNĐ ({m['total_pnl_points']:+.1f} điểm) · "
-                 f"phí {m['fees_vnd']:,.0f} VNĐ"]
+                 f"phí {m['fees_vnd']:,.0f} VNĐ{self._total_line()}"]
         for t in trades:
             lines.append(f"  {t.entry_ts:%H:%M:%S} {t.side} {t.qty} @{t.entry_price:.1f} → "
                          f"{t.exit_price:.1f} {t.exit_ts:%H:%M:%S} ({t.exit_reason}) {t.pnl_vnd:+,.0f}")
@@ -634,13 +715,14 @@ class Runner:
         if self._reported:
             return
         self._reported = True
+        self._save()
+        await self._say_queued()
         text = self.daily_report(reason)
         if self.report_dir is not None:
             try:
                 write_text_atomic(text, Path(self.report_dir) / f"daily_{now:%Y-%m-%d}.txt")
             except Exception:
                 log.exception("runner: ghi báo cáo lỗi")
-        self._save()
         await self._say(text)
 
     # ------------------------------------------------------------------ vòng lặp ----
@@ -705,6 +787,7 @@ class Runner:
                 except Exception:
                     pass
             self._save()
+            await self._say_queued()
 
 
 # ----------------------------------------------------------------------- CLI ----
@@ -917,7 +1000,8 @@ def main(argv=None) -> int:
         return 3
     try:
         state_dir = settings.path("paths.state_dir")
-        runner = Runner(settings=settings, strategy=strategy, feed=feed, broker=broker,
+        runner = Runner(settings=settings, strategy=strategy,
+                        strategy_file=StrategyFile(state_dir, args.strategy, "live" if live else "paper"), feed=feed, broker=broker,
                         backup_broker=backup, market_clock=mclock, risk=risk, state=AccountState(), lock=lock,
                         notify=notify, fetch_commands=fetch_commands,
                         state_path=state_dir / "daily_state.json",

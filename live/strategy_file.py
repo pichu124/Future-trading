@@ -104,6 +104,11 @@ class StrategyFile:
 
     # ------------------------------------------------------------------ bot dùng ----
 
+    @property
+    def loaded(self) -> bool:
+        """Đã đọc được file, nên được ghi tiếp."""
+        return self._doc is not None
+
     def load(self) -> tuple[StrategyTotal, tuple[Held, ...]]:
         """Không bao giờ ném lỗi: không đọc được thì `unusable` nói vì sao."""
         self._doc = None
@@ -135,6 +140,10 @@ class StrategyFile:
         if doc != now:
             self._write(doc)
         self._doc = doc
+
+    def command(self, verb: str) -> str:
+        """Lệnh người dùng gõ trên máy chạy bot (Windows), trong thư mục của bot."""
+        return rf".venv\Scripts\python.exe scripts\strategy_switch.py {verb} {self.spec}" + (" --live" if verb == "on" and self.mode == "live" else "")
 
     def line(self, total: StrategyTotal, ceiling: float) -> str:
         """Một câu cho người đọc: tổng, mức cao nhất, còn cách trần bao xa."""

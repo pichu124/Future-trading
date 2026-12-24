@@ -1,8 +1,8 @@
 """Lưu / nạp bộ đếm rủi ro trong ngày — khởi động lại giữa phiên KHÔNG được xoá giới hạn.
 
 Không lưu: vị thế và lệnh chờ (luôn đối soát lại từ broker lúc khởi động — broker là sự thật).
-Lưu: số lượt giao dịch, chuỗi thua, lãi/lỗ và phí trong ngày, khoá ngày, kill-switch, khoá khẩn
-cấp, id lệnh đã duyệt (chống trùng id sau khi khởi động lại).
+Lưu: số lượt giao dịch, chuỗi thua, lãi/lỗ và phí trong ngày, khoá ngày (kèm vì sao), kill-switch, khoá khẩn
+cấp, id lệnh đã duyệt (chống trùng id sau khi khởi động lại). Tổng lãi nhiều ngày ở file riêng: `live/strategy_file.py`.
 Sang ngày khác: chỉ giữ khoá do người phải xoá tay (kill-switch, khoá khẩn cấp).
 File hỏng ⇒ ném ValueError: không được âm thầm chạy với bộ đếm về 0.
 """
@@ -16,7 +16,7 @@ from core.models import AccountState
 from utils.atomic_io import write_json_atomic
 
 _DAILY = ("trades_today", "consecutive_losses", "realized_points_today", "fees_points_today",
-          "locked_for_day")
+          "locked_for_day", "day_lock_reason")
 _MANUAL = ("kill_reason", "emergency_reason")
 
 
