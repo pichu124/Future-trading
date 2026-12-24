@@ -532,7 +532,7 @@ def test_the_commit_in_the_header_says_whether_files_were_changed(tmp_path, monk
     git("add", ".")
     git("commit", "-qm", "một")
     assert CA._commit() == git("rev-parse", "--short", "HEAD")
-    (tmp_path / "ngoai.txt").write_text("file lạ không phải code")
+    (tmp_path / "ngoai.txt").write_text("file lạ không phải code", encoding="utf-8")
     assert CA._commit() == git("rev-parse", "--short", "HEAD")
     (tmp_path / "cost_audit.py").write_text("2")
     assert CA._commit() == git("rev-parse", "--short", "HEAD") + "+"
