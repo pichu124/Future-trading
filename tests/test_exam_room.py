@@ -53,10 +53,12 @@ class TestSettings:
         with pytest.raises(MissingSetting, match=f"exam.{key}"):
             room.exam_settings(repo_settings(**{key: None}))
 
-    def test_repo_file_still_has_both_choices_open(self):
-        """Hai ô này chỉ được điền SAU kiểm toán chi phí lần 2, TRƯỚC ý thi đầu tiên (research/log.md 23/12/2026)."""
+    def test_repo_file_has_both_choices_open_or_both_made(self):
+        """Hai ô này chỉ được điền SAU kiểm toán chi phí lần 2, TRƯỚC ý thi đầu tiên (research/log.md 23/12/2026), và điền cùng lúc."""
         s = load_settings()
-        assert "exam" in s.raw and s.get("exam.fill_cost") is None and s.get("exam.stop_fill") is None
+        assert "exam" in s.raw and (s.get("exam.fill_cost") is None) == (s.get("exam.stop_fill") is None)
+        if s.get("exam.fill_cost") is not None:
+            assert room.exam_settings(s) and room.min_per_day(s) in (0.56, 0.87)
 
     @pytest.mark.parametrize("case,spread,per_day", [("measured", 0, 0.56), ("assumed", 1, 0.87)])
     def test_cost_case_sets_the_spread_and_the_minimum_frequency(self, case, spread, per_day):

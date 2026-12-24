@@ -683,24 +683,38 @@ KHÔNG phải một lần thử (không thêm dòng bảng, `n_trials` giữ 12)
 ### Kiểm toán chi phí lần 2 — luật dùng kết quả (24/12/2026, viết TRƯỚC khi chạy trên bất kỳ phiên nào sau 27/11)
 
 Không phải một lần thử (`n_trials` giữ 15): không có tín hiệu, không tính lãi lỗ. Mục đích duy nhất là điền hai ô `exam.fill_cost` và `exam.stop_fill` trước ý thi đầu
-tiên. Bốn luật ngày 28/11 giữ nguyên. Lệnh: `python -m backtest.cost_audit` (mặc định từ 28/11/2026 tới hôm nay).
+tiên. Bốn luật ngày 28/11 giữ nguyên. Lệnh: `python -m backtest.cost_audit`, không thêm cờ nào ngoài `--raw`. Bản dưới đây đã siết so với bản đầu cùng ngày (commit
+`a0bc168`); các chỗ siết và lý do ghi ở cuối mục.
 
-- **Dữ liệu:** recorder feed DNSE, hợp đồng bot giao dịch, phiên từ 28/11/2026. Bỏ ngày đáo hạn (đề xuất 30/11; bot không giao dịch ngày đó). Bỏ phiên có chưa tới một nửa
-  số thời điểm quyết định theo lịch (recorder chạy thiếu). Có phiên trước 28/11, hay còn dưới 10 phiên ⇒ không kết luận, hai ô để trống.
-- **`exam.fill_cost`:** cận trên của lệnh thị trường mỗi chiều = trung bình + 2 sai số chuẩn theo ngày. Cận trên ≤ 0,1 điểm ⇒ `measured`; không thì `assumed`.
+- **Dữ liệu:** recorder feed DNSE, hợp đồng bot giao dịch, mọi phiên từ 28/11/2026 tới phiên gần nhất đã xong (phiên hôm nay chỉ tính sau 15:00). Bỏ: ngày đáo hạn (đề xuất
+  30/11; bot không giao dịch ngày đó), phiên không có tick, phiên có chưa tới một nửa số thời điểm quyết định theo lịch (recorder chạy thiếu), phiên mà báo giá và lần khớp
+  đóng dấu giờ lệch nhau quá 0,1 giây. Phiên nào bị bỏ cũng in ra kèm lý do. Còn dưới 10 phiên ⇒ không kết luận, hai ô để trống.
+- **`exam.fill_cost`:** cận trên của lệnh thị trường mỗi chiều = trung bình + 2 sai số chuẩn theo ngày, trễ `paper.latency_ms` (0,3 giây). Cận trên ≤ 0,1 điểm ⇒ `measured`;
+  tới 0,2 ⇒ `assumed`; cao hơn 0,2 ⇒ không kết luận, phải nâng giả định chi phí của backtest trước (luật 2 ngày 28/11).
 - **`exam.stop_fill`:** mô hình nến cho stop khớp ở giá stop, trừ 0,1 điểm trượt, trừ thêm d × quãng từ giá stop tới cực trị của nến 1 phút đó. Đo d như sau.
   - Cứ 5 phút một lần trong cửa sổ được vào lệnh, CẢ HAI chiều, stop cách giá khớp gần nhất 2,5 và 7,5 điểm (khoảng 0,1 và 0,3 biên độ ngày hiện nay), theo dõi 60 phút và
     không quá giờ đóng hết vị thế. Giờ và khoảng cách cố định nên không có tín hiệu nào.
-  - Stop kích hoạt ở lần khớp đầu tiên chạm giá stop; khớp ở giá mua (bán) tốt nhất lúc lệnh tới sàn, sau `paper.latency_ms`. Lần khớp đó mở đầu nến phút của nó thì bỏ:
-    mô hình nến cho khớp quanh giá mở, không dùng d.
-  - d = tổng (giá stop − 0,1 − giá khớp) chia tổng (giá stop − cực trị nến), lấy dấu theo chiều vị thế. Sai số chuẩn: bỏ lần lượt từng ngày (jackknife).
-  - Ô điền = d + 2 sai số chuẩn, làm tròn LÊN bội của 0,05, kẹp trong khoảng 0 tới 1.
-- **Chạy một lần:** lần chạy đầu tiên có kết luận là lần dùng. Không chờ thêm phiên rồi chạy lại để được con số đẹp hơn.
-- **Vì sao kích hoạt theo giá khớp, không theo giá mua/bán tốt nhất:** thử trên sổ lệnh giả có spread 1/2/3 bước như kiểm toán lần 1 và 4–5 lần khớp mỗi giây, 2.400
-  phiên mỗi kiểu thị trường (đều, dồn cục, nhảy giá, giá chạy 6 giây). Sự thật (chênh giữa giá thoát của bot và của mô hình nến) là −0,21 / −0,20 / −0,01 / −0,14. Kích hoạt
-  theo giá khớp ra −0,19 / −0,17 / +0,02 / −0,11, tức hơi cao hơn sự thật, phía an toàn. Kích hoạt theo giá mua/bán ra thấp hơn sự thật 0,04–0,07.
-- **Độ chính xác:** với 16 phiên sai số chuẩn khoảng 0,01–0,04, có nhảy giá thì khoảng 0,11. Lấy từng nhóm 10 hoặc 16 phiên giả thì ô điền cao hơn hoặc bằng sự thật ở 100 %
-  số nhóm; riêng kiểu nhảy giá là 80 %, các nhóm còn lại điền 0 trong khi sự thật là 0,01.
+  - Stop kích hoạt ở lần khớp đầu tiên chạm giá stop; khớp ở giá mua (bán) tốt nhất **0,8 giây** sau đó: 0,3 giây gửi lệnh cộng 0,5 giây chờ, vì stop DNSE do bot giữ và
+    vòng lặp của bot xét nó mỗi giây một lần. Lần khớp đó mở đầu nến phút của nó thì bỏ (mô hình nến cho khớp quanh giá mở, không dùng d). Báo giá cũ quá 30 giây cũng bỏ.
+    Thời gian tin đi từ sàn tới máy của bot chưa đo được nên không tính.
+  - d = tổng (giá stop − 0,1 − giá khớp) chia tổng (giá stop − cực trị nến), lấy dấu theo chiều vị thế, **riêng cho từng khoảng cách**. Sai số chuẩn: bỏ lần lượt từng ngày
+    (jackknife). Mỗi khoảng cách phải có ít nhất 10 phiên có stop bị chạm, không thì không kết luận.
+  - Ô điền = số lớn hơn trong hai số (d + 2 sai số chuẩn), làm tròn LÊN bội của 0,05, kẹp trong khoảng 0 tới 1.
+- **Chạy một lần:** lần chạy đầu tiên có kết luận là lần dùng. Không chờ thêm phiên rồi chạy lại để được con số đẹp hơn. Lệnh tự giữ luật này: nó ghi kết luận đầu tiên ra
+  `kiem_toan_chi_phi_lan_2.txt` cạnh thư mục tick, chạy lại thì chỉ in file đó. Đổi khoảng ngày, nguồn, độ trễ hay số giây chờ thì lệnh coi là chạy thử, không cho hai ô.
+- **Vì sao kích hoạt theo giá khớp, không theo giá mua/bán tốt nhất:** một bộ mô phỏng khác (sổ lệnh giả có spread 1/2/3 bước như kiểm toán lần 1, 4–5 lần khớp mỗi giây,
+  2.400 phiên mỗi kiểu thị trường: đều, dồn cục, nhảy giá, giá chạy 6 giây; trễ 0,3 giây) cho sự thật (chênh giữa giá thoát của bot và của mô hình nến) là −0,21 / −0,20 /
+  −0,01 / −0,14. Kích hoạt theo giá khớp ra −0,19 / −0,17 / +0,02 / −0,11, hơi cao hơn sự thật, phía an toàn. Kích hoạt theo giá mua/bán ra thấp hơn sự thật 0,04–0,07.
+- **Độ chính xác của luật cuối:** chín kiểu thị trường giả, 86–130 phiên mỗi kiểu, sự thật tính theo đúng bot live (trễ 0,3 giây cộng 0–1 giây chờ vòng lặp), stop cách 2,5 /
+  5 / 7,5 / 10 / 15 điểm. Lấy ngẫu nhiên từng nhóm 16 phiên, ô điền cao hơn hoặc bằng sự thật ở 96–100 % số nhóm; nhóm 10 phiên thì 92–100 %. Ba kiểu thị trường êm ra ô
+  0; hai kiểu giá chạy nhanh nhất ra trung bình 0,25 và 0,47 trong khi sự thật cao nhất là 0,16 và 0,26. Vậy luật nghiêng về phía làm ý khó đạt hơn, không dễ hơn.
+- **Siết so với bản đầu** (cùng ngày 24/12, vẫn trước khi chạy trên phiên nào; hai người soát độc lập tìm ra):
+  1. Giá mua/bán chỉ lấy ở tin báo giá. Bản đầu dùng cả báo giá mà tick khớp mang theo, vốn là bản bot nhận gần nhất trước đó; khi kênh báo giá tới muộn, giá cũ đè lên giá
+     mới, và d ra −0,04 trong khi sự thật là +0,12. Sửa ở `DayBook`, nên **P1 cũng theo**: P1 khai "mô phỏng khớp y hệt `cost_audit`" và chưa chạy trên phiên mới nào.
+  2. Stop trễ 0,8 giây thay vì 0,3, vì bản đầu quên phần chờ vòng lặp của bot.
+  3. Hai khoảng cách đo riêng rồi lấy số lớn hơn. Bản đầu gộp chung, stop gần che mất stop xa: ở hai kiểu giá chạy nhanh, stop cách 5–15 điểm chỉ đủ ở 2–25 % số nhóm.
+  4. Bỏ phiên mà hai kênh lệch giờ. Đo bằng độ dời làm nhiều lần khớp nhất nằm đúng ở giá mua hay giá bán có ngay trước nó; trên sổ giả ra đúng tới 0,05 giây.
+  5. Phiên chưa xong không tính; cận trên quá 0,2 không ra `assumed`; phiên nào bị bỏ cũng nói ra; lệnh tự giữ luật chạy một lần.
 
 ### Chuẩn bị công cụ cho #12 (30/11/2026 — TRƯỚC khi chạy #12 trên bất kỳ dữ liệu thật nào)
 

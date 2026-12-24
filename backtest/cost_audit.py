@@ -1,7 +1,7 @@
 """Kiểm toán chi phí khớp lệnh từ dữ liệu recorder — đo phần "trượt giá + spread" mà backtest đang GIẢ ĐỊNH.
 
-    python -m backtest.cost_audit                                         (từ 28/11/2026 tới hôm nay: kiểm toán lần 2)
-    python -m backtest.cost_audit --raw D:\\Future-trading\\data\\raw --from 2026-11-28 --to 2026-12-31 --timeouts 10 30 60
+    python -m backtest.cost_audit                                         (từ 28/11/2026 tới phiên gần nhất đã xong: kiểm toán lần 2)
+    python -m backtest.cost_audit --raw D:\\Future-trading\\data\\raw
 
 Backtest tính mỗi chiều: trượt `backtest.slippage_ticks` + nửa spread giả (làm tròn lên 1 bước) = 0,2 điểm với settings
 hiện tại; cộng phí + thuế hai chiều ⇒ 0,87 điểm mỗi lượt. Phí là cố định; phần 0,4 điểm khớp lệnh chưa từng được đo.
@@ -17,7 +17,10 @@ liên tục, chỉ HĐ bot giao dịch ngày đó, một nguồn feed:
 - Giao dịch thật: nửa spread hiệu dụng |giá khớp − mid|, tỉ lệ khớp ở giá bán / giá mua.
 - Stop khớp ở đâu trong nến 1 phút (`backtest/stop_audit.py`), và hai ô `exam.fill_cost`, `exam.stop_fill` phải điền gì.
 
-Bỏ ngày đáo hạn (bot không giao dịch ngày đó) và phiên có chưa tới một nửa số thời điểm quyết định (recorder chạy thiếu).
+Bỏ ngày đáo hạn (bot không giao dịch ngày đó) và phiên có chưa tới một nửa số thời điểm quyết định (recorder chạy thiếu); phiên
+hôm nay chỉ tính sau 15:00. Phiên nào trong khoảng cũng có một dòng, kể cả phiên bị bỏ.
+Chỉ lần chạy đúng luật (không đổi khoảng ngày, nguồn, độ trễ, số giây chờ) mới ra hai ô; kết luận đầu tiên được ghi ra `NOTE` cạnh thư
+mục tick và các lần sau chỉ in lại nó.
 
 Giới hạn: quyết định lấy ở đầu phút, KHÔNG gắn với tín hiệu nào. Tín hiệu theo đà (giá hay chạy tiếp theo chiều lệnh) làm
 lệnh giới hạn ít khớp hơn và phải đuổi đắt hơn ⇒ con số ở đây là CẬN DƯỚI chi phí của lệnh giới hạn cho loại tín hiệu đó.
@@ -28,6 +31,8 @@ from __future__ import annotations
 
 import argparse
 import math
+import subprocess
+import sys
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -37,9 +42,13 @@ import numpy as np
 import pandas as pd
 
 from backtest import fence
+from utils.atomic_io import write_text_atomic
 
 Segment = tuple[datetime, datetime]
 NS = 1_000_000_000
+READY = time(15, 0)                                  # trước giờ này thì phiên hôm nay chưa xong, hoặc recorder còn đang gộp file
+NOTE = "kiem_toan_chi_phi_lan_2.txt"                 # kết luận đầu tiên, nằm cạnh thư mục tick
+RULE = {"--from": date(2026, 11, 28), "--to": None, "--source": "dnse", "--timeouts": (10, 30, 60), "--latency-ms": None}
 DEFAULT_BUCKETS = ((time(9, 0), time(9, 15)), (time(9, 15), time(10, 0)), (time(10, 0), time(11, 0)),
                    (time(11, 0), time(11, 30)), (time(13, 0), time(14, 0)), (time(14, 0), time(14, 30)))
 
@@ -58,6 +67,11 @@ def _ns(dt: datetime) -> int:
     return pd.Timestamp(dt).value
 
 
+SHIFTS = np.unique(np.round(np.r_[np.arange(-60, 60.5, 0.5), np.arange(-2, 2.05, 0.05)], 2))                # giây, cho `quote_shift`
+CLOCK_GAP = 0.1                                      # giây: hai kênh lệch giờ quá số này thì bỏ phiên
+_COLUMNS = ["symbol", "ts", "last", "last_qty", "bid", "ask", "bid_qty", "ask_qty", "source", "recv_ts", "session", "rx_seq"]
+
+
 # ------------------------------------------------------------------ dữ liệu ----
 def load_day(day_dir: Path, symbol: str, source: str, *, purpose: str = "research") -> pd.DataFrame:
     """Mọi tick đã ghi của một ngày (bản gộp + part), không trùng (`session`, `rx_seq`), một HĐ, một nguồn, theo giờ."""
@@ -66,14 +80,16 @@ def load_day(day_dir: Path, symbol: str, source: str, *, purpose: str = "researc
     files = ([d / "ticks.parquet"] if (d / "ticks.parquet").exists() else []) + sorted(d.glob("part-*.parquet"))
     if not files:
         return pd.DataFrame()
-    df = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
+    df = pd.concat([pd.read_parquet(f, columns=_COLUMNS, filters=[("symbol", "==", symbol), ("source", "==", source)]) for f in files], ignore_index=True)
     df = df.drop_duplicates(subset=["session", "rx_seq"])
-    df = df[(df["symbol"] == symbol) & (df["source"] == source)]
     return df.sort_values(["ts", "recv_ts"], kind="stable").reset_index(drop=True)
 
 
 class DayBook:
-    """Chuỗi báo giá hợp lệ (bid < ask) và chuỗi giao dịch của một ngày, dạng mảng numpy (giờ = ns)."""
+    """Chuỗi báo giá hợp lệ (bid < ask) và chuỗi giao dịch của một ngày, dạng mảng numpy (giờ = ns).
+
+    Báo giá chỉ lấy ở dòng báo giá. Dòng khớp cũng mang một báo giá, nhưng là bản bot nhận gần nhất TRƯỚC đó: tính nó như tin mới thì khi kênh
+    báo giá tới muộn, giá cũ đè lên giá mới (sửa 24/12/2026, trước lần kiểm toán 2)."""
 
     def __init__(self, quote_ns, bid, ask, bq, aq, trade_ns, trade_last, trade_px, trade_qty, trade_bid, trade_ask,
                  tick_size: float):
@@ -95,8 +111,8 @@ class DayBook:
         aq = pd.to_numeric(df["ask_qty"], errors="coerce").to_numpy(dtype=float)
         last = pd.to_numeric(df["last"], errors="coerce").to_numpy(dtype=float)
         qty = pd.to_numeric(df["last_qty"], errors="coerce").fillna(0).to_numpy(dtype=float)
-        valid_q = ~np.isnan(bid) & ~np.isnan(ask) & (ask - bid > tick_size / 2)
         is_tr = ~np.isnan(last)
+        valid_q = ~is_tr & ~np.isnan(bid) & ~np.isnan(ask) & (ask - bid > tick_size / 2)
         return cls(ts[valid_q], bid[valid_q], ask[valid_q], bq[valid_q], aq[valid_q],
                    ts[is_tr], last[is_tr], np.rint(last[is_tr] / tick_size).astype(np.int64),
                    qty[is_tr].astype(np.int64), bid[is_tr], ask[is_tr], tick_size)
@@ -116,6 +132,32 @@ class DayBook:
     def quote_age_s(self, t_ns: int) -> Optional[float]:
         i = self._qidx(t_ns)
         return None if i < 0 else (t_ns - int(self.quote_ns[i])) / NS
+
+
+def _inside(ns: np.ndarray, segments: Sequence[Segment]) -> np.ndarray:
+    """Mặt nạ các thời điểm nằm trong phiên liên tục."""
+    ok = np.zeros(len(ns), dtype=bool)
+    for s, e in segments:
+        ok |= (ns >= _ns(s)) & (ns < _ns(e))
+    return ok
+
+
+def quote_shift(b: DayBook, segments: Sequence[Segment]) -> float:
+    """Báo giá được đóng dấu giờ muộn hơn lần khớp bao nhiêu giây (âm: sớm hơn).
+
+    Là độ dời làm nhiều lần khớp nhất nằm đúng ở giá mua hay giá bán có ngay trước nó, đo trên tối đa 5.000 lần khớp rải đều cả phiên. Các độ dời
+    kém nhau chưa tới 0,5 % số lần khớp coi như ngang nhau, lấy số gần 0 nhất."""
+    at = np.flatnonzero(_inside(b.trade_ns, segments))
+    at = at[::max(1, len(at) // 5000)]
+    if not len(at) or not len(b.quote_ns):
+        return 0.0
+    ns, px = b.trade_ns[at], b.trade_px[at]
+    bid, ask = np.rint(b.bid / b.tick_size), np.rint(b.ask / b.tick_size)
+    match = []
+    for shift in SHIFTS:
+        i = np.searchsorted(b.quote_ns, ns + round(shift * NS), side="left") - 1
+        match.append(((i >= 0) & ((px == bid[i]) | (px == ask[i]))).mean())
+    return float(min((s for s, m in zip(SHIFTS, match) if m >= max(match) - 0.005), key=abs))
 
 
 # -------------------------------------------------------------------- spread ----
@@ -247,10 +289,7 @@ def limit_then_market(b: DayBook, t_ns: int, side: int, cfg: AuditConfig) -> Opt
 # ----------------------------------------------------------------- giao dịch ----
 def trade_stats(b: DayBook, segments: Sequence[Segment], tick: float) -> dict:
     """Giao dịch trong phiên liên tục có báo giá hợp lệ đi kèm: nửa spread hiệu dụng, tỉ lệ khớp ở ask / bid."""
-    inside = np.zeros(len(b.trade_ns), dtype=bool)
-    for s, e in segments:
-        inside |= (b.trade_ns >= _ns(s)) & (b.trade_ns < _ns(e))
-    ok = inside & ~np.isnan(b.trade_bid) & ~np.isnan(b.trade_ask) & (b.trade_ask - b.trade_bid > tick / 2)
+    ok = _inside(b.trade_ns, segments) & ~np.isnan(b.trade_bid) & ~np.isnan(b.trade_ask) & (b.trade_ask - b.trade_bid > tick / 2)
     n = int(ok.sum())
     if n == 0:
         return {"n": 0, "mean_eff_half_spread": None, "qty_weighted_eff_half_spread": None,
@@ -394,8 +433,29 @@ def render(s: dict) -> str:
 
 
 # ----------------------------------------------------------------------- CLI ----
-def _today() -> date:
-    return date.today()
+def _now() -> datetime:
+    from core.clock import SystemClock
+    return SystemClock().now()
+
+
+def _commit() -> str:
+    """Commit của code đang chạy; thêm "+" khi có file sửa mà chưa commit."""
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(Path(__file__).resolve().parent), *args], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=30).stdout.strip()
+    try:
+        return (git("rev-parse", "--short", "HEAD") or "?") + ("+" if git("status", "--porcelain", "--untracked-files=no") else "")
+    except (OSError, subprocess.SubprocessError):
+        return "?"
+
+
+def _keep(note: Path, lines: Sequence[str]) -> str:
+    """Ghi kết luận ra file; trả lời nhắn cho người chạy."""
+    try:
+        write_text_atomic("\n".join(lines) + "\n", note)
+    except OSError as exc:
+        return f"⚠️ không ghi được {note} ({exc}): chép cả màn hình này gửi cho AI, và đừng chạy lại lệnh."
+    return f"Đây là lần dùng. Kết quả đã ghi vào {note}: gửi nguyên file đó cho AI. AI ghi research/log.md trước rồi tự sửa settings.yaml, bạn không phải sửa gì."
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -404,23 +464,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     from core.clock import FakeClock, MarketClock, SessionSchedule
     from core.contracts import is_expiry_day
     from core.settings import MissingSetting, load_settings
+    from backtest import stop_audit
     from backtest.signal_study import tradable_window
-    from backtest.stop_audit import FRESH_FROM, exam_text, exam_values, stop_events
 
     ap = argparse.ArgumentParser(description="Kiểm toán chi phí khớp lệnh từ dữ liệu recorder")
     ap.add_argument("--raw", help="thư mục data/raw (mặc định: paths.data_dir/raw)")
-    ap.add_argument("--from", dest="date_from", type=date.fromisoformat, default=FRESH_FROM)
+    ap.add_argument("--from", dest="date_from", type=date.fromisoformat, default=RULE["--from"])
     ap.add_argument("--to", dest="date_to", type=date.fromisoformat, default=None, help="mặc định hôm nay")
-    ap.add_argument("--source", help="nguồn feed (mặc định feeds.primary hoặc dnse)")
-    ap.add_argument("--timeouts", type=int, nargs="+", default=[10, 30, 60], help="giây chờ lệnh giới hạn")
+    ap.add_argument("--source", default=RULE["--source"], help="nguồn feed")
+    ap.add_argument("--timeouts", type=int, nargs="+", default=RULE["--timeouts"], help="giây chờ lệnh giới hạn")
     ap.add_argument("--latency-ms", type=float, default=None, help="mặc định paper.latency_ms")
     args = ap.parse_args(argv)
-    args.date_to = args.date_to or _today()
+    now, timeouts = _now(), tuple(sorted(set(args.timeouts)))
+    until, over = args.date_to or now.date(), now.date() if now.time() >= READY else now.date() - timedelta(days=1)
+    chosen = {"--from": args.date_from, "--to": args.date_to, "--source": args.source, "--timeouts": timeouts, "--latency-ms": args.latency_ms}
+    other = [flag for flag, value in chosen.items() if value != RULE[flag]]
     try:
-        fence.check(pd.date_range(args.date_from, args.date_to).date, "cost", "--from/--to")
+        fence.check(pd.date_range(args.date_from, until).date, "cost", "--from/--to")
         s = load_settings()
         raw = Path(args.raw) if args.raw else s.path("paths.data_dir") / "raw"
-        source = args.source or s.get("feeds.primary", "dnse") or "dnse"
         paper = PaperConfig.from_settings(s)
         tick = float(s.require("contract.tick_size_points"))
         mult = float(s.require("contract.multiplier_vnd_per_point"))
@@ -430,45 +492,80 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         fees_rt = 2 * paper.fee_vnd_per_contract / mult
         entry_from, entry_until, flatten = tradable_window(s)
         latency = (args.latency_ms if args.latency_ms is not None else paper.latency_ms) / 1000.0
-        cfg = AuditConfig(tick_size=tick, latency_s=latency, timeouts=tuple(sorted(set(args.timeouts))),
-                          entry_from=entry_from, entry_until=entry_until)
+        cfg = AuditConfig(tick_size=tick, latency_s=latency, timeouts=timeouts, entry_from=entry_from, entry_until=entry_until)
         sched = SessionSchedule.from_mapping(s.get("session", {}))
         cal = TradingCalendar.default()
         mclock = MarketClock.from_settings(s, clock=FakeClock(datetime(2000, 1, 3)), calendar=cal)
     except (ValueError, MissingSetting) as exc:
         print(f"❌ {exc}")
         return 2
-    results = []
-    d = args.date_from
-    while d <= args.date_to:
-        day_dir = raw / d.isoformat()
-        if cal.is_trading_day(d) and day_dir.is_dir() and is_expiry_day(d, cal):
-            print(f"{d}: bỏ — ngày đáo hạn (bot không giao dịch)")
-        elif cal.is_trading_day(d) and day_dir.is_dir():
-            sym = mclock.trading_contract(d)
-            df = load_day(day_dir, sym, source, purpose="cost")
-            if not df.empty:
-                segs = [(datetime.combine(d, sched.continuous_am_start), datetime.combine(d, sched.lunch_start)),
-                        (datetime.combine(d, sched.continuous_pm_start), datetime.combine(d, sched.atc_start))]
-                book, planned = DayBook.from_frame(df, tick), 2 * len(decision_times(d, segs, cfg))
-                r = audit_day(book, d, segs, cfg)
-                if 2 * r["n_decisions"] < planned:
-                    print(f"{d} {sym}: bỏ — recorder thiếu, chỉ có {r['n_decisions']}/{planned} quyết định")
-                    d += timedelta(days=1)
-                    continue
-                results.append({**r, "stops": stop_events(book, segs, cfg, flatten)})
-                lim = " ".join(f"{T}s {_vn(r['limit'][T]['mean'], 3)} ({_vn(100 * (r['limit'][T]['fill_rate'] or 0), 0)}%)"
-                               for T in cfg.timeouts)
-                print(f"{d} {sym}: {len(df)} tick, {r['n_decisions']} quyết định; thị trường {_vn(r['market']['mean'], 3)}; "
-                      f"giới hạn {lim}")
-        d += timedelta(days=1)
+    note, printed = raw.parent / NOTE, []
+    if not other and note.is_file():
+        print(note.read_text(encoding="utf-8"))
+        print(f"Đã có kết luận từ lần chạy trước, ghi ở {note}. Luật chỉ dùng lần đầu, nên lệnh không đo lại.")
+        return 0
+
+    def say(text: str) -> None:
+        printed.append(text)
+        print(text, flush=True)
+    say(f"Kiểm toán chi phí {args.date_from} → {until}: nguồn {args.source}, trễ {_vn(latency, 1)} giây (stop {_vn(latency + stop_audit.LOOP_S, 1)} giây), "
+        f"lệnh giới hạn chờ {'/'.join(map(str, timeouts))} giây.")
+    say(f"Tick ở {raw}; chạy lúc {now:%H:%M %d/%m/%Y}; code {_commit()}")
+
+    def measure(d: date) -> dict | str:
+        """Kết quả của một phiên, hoặc vì sao bỏ nó. In dòng của phiên đó."""
+        sym = mclock.trading_contract(d)
+        df = load_day(raw / d.isoformat(), sym, args.source, purpose="cost")
+        if df.empty:
+            return f"không có tick của {sym} từ {args.source}"
+        segs = [(datetime.combine(d, sched.continuous_am_start), datetime.combine(d, sched.lunch_start)),
+                (datetime.combine(d, sched.continuous_pm_start), datetime.combine(d, sched.atc_start))]
+        book, planned = DayBook.from_frame(df, tick), 2 * len(decision_times(d, segs, cfg))
+        r = audit_day(book, d, segs, cfg)
+        if 2 * r["n_decisions"] < planned:
+            return f"recorder thiếu, chỉ có {r['n_decisions']}/{planned} quyết định"
+        gap = quote_shift(book, segs)
+        if abs(gap) > CLOCK_GAP:
+            return f"báo giá và lần khớp đóng dấu giờ lệch nhau {_vn(gap)} giây, không biết giá lúc lệnh tới sàn"
+        r["stops"] = stop_audit.stop_events(book, segs, cfg, flatten)
+        lim = " ".join(f"{T}s {_vn(r['limit'][T]['mean'], 3)} ({_vn(100 * (r['limit'][T]['fill_rate'] or 0), 0)}%)" for T in cfg.timeouts)
+        stops = ", ".join(f"{_vn(k, 1)} điểm chạm {len(v)} lần (chênh {_vn(sum(x for x, _ in v))}, quãng {_vn(sum(y for _, y in v))})"
+                          for k, v in r["stops"].items())
+        say(f"{d} {sym}: {len(df)} tick, {r['n_decisions']} quyết định; thị trường {_vn(r['market']['mean'], 3)}; giới hạn {lim}; stop {stops}")
+        return r
+
+    days, results, left_out = [d for d in pd.date_range(args.date_from, until).date if cal.is_trading_day(d)], [], []
+    for d in days:
+        if d > over:
+            got: dict | str = f"phiên chưa xong, chạy lại sau {READY:%H:%M}"
+        elif is_expiry_day(d, cal):
+            got = "ngày đáo hạn (bot không giao dịch)"
+        elif not (raw / d.isoformat()).is_dir():
+            got = "không có thư mục tick"
+        else:
+            got = measure(d)
+        if isinstance(got, str):
+            say(f"{d}: bỏ — {got}")
+            left_out.append(d)
+        else:
+            results.append(got)
     if not results:
-        print(f"❌ không có phiên nào dùng được ({source}) trong {raw} từ {args.date_from} tới {args.date_to}")
+        print(f"❌ không có phiên nào dùng được trong {raw}. Tick nằm ở thư mục khác thì thêm --raw <thư mục đó>, ví dụ --raw D:\\Future-trading\\data\\raw")
         return 2
-    print(render(summarize(results, fees_rt, assumed_side)))
-    print("\n" + exam_text(exam_values(results)))
+    say(f"Dùng {len(results)}/{len(days)} phiên theo lịch" + (f"; bỏ: {', '.join(map(str, left_out))}" if left_out else ""))
+    say(render(summarize(results, fees_rt, assumed_side)))
+    v = stop_audit.exam_values(results)
+    if other or any(s.get(f"exam.{k}") is not None for k in ("fill_cost", "stop_fill")):
+        why = f"đây là lần chạy thử, khác luật ở {', '.join(other)}" if other else "ô đã điền rồi, và phải giữ nguyên cho mọi ý"
+        v |= {"fill_cost": None, "stop_fill": None, "why": why + (f"; {v['why']}" if v["why"] else "")}
+    say(stop_audit.exam_text(v))
+    if v["fill_cost"] is not None:
+        print(_keep(note, printed))
     return 0
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if not stream.isatty():                                     # ống hay file trên Windows dùng bảng mã cũ, không có chữ "Đ", "ế"
+            stream.reconfigure(encoding="utf-8", line_buffering=True)
     raise SystemExit(main())

@@ -62,15 +62,30 @@ python -m backtest.exam bars check
 ```
 
 6. Hai ô `exam.fill_cost` và `exam.stop_fill` trong `config/settings.yaml` phải được điền **sau kiểm toán chi phí lần 2**, trước ý đầu tiên. Lệnh kiểm toán chạy trên
-   laptop, nơi có tick recorder đã ghi. Nó đọc mọi phiên từ 28/11/2026 tới hôm nay, rồi in đúng hai dòng phải điền, hoặc nói vì sao chưa điền được:
+   laptop, nơi có tick recorder đã ghi. Chạy **sau 15:00** (phiên hôm nay mới được tính, và lệnh không tranh bộ nhớ với bot), mất khoảng vài phút. Lấy code mới trước:
+
+```bash
+git pull --rebase
+```
 
 ```bash
 python -m backtest.cost_audit
 ```
 
-   Lần chạy đầu tiên ra được hai dòng là lần dùng. Gửi cả kết quả cho AI ghi vào `research/log.md` trước, rồi mới sửa `config/settings.yaml`. Còn trống thì
-   `register` từ chối chạy. Điền rồi thì giữ nguyên cho mọi ý: hai ô này hoặc các con số của luật chấm mà khác lúc ý cũ được khoá thì máy từ chối ý mới. Đổi chỗ
-   khác của máy chấm (code, giới hạn rủi ro trong cấu hình) thì máy không từ chối, nhưng nói rõ đã đổi gì và ghi vào hồ sơ để bạn biết trước khi duyệt.
+   Báo `không có phiên nào dùng được` là vì tick nằm ở thư mục khác. Chỉ rõ thư mục đó, ví dụ:
+
+```bash
+python -m backtest.cost_audit --raw D:\Future-trading\data\raw
+```
+
+   - Mỗi phiên từ 28/11/2026 có một dòng, kể cả phiên bị bỏ (ngày đáo hạn 17/12, recorder thiếu…). Bị bỏ vài phiên là bình thường; cần ít nhất 10 phiên dùng được.
+   - Đủ thì lệnh in hai dòng phải điền và ghi nguyên văn ra file `kiem_toan_chi_phi_lan_2.txt` cạnh thư mục `raw`. **Lần đầu ra được hai dòng là lần dùng**: chạy lại thì
+     lệnh chỉ in lại file đó. Chưa đủ thì nó nói thiếu gì, và lần sau chạy lại bình thường.
+   - Đừng thêm cờ nào khác ngoài `--raw`: đổi khoảng ngày, nguồn, độ trễ hay số giây chờ thì lệnh coi là chạy thử, in số nhưng không cho hai dòng.
+   - Gửi file đó cho AI. AI ghi vào `research/log.md` trước, rồi tự sửa `config/settings.yaml` và đẩy lên. Bạn không phải sửa gì.
+
+   Hai ô còn trống thì `register` và `try` từ chối chạy. Điền rồi thì giữ nguyên cho mọi ý: hai ô này hoặc các con số của luật chấm mà khác lúc ý cũ được khoá thì máy từ
+   chối ý mới. Đổi chỗ khác của máy chấm (code, giới hạn rủi ro trong cấu hình) thì máy không từ chối, nhưng nói rõ đã đổi gì và ghi vào hồ sơ để bạn biết trước khi duyệt.
 
 ## Một ý, từ đầu tới cuối
 

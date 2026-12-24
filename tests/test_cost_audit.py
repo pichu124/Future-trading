@@ -9,14 +9,19 @@ giả định của backtest (trượt 1 bước + nửa spread làm tròn 1 bư
   phía trước; hết T giây chưa khớp ⇒ đuổi bằng lệnh thị trường. Thiếu hụt tính so với mid lúc ra quyết định.
 - giao dịch thật: nửa spread hiệu dụng |giá khớp − mid|, tỉ lệ khớp ở giá bán / giá mua / giữa.
 """
+import os
+import re
+import subprocess
+import sys
 from datetime import date, datetime, time, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from backtest.cost_audit import (AuditConfig, DayBook, audit_day, decision_times, limit_then_market, load_day,
-                                 main, market_now, render, spread_profile, summarize, trade_stats)
+from backtest.cost_audit import (NOTE, AuditConfig, DayBook, audit_day, decision_times, limit_then_market, load_day,
+                                 main, market_now, quote_shift, render, spread_profile, summarize, trade_stats)
 
 DAY = date(2026, 11, 17)
 SYM = "VN30F2611"
@@ -69,7 +74,7 @@ def test_quote_at_is_last_valid_quote_at_or_before():
 def test_trades_and_quotes_are_split():
     b = book([q("09:00:00", 1300.0, 1300.1), tr("09:00:01", 1300.1, 2, 1300.0, 1300.1)])
     assert len(b.trade_ns) == 1 and b.trade_px[0] == 13001 and b.trade_qty[0] == 2   # giá theo số bước
-    assert len(b.quote_ns) == 2                                                     # tick khớp cũng mang báo giá
+    assert len(b.quote_ns) == 1 and (b.trade_bid[0], b.trade_ask[0]) == (1300.0, 1300.1)      # báo giá tick khớp mang theo không phải tin mới
 
 
 # ---------------------------------------------------------------- spread ----
@@ -305,64 +310,281 @@ def record(root, days, **kw):
         write_day(root, d, full_day(d, i, **kw).assign(symbol=mc.trading_contract(d)))
 
 
-def test_cli_runs_over_recorded_days(tmp_path, capsys):
-    record(tmp_path, [date(2026, 6, 1), date(2026, 6, 2)])
-    code = main(["--raw", str(tmp_path), "--from", "2026-06-01", "--to", "2026-06-05", "--timeouts", "10", "30"])
-    out = capsys.readouterr().out
-    assert code == 0 and "2 ngày" in out and "lệnh thị trường" in out
+def other_channel(root, day, seconds):
+    """Kênh báo giá đóng dấu giờ sàn muộn hơn kênh khớp lệnh `seconds` giây."""
+    df = pd.read_parquet(root / day.isoformat() / "ticks.parquet")
+    df.loc[df["last"].isna(), "ts"] += pd.Timedelta(seconds=seconds)
+    write_day(root, day, df)
 
 
 SESSIONS = [date(2026, 11, 30), *(date(2026, 12, d) for d in (1, 2, 3, 4, 7, 8, 9, 10, 11))]
 
 
-class TestExamVerdict:
-    """Hai dòng cuối nói đúng con số phải điền vào `exam:` của settings.yaml (luật 24/12/2026)."""
+@pytest.fixture(autouse=True)
+def at(monkeypatch):
+    """Đặt giờ Việt Nam lúc gõ lệnh; mặc định chiều 11/12/2026, sau phiên."""
+    def go(text):
+        monkeypatch.setattr("backtest.cost_audit._now", lambda: datetime.fromisoformat(text))
+    go("2026-12-11 16:00")
+    return go
 
-    def test_default_range_is_every_session_since_28_11(self, tmp_path, capsys, monkeypatch):
-        record(tmp_path, [date(2026, 11, 27), *SESSIONS])
-        monkeypatch.setattr("backtest.cost_audit._today", lambda: date(2026, 12, 11))
-        assert main(["--raw", str(tmp_path)]) == 0
-        out = capsys.readouterr().out
-        assert "2026-11-27" not in out and "10 ngày (2026-11-30 → 2026-12-11)" in out
-        assert "  fill_cost: measured\n" in out and "  stop_fill: 0.0\n" in out
 
-    def test_expiry_day_is_left_out(self, tmp_path, capsys):
-        record(tmp_path, [*SESSIONS[1:], date(2026, 12, 17)])                        # 17/12/2026: thứ Năm tuần thứ ba
-        assert main(["--raw", str(tmp_path), "--to", "2026-12-17"]) == 0
+@pytest.fixture
+def raw(tmp_path):
+    """Thư mục tick riêng của từng test: kết luận được ghi cạnh nó."""
+    (tmp_path / "raw").mkdir()
+    return tmp_path / "raw"
+
+
+@pytest.fixture(autouse=True)
+def boxes(monkeypatch):
+    """Cấu hình thật, với hai ô của phòng thi như ý test muốn (mặc định còn trống, kể cả khi repo đã điền)."""
+    import core.settings as S
+    real = S.load_settings()
+
+    def go(risk=None, **exam):
+        s = S.Settings({**real.raw, "exam": {"fill_cost": None, "stop_fill": None, **exam}, "risk": {**real.raw["risk"], **(risk or {})}})
+        monkeypatch.setattr(S, "load_settings", lambda *a, **k: s)
+    go()
+    return go
+
+
+def test_cli_runs_over_recorded_days(raw, capsys):
+    record(raw, [date(2026, 6, 1), date(2026, 6, 2)])
+    code = main(["--raw", str(raw), "--from", "2026-06-01", "--to", "2026-06-05", "--timeouts", "10", "30"])
+    out = capsys.readouterr().out
+    assert code == 0 and "2 ngày" in out and "lệnh thị trường" in out
+
+
+class TestEverySessionIsAccountedFor:
+    """Phiên nào bị bỏ cũng phải nói ra: thiếu lặng lẽ thì không ai biết con số đứng trên phiên nào."""
+
+    def lines(self, capsys):
         out = capsys.readouterr().out
-        assert "2026-12-17: bỏ — ngày đáo hạn" in out and "9 ngày (2026-12-01 → 2026-12-11)" in out
+        return out, {ln[:10]: ln for ln in out.splitlines() if re.match(r"2026-\d\d-\d\d", ln)}
+
+    def test_one_line_for_every_trading_day(self, raw, capsys):
+        record(raw, [date(2026, 11, 30), date(2026, 12, 8)])
+        (raw / "2026-12-01").mkdir()                                                    # thư mục rỗng
+        day = frame([q("09:00:00", 1300.0, 1300.1)], symbol="VN30F2701")
+        write_day(raw, date(2026, 12, 2), day)                                          # chỉ có hợp đồng khác
+        write_day(raw, date(2026, 12, 3), day.assign(symbol="VN30F2612", source="ssi"))    # chỉ có nguồn khác
+        record(raw, [date(2026, 12, 4)], until="10:58:00")                              # recorder chạy thiếu: 208 trên 418 quyết định
+        record(raw, [date(2026, 12, 7)], until="10:59:00")                              # 210: đủ một nửa
+        assert main(["--raw", str(raw), "--to", "2026-12-09"]) == 0
+        out, days = self.lines(capsys)
+        assert list(days) == ["2026-11-30", *(f"2026-12-0{d}" for d in (1, 2, 3, 4, 7, 8, 9))]      # 28–29/11 và 05–06/12 là cuối tuần
+        assert all("không có tick của VN30F2612 từ dnse" in days[f"2026-12-0{d}"] for d in (1, 2, 3))
+        assert "recorder thiếu, chỉ có 208/418 quyết định" in days["2026-12-04"] and "không có thư mục tick" in days["2026-12-09"]
+        assert "210 quyết định" in days["2026-12-07"]
+        assert "Dùng 3/8 phiên theo lịch; bỏ: 2026-12-01, 2026-12-02, 2026-12-03, 2026-12-04, 2026-12-09" in out
+        assert "3 ngày (2026-11-30 → 2026-12-08)" in out
+
+    def test_a_session_shows_the_sums_behind_the_stop_number(self, raw, capsys, monkeypatch):
+        """Có hai tổng của từng phiên thì ai cũng tính lại được d và sai số."""
+        monkeypatch.setattr("backtest.stop_audit.stop_events", lambda *a: {2.5: [(0.1, 1.0), (0.25, 2.0)], 7.5: [(-0.3, 0.5)]})
+        record(raw, SESSIONS[:1])
+        main(["--raw", str(raw), "--to", "2026-11-30"])
+        assert "stop 2,5 điểm chạm 2 lần (chênh 0,35, quãng 3,00), 7,5 điểm chạm 1 lần (chênh -0,30, quãng 0,50)" in self.lines(capsys)[1]["2026-11-30"]
+
+    def test_expiry_day_is_left_out(self, raw, capsys, at):
+        at("2026-12-17 16:00")
+        record(raw, [*SESSIONS[1:], date(2026, 12, 17)])                                # 17/12/2026: thứ Năm tuần thứ ba
+        assert main(["--raw", str(raw)]) == 0
+        out, days = self.lines(capsys)
+        assert "ngày đáo hạn" in days["2026-12-17"] and "9 ngày (2026-12-01 → 2026-12-11)" in out
         assert "mới có 9 phiên" in out and "fill_cost:" not in out and "stop_fill:" not in out
 
-    def test_session_recorded_for_less_than_half_is_left_out(self, tmp_path, capsys):
-        record(tmp_path, SESSIONS[:2])
-        record(tmp_path, [date(2026, 12, 2)], until="10:59:00")                      # 210 trên 418 quyết định: đủ một nửa
-        record(tmp_path, [date(2026, 12, 3)], until="10:58:00")                      # 208
-        assert main(["--raw", str(tmp_path), "--to", "2026-12-11"]) == 0
-        out = capsys.readouterr().out
-        assert "2026-12-03 VN30F2612: bỏ — recorder thiếu, chỉ có 208/418 quyết định" in out and "3 ngày (2026-11-30 → 2026-12-02)" in out
+    @pytest.mark.parametrize("now, used", [("2026-12-11 11:00", 9), ("2026-12-11 14:59", 9), ("2026-12-11 15:00", 10)])
+    def test_the_session_of_today_counts_only_when_it_is_over(self, raw, capsys, at, now, used):
+        """Từ 11 giờ thì đã đủ nửa số quyết định, nhưng nửa phiên không phải một phiên."""
+        at(now)
+        record(raw, SESSIONS)
+        assert main(["--raw", str(raw)]) == 0
+        out, days = self.lines(capsys)
+        assert f"{used} ngày" in out and ("chưa xong, chạy lại sau 15:00" in days["2026-12-11"]) == (used == 9)
+        assert ("fill_cost:" in out) == (used == 10)
 
-    def test_old_sessions_give_no_verdict(self, tmp_path, capsys):
-        record(tmp_path, [date(2026, 11, 27), *SESSIONS])
-        assert main(["--raw", str(tmp_path), "--from", "2026-11-27", "--to", "2026-12-11"]) == 0
-        out = capsys.readouterr().out
-        assert "có phiên trước 2026-11-28 (2026-11-27)" in out and "fill_cost:" not in out
+    def test_nothing_usable_points_to_the_folder(self, raw, capsys):
+        record(raw, [date(2026, 6, 18)])                                                # chỉ một ngày đáo hạn
+        for args in (["--from", "2026-06-18", "--to", "2026-06-19"], ["--from", "2026-06-01", "--to", "2026-06-05"], ["--from", "2026-12-14"]):
+            assert main(["--raw", str(raw), *args]) == 2
+            out = capsys.readouterr().out
+            assert "❌ không có phiên nào dùng được" in out and "--raw" in out and str(raw) in out
 
-    def test_stops_are_watched_up_to_the_flatten_time_of_the_settings(self, tmp_path, monkeypatch):
+    def test_the_measurement_can_be_repeated_from_what_is_printed(self, raw, capsys, monkeypatch):
+        monkeypatch.setattr("backtest.cost_audit._commit", lambda: "abc1234+")
+        record(raw, SESSIONS[:1])
+        main(["--raw", str(raw)])
+        head = capsys.readouterr().out.split("2026-11-30 VN30F2612")[0]
+        for part in ("2026-11-28 → 2026-12-11", "nguồn dnse", "0,3 giây", "0,8 giây", "10/30/60 giây", str(raw), "16:00 11/12/2026", "code abc1234+"):
+            assert part in head
+
+
+class TestTheOneRunThatCounts:
+    """Luật: lần chạy đầu tiên có kết luận là lần dùng. Lệnh tự nhớ điều đó, người chạy không phải nhớ."""
+
+    @pytest.fixture
+    def raw(self, raw):
+        record(raw, SESSIONS)
+        return raw
+
+    def run(self, raw, capsys, *args):
+        assert main(["--raw", str(raw), *args]) == 0
+        return capsys.readouterr().out
+
+    def test_the_first_verdict_is_kept_next_to_the_ticks(self, raw, capsys):
+        out = self.run(raw, capsys)
+        assert "  fill_cost: measured\n" in out and "  stop_fill: 0.0\n" in out and "10 ngày (2026-11-30 → 2026-12-11)" in out
+        kept = raw.parent / NOTE
+        assert str(kept) in out and "gửi" in out
+        text = kept.read_text(encoding="utf-8")
+        assert text.strip() in out and "  fill_cost: measured\n" in text and "2026-11-30 VN30F2612" in text and "trễ" in text
+
+    def test_running_again_shows_the_first_verdict_and_measures_nothing(self, raw, capsys, at, monkeypatch):
+        self.run(raw, capsys)
+        first = (raw.parent / NOTE).read_text(encoding="utf-8")
+        at("2026-12-31 16:00")
+        monkeypatch.setattr("backtest.cost_audit.load_day", lambda *a, **k: pytest.fail("đã đo lại"))
+        again = self.run(raw, capsys)
+        assert first.strip() in again and "Đã có kết luận" in again and (raw.parent / NOTE).read_text(encoding="utf-8") == first
+
+    def test_a_trial_run_after_the_verdict_still_measures_and_leaves_it_alone(self, raw, capsys):
+        self.run(raw, capsys)
+        first = (raw.parent / NOTE).read_text(encoding="utf-8")
+        out = self.run(raw, capsys, "--latency-ms", "900")
+        assert "trễ 0,9 giây" in out and "chạy thử" in out and "Đã có kết luận" not in out and (raw.parent / NOTE).read_text(encoding="utf-8") == first
+
+    @pytest.mark.parametrize("args, flag", [(["--from", "2026-11-29"], "--from"), (["--from", "2026-11-27"], "--from"), (["--to", "2026-12-11"], "--to"),
+                                            (["--latency-ms", "300"], "--latency-ms"), (["--timeouts", "10", "30"], "--timeouts")])
+    def test_a_run_with_other_choices_gives_no_verdict(self, raw, capsys, args, flag):
+        """Đổi độ trễ thôi là ô `stop_fill` đã khác. Chọn khoảng ngày cũng là chọn con số."""
+        out = self.run(raw, capsys, *args)
+        assert "chạy thử" in out and flag in out and "fill_cost:" not in out and "stop_fill:" not in out and not (raw.parent / NOTE).exists()
+
+    def test_an_old_session_is_named(self, raw, capsys):
+        record(raw, [date(2026, 11, 27)])
+        assert "có phiên trước 2026-11-28 (2026-11-27)" in self.run(raw, capsys, "--from", "2026-11-27")
+
+    def test_the_other_feed_gives_no_verdict(self, raw, capsys):
+        for d in SESSIONS:
+            write_day(raw, d, pd.read_parquet(raw / d.isoformat() / "ticks.parquet").assign(source="ssi"))
+        out = self.run(raw, capsys, "--source", "ssi")
+        assert "chạy thử" in out and "--source" in out and "fill_cost:" not in out
+
+    def test_the_rule_written_out_as_flags_is_still_the_rule(self, raw, capsys):
+        assert "  fill_cost: measured\n" in self.run(raw, capsys, "--from", "2026-11-28", "--source", "dnse", "--timeouts", "60", "30", "10")
+
+    def test_without_a_verdict_nothing_is_kept(self, tmp_path, capsys):
+        record(tmp_path / "raw", SESSIONS[1:])
+        assert "mới có 9 phiên" in self.run(tmp_path / "raw", capsys) and not (tmp_path / NOTE).exists()
+
+    @pytest.mark.parametrize("filled", [{"fill_cost": "measured"}, {"stop_fill": 0.0}])
+    def test_boxes_already_filled_are_not_measured_again(self, raw, capsys, boxes, filled):
+        """Hai ô mà đổi giữa chừng thì các ý chấm trước và sau không còn cùng một luật."""
+        boxes(**filled)
+        out = self.run(raw, capsys)
+        assert "đã điền" in out and "  fill_cost:" not in out and not (raw.parent / NOTE).exists()
+
+    def test_a_folder_that_cannot_be_written_does_not_lose_the_verdict(self, raw, capsys):
+        (raw.parent / NOTE).mkdir()                                                          # chỗ của file bị chiếm
+        out = self.run(raw, capsys)
+        assert "  fill_cost: measured\n" in out and "không ghi được" in out
+
+    def test_a_session_whose_channels_have_different_clocks_is_left_out(self, raw, capsys):
+        """Trong ngày giả, báo giá ra trước lần khớp 1 giây: dời 1,05 giây thì vượt qua nó chưa tới 0,1 giây (còn chịu được), dời 1,1 giây thì không."""
+        other_channel(raw, SESSIONS[2], 1.05)
+        other_channel(raw, SESSIONS[3], 1.1)
+        out = self.run(raw, capsys)
+        assert f"{SESSIONS[3]}: bỏ — báo giá và lần khớp đóng dấu giờ lệch nhau 0,15 giây" in out and f"{SESSIONS[2]}: bỏ" not in out
+        assert "mới có 9 phiên" in out and "fill_cost:" not in out
+
+    def test_the_settings_and_both_halves_of_the_day_reach_the_measurement(self, raw, monkeypatch):
+        import backtest.cost_audit as CA
         import backtest.stop_audit as SA
-        seen, real = [], SA.stop_events
-        monkeypatch.setattr(SA, "stop_events", lambda b, segs, cfg, flatten: seen.append(flatten) or real(b, segs, cfg, flatten))
-        record(tmp_path, SESSIONS[:1])
-        assert main(["--raw", str(tmp_path), "--to", "2026-12-11"]) == 0 and seen == [time(14, 25)]
+        seen, audit, stops = [], CA.audit_day, SA.stop_events
+        monkeypatch.setattr(CA, "audit_day", lambda b, day, segs, cfg: seen.append((segs, cfg)) or audit(b, day, segs, cfg))
+        monkeypatch.setattr(SA, "stop_events", lambda b, segs, cfg, flatten: seen.append((segs, cfg, flatten)) or stops(b, segs, cfg, flatten))
+        assert main(["--raw", str(raw)]) == 0
+        (segs, cfg), again = seen[0], seen[1]
+        d = datetime(2026, 11, 30)
+        assert segs == [(d.replace(hour=9), d.replace(hour=11, minute=30)), (d.replace(hour=13), d.replace(hour=14, minute=30))]
+        assert (cfg.tick_size, cfg.latency_s, cfg.timeouts, cfg.entry_from, cfg.entry_until) == (0.1, 0.3, (10, 30, 60), time(9, 15), time(14, 15))
+        assert again == (segs, cfg, time(14, 25)) and len(seen) == 20
 
-    def test_only_left_out_sessions(self, tmp_path, capsys):
-        record(tmp_path, [date(2026, 12, 17)])
-        assert main(["--raw", str(tmp_path), "--to", "2026-12-18"]) == 2
-        assert "❌ không có phiên nào dùng được" in capsys.readouterr().out
+    def test_stops_are_watched_up_to_the_flatten_time_of_the_settings(self, raw, monkeypatch, boxes):
+        import backtest.stop_audit as SA
+        seen, stops = [], SA.stop_events
+        boxes(risk={"flatten_time": "14:20"})
+        monkeypatch.setattr(SA, "stop_events", lambda b, segs, cfg, flatten: seen.append(flatten) or stops(b, segs, cfg, flatten))
+        assert main(["--raw", str(raw), "--to", "2026-11-30"]) == 0 and seen == [time(14, 20)]
 
 
-def test_cli_reports_no_data(tmp_path, capsys):
-    assert main(["--raw", str(tmp_path), "--from", "2026-06-01", "--to", "2026-06-05"]) == 2
-    assert "❌" in capsys.readouterr().out
+def test_the_commit_in_the_header_says_whether_files_were_changed(tmp_path, monkeypatch):
+    import backtest.cost_audit as CA
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True, text=True).stdout.strip()
+    monkeypatch.setattr(CA, "__file__", str(tmp_path / "cost_audit.py"))
+    assert CA._commit() == "?"                                                               # không phải kho git
+    git("init", "-q")
+    (tmp_path / "cost_audit.py").write_text("1")
+    git("add", ".")
+    git("commit", "-qm", "một")
+    assert CA._commit() == git("rev-parse", "--short", "HEAD")
+    (tmp_path / "ngoai.txt").write_text("file lạ không phải code")
+    assert CA._commit() == git("rev-parse", "--short", "HEAD")
+    (tmp_path / "cost_audit.py").write_text("2")
+    assert CA._commit() == git("rev-parse", "--short", "HEAD") + "+"
+    monkeypatch.setenv("PATH", str(tmp_path / "trống"))
+    assert CA._commit() == "?"                                                               # máy không có lệnh git
+
+
+def busy_book(quotes_late=0.0, seconds=1500, at_ask=0.5):
+    """Giá đổi 2 lần mỗi giây; 5 lần khớp mỗi giây, đúng ở giá mua hoặc giá bán đang có. Lần khớp đẩy giá đi thì báo giá mới cùng giờ với nó."""
+    rng = np.random.default_rng(1)
+    at = np.sort(rng.random(5 * seconds)) * seconds
+    moves = rng.random(len(at)) < 0.4
+    before = 18000 + np.r_[0, np.cumsum(np.where(moves, rng.choice([-1, 1], len(at)), 0))[:-1]]
+    after = np.r_[before[1:], before[-1]]
+    trades = pd.DataFrame({"ts": at, "last": (before + (rng.random(len(at)) < at_ask)) / 10, "last_qty": 1.0})
+    quotes = pd.DataFrame({"ts": np.r_[0.0, at[moves]] + quotes_late, "bid": np.r_[before[0], after[moves]] / 10})
+    quotes["ask"] = (quotes["bid"] + 0.1).round(1)
+    df = pd.concat([trades, quotes]).sort_values("ts", kind="stable").reset_index(drop=True)
+    df["ts"] = pd.Timestamp(T("09:15:00")) + pd.to_timedelta(df["ts"], unit="s")
+    return DayBook.from_frame(df.assign(bid_qty=3.0, ask_qty=3.0), TICK)
+
+
+class TestQuoteShift:
+    """Hai kênh phải đóng dấu cùng một đồng hồ, nếu không thì "giá mua lúc lệnh tới sàn" là giá của lúc khác."""
+
+    @pytest.mark.parametrize("late", [0.0, 0.05, 0.1, 0.25, 0.8, 1.95, 7.0, 40.0, -0.05, -0.1, -0.25, -0.8, -7.0])
+    def test_it_is_read_from_where_the_trades_print(self, late):
+        assert quote_shift(busy_book(late), SEG) == pytest.approx(late, abs=0.051 if abs(late) < 2 else 0.26)
+
+    @pytest.mark.parametrize("at_ask", [0.0, 1.0])
+    def test_both_sides_of_the_book_count(self, at_ask):
+        assert quote_shift(busy_book(0.8, at_ask=at_ask), SEG) == pytest.approx(0.8, abs=0.051)
+
+    def test_a_still_market_says_zero(self):
+        assert quote_shift(book([q("09:00:00", 1300.0, 1300.1), tr("10:00:00", 1300.0, 1), tr("10:00:05", 1300.1, 1)]), SEG) == 0.0
+
+    def test_only_the_continuous_session_counts(self):
+        """Lần khớp định kỳ (ATO, ATC) và nghỉ trưa không so với giá mua/bán."""
+        ato = [q("08:59:00", 1300.0, 1300.1), *(tr(f"08:59:3{i}", 1310.0, 1) for i in range(3)), q("08:59:35", 1310.0, 1310.1), q("08:59:55", 1300.0, 1300.1)]
+        assert quote_shift(book([*ato, tr("09:00:01", 1300.1, 1), q("09:00:02", 1305.0, 1305.1)]), SEG) == 0.0
+
+    @pytest.mark.parametrize("rows", [[], [q("09:00:00", 1300.0, 1300.1)], [tr("09:00:00", 1300.0, 1)]])
+    def test_nothing_to_compare_says_zero(self, rows):
+        assert quote_shift(book(rows), SEG) == 0.0
+
+
+def test_output_survives_a_windows_pipe(tmp_path):
+    """Đổi hướng ra file trên Windows dùng bảng mã cũ, không có chữ "Đ", "ế": lệnh chết giữa chừng và mất cả kết quả."""
+    root = Path(__file__).resolve().parents[1]
+    p = subprocess.run([sys.executable, "-m", "backtest.cost_audit", "--raw", str(tmp_path), "--from", "2026-06-01", "--to", "2026-06-05"], cwd=root,
+                       env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}, capture_output=True, timeout=60)
+    assert p.returncode == 2 and "không có phiên nào dùng được" in p.stdout.decode("utf-8"), p.stderr.decode("utf-8", "replace")
 
 
 def test_cli_refuses_a_sealed_day_in_one_line_and_opens_nothing(tmp_path, capsys, monkeypatch):

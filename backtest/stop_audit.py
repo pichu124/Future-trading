@@ -2,8 +2,8 @@
 
 Mô hình nến (`BacktestEngine(stop_depth=d)`) cho stop khớp ở: giá stop − 1 bước trượt − d × (giá stop − cực trị nến), theo chiều vị thế.
 Ở đây đặt stop GIẢ cách giá một khoảng cố định, giờ cố định, cả hai chiều (không có tín hiệu, không tính lãi lỗ), xem lúc giá khớp
-chạm stop thì lệnh thị trường khớp ở đâu, rồi tính d = tổng chênh / tổng quãng. Luật chốt trước khi chạy trên số thật: research/log.md,
-"Kiểm toán chi phí lần 2" (24/12/2026). Lệnh chạy: `python -m backtest.cost_audit`.
+chạm stop thì lệnh thị trường khớp ở đâu, rồi tính d = tổng chênh / tổng quãng, riêng cho từng khoảng cách. Luật chốt trước khi chạy
+trên số thật: research/log.md, "Kiểm toán chi phí lần 2" (24/12/2026). Lệnh chạy: `python -m backtest.cost_audit`.
 """
 from __future__ import annotations
 
@@ -13,33 +13,35 @@ from typing import Optional, Sequence
 
 import numpy as np
 
-from backtest.cost_audit import NS, AuditConfig, DayBook, Segment, _ns, _pool, _vn
+from backtest.cost_audit import NS, AuditConfig, DayBook, Segment, _inside, _ns, _pool, _vn
 
 STOP_POINTS = (2.5, 7.5)            # khoảng 0,1 và 0,3 biên độ ngày cuối 2026
 EVERY, WATCH = timedelta(minutes=5), timedelta(minutes=60)
 FRESH_FROM, MIN_SESSIONS = date(2026, 11, 28), 10
 MARKET_BOUND = 0.1                  # điểm mỗi chiều: trượt 1 bước, spread giả 0
+ASSUMED = 0.2                       # điểm mỗi chiều mà `assumed` tính: trượt 1 bước, spread giả 1 bước
+LOOP_S = 0.5                        # stop DNSE do bot giữ và chỉ được xét mỗi vòng lặp 1 giây (`live/runner.py`): trung bình trễ thêm nửa vòng
 STEP = 0.05
 
 
-def stop_events(b: DayBook, segments: Sequence[Segment], cfg: AuditConfig, flatten: time) -> list[tuple[float, float]]:
-    """[(giá stop − 1 bước − giá khớp thật, giá stop − cực trị nến)] theo chiều vị thế, cho mọi stop giả bị chạm trong ngày."""
-    ok = np.zeros(len(b.trade_ns), dtype=bool)
-    for s, e in segments:
-        ok |= (b.trade_ns >= _ns(s)) & (b.trade_ns < _ns(e))
+def stop_events(b: DayBook, segments: Sequence[Segment], cfg: AuditConfig, flatten: time) -> dict[float, list[tuple[float, float]]]:
+    """{khoảng cách stop: [(giá stop − 1 bước − giá khớp thật, giá stop − cực trị nến)]} theo chiều vị thế, cho mọi stop giả bị chạm trong ngày."""
+    out: dict[float, list[tuple[float, float]]] = {dist: [] for dist in STOP_POINTS}
+    ok = _inside(b.trade_ns, segments)
     ns, px = b.trade_ns[ok], b.trade_px[ok]                                     # giá đếm bằng số bước
     if not len(ns):
-        return []
+        return out
     first = np.flatnonzero(np.r_[True, np.diff(ns // (60 * NS)) > 0])           # lần khớp mở đầu mỗi nến phút
     low, high = np.minimum.reduceat(px, first), np.maximum.reduceat(px, first)
-    tick, delay, stale, out = cfg.tick_size, int(cfg.latency_s * NS), cfg.max_quote_age_s, []
+    tick, stale = cfg.tick_size, cfg.max_quote_age_s
+    sent, delay = int(cfg.latency_s * NS), int((cfg.latency_s + LOOP_S) * NS)
     for s, e in segments:
         t, last_out = s, datetime.combine(s.date(), flatten)
         while t < e:
             ref = int(np.searchsorted(ns, _ns(t), side="right")) - 1
             age = b.quote_age_s(_ns(t))
             if cfg.entry_from <= t.time() < cfg.entry_until and ref >= 0 and age is not None and age <= stale:
-                lo = int(np.searchsorted(ns, _ns(t) + delay, side="right"))
+                lo = int(np.searchsorted(ns, _ns(t) + sent, side="right"))
                 hi = int(np.searchsorted(ns, _ns(min(t + WATCH, last_out)), side="left"))
                 for dist in STOP_POINTS:
                     for side in (1, -1):
@@ -54,7 +56,7 @@ def stop_events(b: DayBook, segments: Sequence[Segment], cfg: AuditConfig, flatt
                             continue
                         bid, ask = b.quote_at(arrive)[:2]
                         worst = int(low[bar] if side > 0 else high[bar])
-                        out.append((side * (stop * tick - (bid if side > 0 else ask)) - tick, side * (stop - worst) * tick))
+                        out[dist].append((side * (stop * tick - (bid if side > 0 else ask)) - tick, side * (stop - worst) * tick))
             t += EVERY
     return out
 
@@ -80,32 +82,37 @@ def fill_value(depth: float, se: float) -> float:
 def exam_values(days: Sequence[dict]) -> dict:
     """Hai ô `exam.fill_cost`, `exam.stop_fill` theo luật 24/12/2026. Chưa đủ điều kiện ⇒ cả hai None, `why` nói vì sao.
 
-    `days`: kết quả `cost_audit.audit_day` của từng phiên dùng được, thêm khoá "stops" = `stop_events`."""
-    market, depth = _pool([d["market"]["values"] for d in days]), stop_depth([d["stops"] for d in days])
+    `days`: kết quả `cost_audit.audit_day` của từng phiên dùng được, thêm "stops" = `stop_events`."""
+    market, depth = _pool([d["market"]["values"] for d in days]), {k: stop_depth([d["stops"][k] for d in days]) for k in STOP_POINTS}
     out = {"fill_cost": None, "stop_fill": None, "why": "", "n_days": len(days), "depth": depth,
            "market_upper": None if market["se"] is None else market["mean"] + 2 * market["se"]}
     old = [d["day"] for d in days if d["day"] < FRESH_FROM]
+    thin = [k for k, d in depth.items() if d is None or d["n_days"] < MIN_SESSIONS]
     if old:
         out["why"] = f"có phiên trước {FRESH_FROM} ({old[0]}), luật chỉ nhận phiên mới"
     elif len(days) < MIN_SESSIONS:
         out["why"] = f"mới có {len(days)} phiên dùng được, cần ít nhất {MIN_SESSIONS}"
-    elif depth is None or depth["n_days"] < MIN_SESSIONS:
-        out["why"] = f"chưa tới {MIN_SESSIONS} phiên có stop bị chạm nên không đo được giá khớp stop"
+    elif thin:
+        out["why"] = f"chưa tới {MIN_SESSIONS} phiên có stop cách {_vn(thin[0], 1)} điểm bị chạm nên không đo được giá khớp stop"
+    elif out["market_upper"] > ASSUMED + 1e-9:
+        out["why"] = (f"lệnh thị trường tốn tới {_vn(out['market_upper'], 4)} điểm mỗi chiều, hơn cả mức {_vn(ASSUMED, 1)} mà `assumed` tính: phải "
+                      "nâng giả định chi phí của backtest trước")
     else:
         out["fill_cost"] = "measured" if out["market_upper"] <= MARKET_BOUND + 1e-9 else "assumed"
-        out["stop_fill"] = fill_value(depth["depth"], depth["se"])
+        out["stop_fill"] = max(fill_value(d["depth"], d["se"]) for d in depth.values())
     return out
 
 
 def exam_text(v: dict) -> str:
-    """Hai dòng YAML để chép vào `exam:` của config/settings.yaml, hoặc vì sao chưa điền được."""
+    """Hai dòng YAML cho `exam:` của config/settings.yaml, hoặc vì sao chưa điền được; rồi các con số đứng sau."""
+    lines = [f"Stop cách {_vn(k, 1)} điểm: " + ("không đo được" if d is None else f"chạm {d['n']} lần trong {d['n_days']} phiên, d = {_vn(d['depth'], 3)} ± "
+                                                f"{_vn(2 * d['se'], 3)}") for k, d in v["depth"].items()]
     if v["fill_cost"] is None:
-        return f"PHÒNG THI (luật 24/12/2026): chưa điền được hai ô trong mục exam: của settings.yaml, vì {v['why']}."
-    d = v["depth"]
+        return "\n".join((*lines, f"PHÒNG THI (luật 24/12/2026): chưa điền được hai ô trong mục exam: của settings.yaml, vì {v['why']}."))
+    side = "không vượt" if v["fill_cost"] == "measured" else "vượt"
     return "\n".join((
-        "PHÒNG THI (luật 24/12/2026): hai dòng cho mục exam: của config/settings.yaml",
+        *lines, "PHÒNG THI (luật 24/12/2026): hai dòng cho mục exam: của config/settings.yaml",
         f"  fill_cost: {v['fill_cost']}",
         f"  stop_fill: {v['stop_fill']}",
-        f"Vì: lệnh thị trường có cận trên {_vn(v['market_upper'], 3)} điểm mỗi chiều (mốc {_vn(MARKET_BOUND, 1)}) trên {v['n_days']} phiên; "
-        f"stop bị chạm {d['n']} lần, d = {_vn(d['depth'], 3)} ± {_vn(2 * d['se'], 3)}.",
-        "Đây là lần dùng: gửi cả kết quả cho AI ghi vào research/log.md trước, rồi mới sửa settings.yaml."))
+        f"Vì: lệnh thị trường có cận trên {_vn(v['market_upper'], 4)} điểm mỗi chiều, {side} mốc {_vn(MARKET_BOUND, 1)}, trên {v['n_days']} phiên; stop thì "
+        f"lấy số lớn hơn trong {len(v['depth'])} khoảng cách, cộng 2 sai số chuẩn rồi làm tròn lên."))

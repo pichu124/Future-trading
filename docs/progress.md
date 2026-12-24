@@ -17,13 +17,20 @@
 ## 2026-12-24 — Công cụ kiểm toán chi phí lần 2 (backtest/stop_audit.py, backtest/cost_audit.py) — bước 0 của "AI đề xuất, máy chấm"
 
 - Luật dùng kết quả viết trước khi chạy trên số thật: `research/log.md`, "Kiểm toán chi phí lần 2". Không phải lần thử, `n_trials` giữ 15.
-- `python -m backtest.cost_audit` nay mặc định đọc từ 28/11/2026 tới hôm nay, bỏ ngày đáo hạn và phiên recorder ghi chưa tới một nửa, rồi in hai dòng để điền
-  `exam.fill_cost`, `exam.stop_fill` (hoặc vì sao chưa điền được).
+- `python -m backtest.cost_audit` đọc từ 28/11/2026 tới phiên gần nhất đã xong, bỏ ngày đáo hạn và phiên recorder ghi chưa tới một nửa, rồi in hai dòng để điền
+  `exam.fill_cost`, `exam.stop_fill` (hoặc vì sao chưa điền được). Mỗi phiên theo lịch có một dòng, kể cả phiên bị bỏ.
 - `backtest/stop_audit.py`: stop giả cách giá 2,5 và 7,5 điểm, cứ 5 phút một lần, cả hai chiều; đo stop khớp ở đâu giữa giá stop và cực trị nến 1 phút.
-- Test: `tests/test_stop_audit.py`, thêm vào `tests/test_cost_audit.py`; 27 lỗi cài cố ý đều bị bắt. Thử trên sổ lệnh giả với sự thật biết trước: số đo hơi cao hơn
-  sự thật, phía an toàn.
-- **Chờ người dùng:** chạy lệnh trên laptop (tick chỉ có ở đó) và gửi kết quả. Chưa chạy trên dữ liệu thật.
-- Giả định còn lại: chi phí đo cuối năm 2026 dùng cho kỳ thi 2020–07/2025; quyết định ở đầu phút, không gắn tín hiệu; độ trễ 0,3 giây theo cấu hình.
+- Hai người soát độc lập nêu 16 lỗi, đã sửa hết trước khi chạy trên phiên nào. Đáng kể: (1) báo giá cũ mà tick khớp mang theo đè lên báo giá mới, làm số đo thấp hơn sự thật
+  khi giá chạy nhanh (sửa ở `DayBook`, P1 cũng theo); (2) quên 0–1 giây chờ vòng lặp của bot khi stop bị chạm; (3) gộp stop gần và stop xa làm một ⇒ nay đo riêng, lấy
+  số xấu hơn; (4) phiên chưa xong cũng bị tính; (5) lần nào chạy cũng in "đây là lần dùng" ⇒ nay lệnh tự ghi kết luận đầu tiên ra file và chạy lại thì chỉ in file đó;
+  (6) điền hai ô thì 137 test phòng thi đỏ ⇒ test nay chạy được cả trước và sau khi điền; (7) đổi hướng ra file trên Windows làm lệnh chết.
+- Thêm một chốt: phiên mà báo giá và lần khớp đóng dấu giờ lệch nhau quá 0,1 giây thì bỏ (`quote_shift`).
+- Test: `tests/test_stop_audit.py`, `tests/test_cost_audit.py`, có một test cho `PaperBroker` khớp trên tick và engine khớp trên nến phải ra cùng giá thoát. Lỗi cài cố ý: đều bị bắt.
+  Thử luật cuối trên chín kiểu thị trường giả: số đo bằng hoặc xấu hơn sự thật ở 96–100 % số nhóm 16 phiên.
+- **Chờ người dùng:** `git pull` trên laptop, chạy lệnh sau 15:00 (tick chỉ có ở đó), gửi file kết quả (`docs/phong_thi.md`, mục "Chuẩn bị một lần", việc 6). Chưa chạy
+  trên dữ liệu thật.
+- Giả định còn lại: chi phí đo cuối năm 2026 dùng cho kỳ thi 2020–07/2025; quyết định ở đầu phút, không gắn tín hiệu; độ trễ gửi lệnh 0,3 giây theo cấu hình, chưa đo thật; độ
+  trễ từ sàn tới máy của bot không tính.
 
 ## 2026-12-23 — Phòng thi: chấm mỗi ý trong ngày đúng một lần (backtest/exam/, backtest/fence.py) — bước 1 của "AI đề xuất, máy chấm"
 

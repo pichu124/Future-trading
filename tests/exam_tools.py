@@ -1,4 +1,5 @@
 """Đồ dùng chung của các test phòng thi."""
+import re
 import shutil
 from contextlib import nullcontext
 from datetime import date, timedelta
@@ -31,6 +32,15 @@ def edit(f: Path, old: str, new: str) -> None:
     f.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
 
 
+def choose(f: Path, **choices) -> None:
+    """Điền các ô của mục `exam:` trong settings.yaml, dù đang trống hay đã có số."""
+    text = f.read_text(encoding="utf-8")
+    for key, value in choices.items():
+        text, n = re.subn(rf"(?m)^(  {key}:)[ \t]*[^ \t#\r\n]+", rf"\1 {value}", text)
+        assert n == 1, f"{f.name}: {key}"
+    f.write_text(text, encoding="utf-8", newline="\n")
+
+
 def small_tree(root: Path) -> Path:
     """Bản chép code thật, chỉ thu nhỏ kỳ thi, sân tập và số lần lật dấu để mỗi lượt chấm mất vài giây."""
     for d in registry.CODE_DIRS:
@@ -45,8 +55,7 @@ def small_tree(root: Path) -> Path:
     edit(root / "backtest/fence.py", "(date(2025, 12, 31), YARD)", f"({YARD_PARTS[0][1]!r}, YARD)".replace("datetime.", ""))
     edit(root / "backtest/fence.py", "(date(2026, 3, 24), OOS_A)",
          f"({YARD_PARTS[1][0] - timedelta(days=1)!r}, OOS_A)".replace("datetime.", ""))
-    edit(root / "config/settings.yaml", "fill_cost: null", "fill_cost: measured")
-    edit(root / "config/settings.yaml", "stop_fill: null", "stop_fill: 0.25")
+    choose(root / "config/settings.yaml", fill_cost="measured", stop_fill=0.25)
     return root
 
 
