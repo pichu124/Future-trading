@@ -14,8 +14,9 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         part:                          # phòng thi chiếm phần lớn thời gian; Windows chậm gấp 4-6 lần nên phải chia nhỏ
           - test_exam_run
-          - test_exam_forward and (TestMissingBars or TestNobodyRewritesTheLedger or TestEveryWeek)
-          - test_exam_forward and not (TestMissingBars or TestNobodyRewritesTheLedger or TestEveryWeek)
+          - test_exam_forward and (TestNobodyRewritesTheLedger or TestMissingBars)
+          - test_exam_forward and (TestIdeasThatSkipTheExam or TestTheNumbersOfRunningIdeas or TestTheLooks)
+          - test_exam_forward and not (TestNobodyRewritesTheLedger or TestMissingBars or TestIdeasThatSkipTheExam or TestTheNumbersOfRunningIdeas or TestTheLooks)
           - test_exam_room or test_exam_practice or test_exam_month
           - test_exam and not (test_exam_run or test_exam_forward or test_exam_room or test_exam_practice or test_exam_month)
           - not test_exam

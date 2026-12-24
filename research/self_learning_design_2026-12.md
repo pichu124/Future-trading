@@ -211,11 +211,11 @@ trong hay ngoài thị trường theo chế độ biến động, khung ngày. N
 
 | Bước | Làm gì | Khi nào |
 |---|---|---|
-| 0 | Kiểm toán chi phí lần 2 trên laptop. Luật đã chốt 28/11, cần ≥ 10 phiên sau 27/11 (tới 22/12 đã qua 16 phiên, không kể đáo hạn); sửa nhỏ để bỏ ngày đáo hạn như đã đề xuất 30/11. Chỉ dùng phí 0,66 và mức 0,56 lệnh/phiên nếu cận trên ≤ 0,1 điểm/chiều; không thì giữ phí 0,87 điểm và đòi ≥ 0,87 lệnh/phiên (hai số trùng nhau là ngẫu nhiên) | Ngay, không cần đổi luật |
+| 0 | Kiểm toán chi phí lần 2 trên laptop. Luật đã chốt 28/11, cần ≥ 10 phiên sau 27/11 (tới 22/12 đã qua 16 phiên, không kể đáo hạn); sửa nhỏ để bỏ ngày đáo hạn như đã đề xuất 30/11. Chỉ dùng phí 0,66 và mức 0,56 lệnh/phiên nếu cận trên ≤ 0,1 điểm/chiều; không thì giữ phí 0,87 điểm và đòi ≥ 0,87 lệnh/phiên (hai số trùng nhau là ngẫu nhiên) | **Công cụ đã xây 24/12/2026** (`docs/phong_thi.md`, bước 6); chờ bạn chạy một lần trên laptop |
 | 1 | **Phòng thi.** Ghi luật đã duyệt vào CLAUDE.md và `research/log.md` trước. Rồi sổ đăng ký máy đọc được, hàng rào ngày, khoá mở một lần, chấm theo luật ĐẠT ở §4, thuế theo giá, lịch nghỉ 2018–2024, chênh roll. Test trên dữ liệu giả, chưa chạy ý nào | **Đã xây 23/12/2026** (hướng dẫn: `docs/phong_thi.md`) |
 | 2 | **Sân tập:** khuôn vào/ra chung, chạy hàng loạt, tự loại các cửa sổ để dành, ghi mọi lần thử vào file riêng (không ghi vào `research/log.md`, vì bộ đếm `n_trials` đếm dòng ở đó). Chạy thử máy bằng tín hiệu ngẫu nhiên | **Đã xây 24/12/2026** (hướng dẫn: `docs/san_tap.md`); còn chờ bạn duyệt khuôn |
 | 3 | Vòng tháng: AI đề xuất, bạn duyệt, máy chấm, một tin Telegram | **Đã xây 24/12/2026** (hướng dẫn: `docs/vong_thang.md`); vòng đầu tiên chờ bước 0, lời duyệt khuôn, và máy thi cùng bản kê nến (`docs/phong_thi.md`, bước 1–5) |
-| 4 | Chạy thử trên phiên mới, mỗi tuần một lần sau khi lưu nến SSI thứ Bảy | **Đã xây 24/12/2026** (`docs/chay_thu.md`); bắt đầu chạy khi có ý đầu tiên ĐẠT |
+| 4 | Chạy thử trên phiên mới, mỗi tuần một lần sau khi lưu nến SSI thứ Bảy | **Đã xây 24/12/2026** (`docs/chay_thu.md`); bắt đầu chạy khi có ý đầu tiên ĐẠT, hoặc ý đầu tiên được duyệt mà không phải thi |
 | 5 | Tự tắt qua nhiều ngày. Đây là luật rủi ro mới, cần thêm vào CLAUDE.md §5 | Đề xuất 24/12/2026 ở cuối mục này, **chờ bạn duyệt**, chưa viết code. Phải xong trước khi có ý nào chạy paper |
 
 - **Test bắt buộc của bước 1:** hai máy cùng mở một ý thì đúng một máy được chấm; đẩy tag lỗi thì không đọc nến; đổi tên, đổi tham số, ý thứ 25 hay cây git bẩn

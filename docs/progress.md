@@ -70,7 +70,7 @@
 - Mã hợp đồng năm 2028 chưa xác minh: `scripts/ssi_archive_plan.py` nay cảnh báo khi gặp.
 - Test: `tests/test_exam_forward.py`; 69 lỗi cài cố ý vào phần sửa sau vòng soát thứ hai, 19 cái lọt lần đầu; 75 lỗi vào phần sửa sau vòng soát cuối (kể cả `list` và quỹ), 5 cái lọt lần đầu;
   48 lỗi vào phần sửa sau lượt soát chốt, 3 cái lọt lần đầu. Nay đều có test giữ (một lỗi cài không đổi hành vi nào của máy nên không tính).
-- CI: ba test xoá thư mục git bằng cách Windows không cho, một test ghi file theo kiểu xuống dòng của Windows, đã sửa; chia lại nhóm test chạy thử, giới hạn mỗi việc 30 phút (Windows đã tới 15 phút).
+- CI: ba test xoá thư mục git bằng cách Windows không cho, một test ghi file theo kiểu xuống dòng của Windows, đã sửa; test chạy thử nay chia ba nhóm (một nhóm từng mất 26 phút trên Windows), giới hạn mỗi việc 30 phút.
 
 ## 2026-12-24 — Sân tập (strategy/template.py, backtest/exam/practice.py) — bước 2 của "AI đề xuất, máy chấm"
 
