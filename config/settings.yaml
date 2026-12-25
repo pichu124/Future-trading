@@ -70,13 +70,13 @@ backtest:
   synthetic_spread_ticks: 1
 
 # Phòng thi (CLAUDE.md mục 6b): hai lựa chọn chốt SAU kiểm toán chi phí lần 2 (`python -m backtest.cost_audit` in ra đúng hai dòng này),
-# TRƯỚC ý thi đầu tiên. null ⇒ phòng thi từ chối chạy.
+# TRƯỚC ý thi đầu tiên. null ⇒ phòng thi từ chối chạy. Điền 25/12/2026 theo research/log.md, "Kết quả kiểm toán chi phí lần 2"; từ nay đứng yên cho mọi ý.
 exam:
   # measured: cận trên kiểm toán ≤ 0,1 điểm/chiều ⇒ spread giả 0 + trượt 1 bước, ý phải có ≥ 0,56 lệnh/phiên;
   # assumed: không đạt ⇒ giữ spread giả 1 + trượt 1 bước, ý phải có ≥ 0,87 lệnh/phiên.
-  fill_cost: null
+  fill_cost: measured
   # Giá khớp stop trên nến: 0 = đúng giá stop, 1 = cực trị nến (số ở giữa = phần quãng đường từ stop tới cực trị).
-  stop_fill: null
+  stop_fill: 0.05
 
 # Paper broker (dùng chung cho backtest và paper trading). Độ trễ từ lúc gửi lệnh tới lúc lệnh
 # có thể khớp. KIỂM TRA LẠI bằng đo thực tế round-trip tới DNSE khi có API key.

@@ -61,7 +61,7 @@ python -m backtest.exam bars manifest
 python -m backtest.exam bars check
 ```
 
-6. Hai ô `exam.fill_cost` và `exam.stop_fill` trong `config/settings.yaml` phải được điền **sau kiểm toán chi phí lần 2**, trước ý đầu tiên. Lệnh kiểm toán chạy trên
+6. **Đã xong 25/12/2026** (`measured` và 0.05), không phải chạy lại. Hai ô `exam.fill_cost` và `exam.stop_fill` trong `config/settings.yaml` phải được điền **sau kiểm toán chi phí lần 2**, trước ý đầu tiên. Lệnh kiểm toán chạy trên
    laptop, nơi có tick recorder đã ghi. Chạy **sau 15:00** (phiên hôm nay mới được tính, và lệnh không tranh bộ nhớ với bot), mất khoảng vài phút. Lấy code mới trước:
 
 ```bash

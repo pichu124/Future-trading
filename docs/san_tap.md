@@ -6,8 +6,8 @@ Sân tập là các phiên 22/07 → 31/12/2025 và 25/03 → 14/10/2026. Các p
 Nó chỉ dùng để loại ý hỏng: không ra lệnh, ra quá ít lệnh, hoặc lỗ. Thử ở đây không trừ vào quỹ 24 ý, nhưng lần nào cũng ghi vào sổ riêng
 `research/exam/yard_log.jsonl`, và người duyệt được báo ý đã đo bao nhiêu lần trong tổng số bao nhiêu lần.
 
-**Chưa dùng được ngay.** Lệnh đo từ chối chạy tới khi hai ô `exam.fill_cost` và `exam.stop_fill` trong `config/settings.yaml` có số. Hai số đó lấy từ kiểm toán chi phí mà
-người dùng chạy trên laptop (`docs/phong_thi.md`, bước 6). AI không tự điền.
+**Dùng được từ 25/12/2026.** Hai ô `exam.fill_cost` (`measured`) và `exam.stop_fill` (0.05) trong `config/settings.yaml` đã điền theo kiểm toán chi phí mà người dùng chạy trên
+laptop (`research/log.md`, "Kết quả kiểm toán chi phí lần 2"). Hai số này đứng yên cho mọi ý, AI không tự đổi.
 
 ## Khuôn vào/ra chung
 

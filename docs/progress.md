@@ -1,5 +1,17 @@
 # Tiến độ
 
+## 2026-12-25 — Kiểm toán chi phí lần 2 xong, sân tập mở; so lệnh giấy với phát lại
+
+- **Kiểm toán chi phí:** người dùng chạy trên laptop, 19 phiên. `exam.fill_cost: measured`, `exam.stop_fill: 0.05`. Ghi vào `research/log.md` trước, điền cấu hình sau. Từ nay `try` chạy được;
+  `register` còn chờ máy thi và bản kê nến (`docs/phong_thi.md`, bước 1–5). Chưa thử ý nào.
+- **`paper_check.py` trên laptop, 32 phiên từ 11/11:** 20 khớp, 12 lệch. 11 phiên lệch cùng một kiểu: bot đóng lệnh vì tưởng DNSE mất kết nối hơn 10 giây. Bot có 14 lệnh thì 11 lệnh bị đóng như vậy,
+  chỉ 3 lệnh chạy trọn (23/11, 27/11, 03/12). Phiên còn lại là 11/11: phát lại có tín hiệu SHORT mà bot không có, chưa rõ vì sao.
+- **Nguyên nhân:** báo động giả. Broker giấy luôn trả lời "còn sống", nên con số hơn 10 giây chỉ có thể do vòng lặp của bot bị chặn. Đúng là lỗi 21/12 (chờ Telegram ngay trong vòng giao dịch), đã sửa
+  ở `8bf437e` chiều 22/12. Chạy test của bản sửa trên code cũ thì ra đúng hai dòng log mà laptop in; trên code mới thì không.
+- **Suy ra, chưa xác nhận:** 24/12 và 25/12 vẫn bị vì laptop chưa lấy code mới. Bot ngày 25/12 chắc chắn chưa phải bản tối 24/12 (bản đó không giao dịch khi chưa bật chiến lược). Phép thử thật là lệnh
+  giấy đầu tiên từ 28/12.
+- Hệ quả: 11 lệnh đó không nói lên điều gì về chiến lược #3. Paper #3 vốn chỉ để kiểm vận hành, nên không kết luận nào phải đổi. `broker_timeout_seconds` giữ 10.
+
 ## 2026-12-24 — Luật tự tắt qua nhiều ngày (live/strategy_file.py, scripts/strategy_switch.py) — bước 5 của "AI đề xuất, máy chấm"
 
 - **Chờ người dùng, một lần trên laptop:** sau `git pull`, bot chạy giấy #3 không giao dịch cho tới khi được bật (`docs/runner.md`, mục "Luật tự tắt"). Chưa bật thì sáng nào nó cũng nhắn 🚨
@@ -39,7 +51,7 @@
 - Tin và `list` nói thẳng khi việc chạy thử bị kẹt từ phiên nào, và khi ý đã ĐẠT mà chưa ai cho chạy thử (chậm một tuần là mất năm phiên). Người đọc không phải
   tự so ngày.
 - `python -m backtest.exam list` ghi tên ý trước, trạng thái sau, và nói số phiên còn lại tới mọi lần nhìn, không chỉ lần gần nhất, cùng phiên cuối đã ghi vào sổ.
-- **Vòng đầu tiên chờ người dùng hai việc:** kiểm toán chi phí lần 2, và máy thi cùng bản kê nến (việc này chỉ chặn đăng ký, không chặn sân tập). Chưa đặt lịch cho phiên AI
+- **Vòng đầu tiên chờ người dùng:** máy thi cùng bản kê nến (kiểm toán chi phí lần 2 đã xong 25/12; việc này chỉ chặn đăng ký, không chặn sân tập). Chưa đặt lịch cho phiên AI
   hằng tháng.
 - Hai người soát đi thử trọn hai tháng trên GitHub giả. Đã sửa: hướng dẫn thiếu bước gộp nhánh tháng trước (phiên AI mới nào cũng đứng ở nhánh mới, nên đếm thiếu); lời duyệt nằm ở nhánh khác
   thì tin vẫn nói `chờ duyệt`; điền sai ô chi phí thì tin nói là chưa có kết quả; không thấy được việc chạy thử đã kẹt mấy tuần; phiên cloud chỉ tải 50 commit gần nhất nên lệnh gộp
