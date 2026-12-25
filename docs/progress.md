@@ -1,5 +1,14 @@
 # Tiến độ
 
+## 2026-12-25 — Sân tập tháng 12/2026: mười ý, tháng này không xin thi
+
+- Mười ý, mười kiểu, mỗi ý đo đúng một lần, không sửa số sau khi đo. File ở `research/exam/yard/2026-12/` (commit trước khi đo), sổ ở `research/exam/yard_log.jsonl`. Quỹ vẫn 0/24, `n_trials` giữ 15.
+- Đủ điều kiện đăng ký: `bay_pha_dinh` (+1,2 ADR) và `dong_truoc_nghi_trua` (+1,0 ADR), cộng cả sân tập. Chia ra chưa tới 0,01 ADR mỗi lệnh, không phân biệt được với may rủi.
+- Hỏng: `atc_hom_qua`, `cu_soc_da_ngung`, `cung_nua_gio`, `hang_t2_ve`, `tin_nho_giot` (lỗ); `gan_dinh_20_phien`, `lenh_don_giua_trua`, `truoc_khi_co_chi_so` (lỗ và quá ít lệnh).
+- **Không xin thi ý nào**, vì lý do chứ không vì lãi: nguồn của hai ý trên chỉ gợi ý cơ chế, không bài nào đo đúng luật này. Osler (2005) nói về lúc stop bị quét, không nói về cú phá đã hỏng;
+  Hong, Wang (2000) là mô hình lý thuyết về giờ đóng cửa. Chưa có gì cho thấy phần thưởng đủ lớn so với phí. Hai ý vẫn nằm đó, xin sau được nếu tìm ra bằng chứng trực tiếp hơn.
+- Việc của người dùng không đổi: chuẩn bị máy thi và bản kê nến (`docs/phong_thi.md`, bước 1–5) trước khi muốn đăng ký ý đầu tiên.
+
 ## 2026-12-25 — Kiểm toán chi phí lần 2 xong, sân tập mở; so lệnh giấy với phát lại
 
 - **Kiểm toán chi phí:** người dùng chạy trên laptop, 19 phiên. `exam.fill_cost: measured`, `exam.stop_fill: 0.05`. Ghi vào `research/log.md` trước, điền cấu hình sau. Từ nay `try` chạy được;
