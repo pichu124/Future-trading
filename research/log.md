@@ -716,6 +716,23 @@ tiên. Bốn luật ngày 28/11 giữ nguyên. Lệnh: `python -m backtest.cost_
   4. Bỏ phiên mà hai kênh lệch giờ. Đo bằng độ dời làm nhiều lần khớp nhất nằm đúng ở giá mua hay giá bán có ngay trước nó; trên sổ giả ra đúng tới 0,05 giây.
   5. Phiên chưa xong không tính; cận trên quá 0,2 không ra `assumed`; phiên nào bị bỏ cũng nói ra; lệnh tự giữ luật chạy một lần.
 
+### Kết quả kiểm toán chi phí lần 2 — 19 phiên 30/11 → 25/12/2026 (chạy 25/12/2026 lúc 15:51, laptop, commit 0a5bb23)
+
+Lần chạy đầu tiên ra kết luận, nên là lần dùng. Không phải một lần thử, `n_trials` giữ 15. Bản in nguyên văn: `research/kiem_toan_chi_phi_lan_2.txt`.
+
+- **Dữ liệu:** 19/20 phiên theo lịch, bỏ 17/12 (ngày đáo hạn). 7.744 quyết định, 76,0 giờ phiên liên tục, 2.201.343 lần khớp.
+- **Lệnh thị trường mỗi chiều:** 0,084 ± 0,002 (2 sai số chuẩn theo ngày), cận trên 0,0860, không quá 0,1 ⇒ **`exam.fill_cost: measured`**: spread giả 0 + trượt 1 bước, ý phải có ≥ 0,56
+  lệnh/phiên. Tính cả phí và thuế là 0,63 điểm mỗi lượt; phòng thi tính 0,667.
+- **Stop:** cách 2,5 điểm chạm 970 lần, d = −0,033 ± 0,023, cận trên −0,010; cách 7,5 điểm chạm 385 lần, d = −0,012 ± 0,052, cận trên 0,040. Lấy số lớn hơn, làm tròn lên bội của 0,05
+  ⇒ **`exam.stop_fill: 0.05`**.
+- **Tính lại độc lập** từ bảng từng ngày trong bản in: 0,0860 / −0,010 / 0,040, khớp. Chưa ai tính lại từ tick: tick chỉ có trên laptop.
+- **Lệnh giới hạn** (chờ 10/30/60 giây rồi đuổi): 0,074 / 0,065 / 0,062, khớp 71/82/87 %. Luật 3 ngày 28/11 giữ nguyên: chưa được đưa vào giả định.
+- **Đo được tới đâu:** 1 hợp đồng, quyết định ở đầu phút, không gắn tín hiệu. Lần khớp thật của cả thị trường có nửa spread hiệu dụng 0,126, cao hơn 0,1, vì khớp dồn vào lúc spread rộng. Ý
+  nào hay vào đúng lúc đó thì chi phí thật có thể cao hơn mức của phòng thi; bước chạy giấy phải để ý chỗ này.
+- **Không đổi** `backtest.slippage_ticks` và `backtest.synthetic_spread_ticks` (vẫn 0,2 điểm mỗi chiều). Luật 2 ngày 28/11 cho phép hạ xuống 0,1, nhưng lần 2 chỉ có mục đích điền hai ô
+  `exam.*`, và #12 đăng ký khi chi phí là 0,2. Giữ mức cao là phía an toàn. Các lần thử cũ giữ kết luận (luật 1).
+- Từ đây hai ô `exam.*` đứng yên cho mọi ý. Chưa ý nào được đo ở sân tập hay đăng ký trước lúc điền.
+
 ### Chuẩn bị công cụ cho #12 (30/11/2026 — TRƯỚC khi chạy #12 trên bất kỳ dữ liệu thật nào)
 
 Không đổi gì trong bản đăng ký #12 (công thức, kỳ 30, chiều −1, ngưỡng 0,10, cửa sổ IS/OOS, `n_trials` 12).

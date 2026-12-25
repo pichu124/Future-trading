@@ -1,0 +1,46 @@
+Kiểm toán chi phí 2026-11-28 → 2026-12-25: nguồn dnse, trễ 0,3 giây (stop 0,8 giây), lệnh giới hạn chờ 10/30/60 giây.
+Tick ở D:\Future-trading\data\raw; chạy lúc 15:51 25/12/2026; code 0a5bb23
+2026-11-30 VN30F2612: 1575351 tick, 416 quyết định; thị trường 0,092; giới hạn 10s 0,100 (73%) 30s 0,085 (81%) 60s 0,072 (87%); stop 2,5 điểm chạm 56 lần (chênh -0,20, quãng 45,60), 7,5 điểm chạm 31 lần (chênh 0,90, quãng 22,30)
+2026-12-01 VN30F2612: 1226799 tick, 256 quyết định; thị trường 0,084; giới hạn 10s 0,087 (78%) 30s 0,100 (81%) 60s 0,063 (88%); stop 2,5 điểm chạm 31 lần (chênh 0,50, quãng 24,60), 7,5 điểm chạm 18 lần (chênh 1,60, quãng 15,50)
+2026-12-02 VN30F2612: 1500033 tick, 416 quyết định; thị trường 0,083; giới hạn 10s 0,070 (73%) 30s 0,079 (81%) 60s 0,073 (86%); stop 2,5 điểm chạm 58 lần (chênh -2,60, quãng 32,50), 7,5 điểm chạm 16 lần (chênh 1,50, quãng 9,90)
+2026-12-03 VN30F2612: 1585750 tick, 416 quyết định; thị trường 0,091; giới hạn 10s 0,066 (72%) 30s 0,080 (82%) 60s 0,112 (85%); stop 2,5 điểm chạm 64 lần (chênh -3,90, quãng 57,70), 7,5 điểm chạm 29 lần (chênh -3,50, quãng 29,60)
+2026-12-04 VN30F2612: 1410883 tick, 416 quyết định; thị trường 0,085; giới hạn 10s 0,095 (70%) 30s 0,075 (81%) 60s 0,050 (85%); stop 2,5 điểm chạm 48 lần (chênh 2,70, quãng 25,30), 7,5 điểm chạm 21 lần (chênh 0,70, quãng 14,60)
+2026-12-07 VN30F2612: 1511475 tick, 416 quyết định; thị trường 0,093; giới hạn 10s 0,086 (72%) 30s 0,054 (83%) 60s 0,033 (89%); stop 2,5 điểm chạm 61 lần (chênh 0,40, quãng 40,00), 7,5 điểm chạm 23 lần (chênh -2,40, quãng 16,40)
+2026-12-08 VN30F2612: 1500633 tick, 416 quyết định; thị trường 0,086; giới hạn 10s 0,097 (71%) 30s 0,110 (79%) 60s 0,085 (84%); stop 2,5 điểm chạm 56 lần (chênh -1,70, quãng 28,50), 7,5 điểm chạm 24 lần (chênh -1,30, quãng 11,30)
+2026-12-09 VN30F2612: 1907231 tick, 416 quyết định; thị trường 0,086; giới hạn 10s 0,079 (74%) 30s 0,076 (83%) 60s 0,080 (88%); stop 2,5 điểm chạm 54 lần (chênh -2,40, quãng 39,60), 7,5 điểm chạm 27 lần (chênh -0,30, quãng 20,30)
+2026-12-10 VN30F2612: 1635950 tick, 416 quyết định; thị trường 0,081; giới hạn 10s 0,072 (71%) 30s 0,068 (83%) 60s 0,076 (88%); stop 2,5 điểm chạm 56 lần (chênh -0,70, quãng 34,00), 7,5 điểm chạm 12 lần (chênh -0,80, quãng 8,80)
+2026-12-11 VN30F2612: 1617533 tick, 416 quyết định; thị trường 0,081; giới hạn 10s 0,080 (70%) 30s 0,074 (81%) 60s 0,059 (87%); stop 2,5 điểm chạm 43 lần (chênh -1,90, quãng 31,50), 7,5 điểm chạm 28 lần (chênh -2,90, quãng 23,00)
+2026-12-14 VN30F2612: 1413995 tick, 416 quyết định; thị trường 0,083; giới hạn 10s 0,081 (71%) 30s 0,063 (82%) 60s 0,051 (88%); stop 2,5 điểm chạm 49 lần (chênh -3,70, quãng 27,80), 7,5 điểm chạm 9 lần (chênh -1,10, quãng 7,90)
+2026-12-15 VN30F2612: 1497083 tick, 416 quyết định; thị trường 0,076; giới hạn 10s 0,077 (66%) 30s 0,046 (81%) 60s 0,034 (87%); stop 2,5 điểm chạm 46 lần (chênh 1,00, quãng 24,00), 7,5 điểm chạm 12 lần (chênh -0,90, quãng 7,00)
+2026-12-16 VN30F2612: 1282693 tick, 416 quyết định; thị trường 0,083; giới hạn 10s 0,044 (69%) 30s 0,033 (81%) 60s 0,041 (87%); stop 2,5 điểm chạm 59 lần (chênh -0,90, quãng 46,80), 7,5 điểm chạm 14 lần (chênh 1,60, quãng 8,50)
+2026-12-17: bỏ — ngày đáo hạn (bot không giao dịch)
+2026-12-18 VN30F2701: 907161 tick, 416 quyết định; thị trường 0,074; giới hạn 10s 0,050 (58%) 30s 0,027 (77%) 60s 0,031 (82%); stop 2,5 điểm chạm 21 lần (chênh -0,90, quãng 12,40), 7,5 điểm chạm 14 lần (chênh 1,20, quãng 6,50)
+2026-12-21 VN30F2701: 1425714 tick, 416 quyết định; thị trường 0,079; giới hạn 10s 0,074 (70%) 30s 0,061 (81%) 60s 0,113 (84%); stop 2,5 điểm chạm 51 lần (chênh -1,10, quãng 42,60), 7,5 điểm chạm 22 lần (chênh 1,80, quãng 18,50)
+2026-12-22 VN30F2701: 2008165 tick, 416 quyết định; thị trường 0,077; giới hạn 10s 0,095 (71%) 30s 0,070 (82%) 60s 0,080 (87%); stop 2,5 điểm chạm 55 lần (chênh -1,80, quãng 43,30), 7,5 điểm chạm 31 lần (chênh -0,50, quãng 22,10)
+2026-12-23 VN30F2701: 1776381 tick, 416 quyết định; thị trường 0,088; giới hạn 10s 0,063 (71%) 30s 0,056 (82%) 60s 0,053 (88%); stop 2,5 điểm chạm 60 lần (chênh -1,00, quãng 46,90), 7,5 điểm chạm 17 lần (chênh 2,10, quãng 16,70)
+2026-12-24 VN30F2701: 1790393 tick, 416 quyết định; thị trường 0,085; giới hạn 10s 0,053 (72%) 30s 0,048 (83%) 60s 0,017 (90%); stop 2,5 điểm chạm 56 lần (chênh -4,50, quãng 31,60), 7,5 điểm chạm 14 lần (chênh 0,60, quãng 11,60)
+2026-12-25 VN30F2701: 1689994 tick, 416 quyết định; thị trường 0,083; giới hạn 10s 0,036 (76%) 30s 0,049 (84%) 60s 0,055 (88%); stop 2,5 điểm chạm 46 lần (chênh 0,90, quãng 31,00), 7,5 điểm chạm 23 lần (chênh -1,60, quãng 11,50)
+Dùng 19/20 phiên theo lịch; bỏ: 2026-12-17
+KIỂM TOÁN CHI PHÍ KHỚP LỆNH — 19 ngày (2026-11-30 → 2026-12-25), 7744 quyết định (đầu phút × 2 chiều)
+Giả định backtest mỗi chiều: 0,20 điểm ⇒ mỗi lượt (gồm phí + thuế 0,467): 0,87 điểm
+Spread theo thời gian (76,0 giờ phiên liên tục): 1 bước 48,3% · 2 bước 32,9% · ≥3 bước 18,8%; nửa spread TB 0,088 điểm; độ sâu nhỏ hơn hai phía (trung vị) 3 HĐ
+  09:00–09:15: nửa spread 0,094; spread 1 bước 44,3% thời gian
+  09:15–10:00: nửa spread 0,085; spread 1 bước 51,9% thời gian
+  10:00–11:00: nửa spread 0,086; spread 1 bước 48,4% thời gian
+  11:00–11:30: nửa spread 0,087; spread 1 bước 48,8% thời gian
+  13:00–14:00: nửa spread 0,088; spread 1 bước 48,0% thời gian
+  14:00–14:30: nửa spread 0,093; spread 1 bước 45,0% thời gian
+Giao dịch thật: 2201343 lần khớp; nửa spread hiệu dụng 0,126 (theo KL 0,137); khớp ở giá bán 47,8%, ở giá mua 49,1%
+Thiếu hụt mỗi chiều so với mid lúc ra quyết định (điểm; ± = 2 sai số chuẩn theo ngày):
+  lệnh thị trường: 0,084 ± 0,002 ⇒ mỗi lượt 0,63
+  giới hạn ở giá tốt nhất, chờ 10 s rồi đuổi: 0,074 ± 0,008; khớp 70,8% ⇒ mỗi lượt 0,61
+  giới hạn ở giá tốt nhất, chờ 30 s rồi đuổi: 0,065 ± 0,010; khớp 81,5% ⇒ mỗi lượt 0,60
+  giới hạn ở giá tốt nhất, chờ 60 s rồi đuổi: 0,062 ± 0,012; khớp 86,8% ⇒ mỗi lượt 0,59
+Rẻ nhất: giới hạn chờ 60 s rồi đuổi — mỗi lượt 0,59 điểm so với giả định 0,87
+(Quyết định ở đầu phút, không gắn tín hiệu: với tín hiệu theo đà, lệnh giới hạn khớp ít hơn và đuổi đắt hơn ⇒ con số của lệnh giới hạn là cận dưới. Hàng chờ không tính huỷ phía trước ⇒ bi quan.)
+Stop cách 2,5 điểm: chạm 970 lần trong 19 phiên, d = -0,033 ± 0,023
+Stop cách 7,5 điểm: chạm 385 lần trong 19 phiên, d = -0,012 ± 0,052
+PHÒNG THI (luật 24/12/2026): hai dòng cho mục exam: của config/settings.yaml
+  fill_cost: measured
+  stop_fill: 0.05
+Vì: lệnh thị trường có cận trên 0,0860 điểm mỗi chiều, không vượt mốc 0,1, trên 19 phiên; stop thì lấy số lớn hơn trong 2 khoảng cách, cộng 2 sai số chuẩn rồi làm tròn lên.
