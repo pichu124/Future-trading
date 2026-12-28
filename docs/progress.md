@@ -4,7 +4,9 @@
 
 - Người dùng chạy `backtest.queue_policy` trên laptop, đủ 20 phiên. Chọn loại lệnh theo hàng chờ không rẻ hơn (−0,002 ± 0,006 điểm mỗi chiều, p 0,699) ⇒ giữ lệnh giới hạn 30 s, P1 đóng.
   Chi tiết ở `research/log.md`, "Kết quả P1". Không đổi code hay cấu hình nào: bot đang dùng lệnh thị trường, và chưa chiến lược nào dùng lệnh giới hạn thật.
-- Còn chờ: `paper_check.py` của phiên 28/12 (phiên đầu tiên có bản sửa lỗi kẹt Telegram); #12 đo phần đầu sau 31/12.
+- `paper_check.py` phiên 28/12, phiên đầu tiên sau khi laptop `git pull`: KHỚP. LONG 13:01:00 @1677,5 → 13:21:14 @1669,5, chạm stop thật, không còn bị đóng vì "mất kết nối". Mới một lệnh nên chưa
+  coi là xong; xem lại sau vài lệnh nữa. Lỗ 8 điểm (chưa phí) của lệnh này không nói gì về chiến lược #3.
+- Còn chờ: #12 đo phần đầu sau 31/12.
 
 ## 2026-12-25 — Kiểm toán chi phí lần 2 xong, sân tập mở; so lệnh giấy với phát lại
 
