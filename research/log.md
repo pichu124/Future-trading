@@ -869,6 +869,30 @@ toán chi phí (đặc biệt luật 3: chỉ vào giả định của chiến l
   mid đi theo chiều lệnh sau 10 s và 30 s (bước giá). Con số vẫn là CẬN DƯỚI cho tín hiệu theo đà (quyết định đầu phút
   không gắn tín hiệu).
 
+### Kết quả P1 — 20 phiên 30/11 → 28/12/2026: GIỮ LỆNH GIỚI HẠN 30 s
+
+Người dùng chạy trên laptop chiều 28/12/2026, đúng lệnh mặc định `python -m backtest.queue_policy`. Lần chạy đầu tiên, 20 phiên (bỏ 17/12 đáo hạn), 8.198 quyết định (bỏ 202: thiếu
+KL chờ hoặc báo giá cũ). Phép đo chi phí ⇒ `n_trials` giữ nguyên.
+
+| Cách vào lệnh | Thiếu hụt mỗi chiều (điểm) | Mỗi lượt, gồm phí |
+|---|---|---|
+| Luôn thị trường (chỉ mô tả) | 0,084 | 0,63 |
+| Luôn giới hạn 30 s rồi đuổi | 0,065 | 0,60 |
+| Chính sách s·I ≥ 1/3 ⇒ thị trường (35,9 % số lần) | 0,068 | 0,60 |
+
+- Giới hạn − chính sách: −0,002 ± 0,006 điểm mỗi chiều, p một phía 0,699. Tính lại từ bảng từng ngày (số làm tròn 0,001): −0,0016, sai số chuẩn 0,0031, p 0,70, chính sách rẻ hơn ở 8/20 phiên.
+- **Kết luận theo luật 03/12: chính sách không rẻ hơn có ý nghĩa ⇒ giữ lệnh giới hạn 30 s** cho chiến lược nào thật sự dùng lệnh giới hạn (hiện chưa có). Không thử ngưỡng khác trên cùng dữ liệu này.
+
+| s·I | n | Thị trường | Giới hạn | Khớp | Mid sau 10 s (bước giá) | Mid sau 30 s |
+|---|---|---|---|---|---|---|
+| [−1,0; −0,6) | 1.562 | 0,058 | 0,025 | 85 % | −0,39 | −0,24 |
+| [−0,6; −0,2) | 1.712 | 0,074 | 0,049 | 84 % | −0,11 | −0,15 |
+| [−0,2; 0,2) | 1.543 | 0,087 | 0,062 | 81 % | −0,01 | −0,03 |
+| [0,2; 0,6) | 1.671 | 0,094 | 0,090 | 80 % | 0,14 | 0,15 |
+| [0,6; 1,0) | 1.710 | 0,104 | 0,097 | 78 % | 0,34 | 0,24 |
+
+- Chỉ mô tả: hàng chờ có báo trước hướng giá, nhưng lớn nhất khoảng 0,4 bước giá (0,04 điểm) sau 10 s, còn chi phí một lượt là khoảng 0,6 điểm. Ngay ở nhóm lệch nhất, lệnh giới hạn cũng không đắt hơn lệnh thị trường.
+
 ## 2026-12-03 — P2: đảo chiều sau phút biến động cực mạnh — phần A (định nghĩa + tiêu chí đủ lực), TRƯỚC hiệu chuẩn
 
 Người dùng chọn làm P2 (03/12/2026, biết trước khả năng thành công thấp). Theo "luật bổ sung cho các phép đo SAU #12":

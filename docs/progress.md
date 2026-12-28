@@ -1,5 +1,11 @@
 # Tiến độ
 
+## 2026-12-28 — P1 có kết quả: giữ lệnh giới hạn 30 s
+
+- Người dùng chạy `backtest.queue_policy` trên laptop, đủ 20 phiên. Chọn loại lệnh theo hàng chờ không rẻ hơn (−0,002 ± 0,006 điểm mỗi chiều, p 0,699) ⇒ giữ lệnh giới hạn 30 s, P1 đóng.
+  Chi tiết ở `research/log.md`, "Kết quả P1". Không đổi code hay cấu hình nào: bot đang dùng lệnh thị trường, và chưa chiến lược nào dùng lệnh giới hạn thật.
+- Còn chờ: `paper_check.py` của phiên 28/12 (phiên đầu tiên có bản sửa lỗi kẹt Telegram); #12 đo phần đầu sau 31/12.
+
 ## 2026-12-25 — Kiểm toán chi phí lần 2 xong, sân tập mở; so lệnh giấy với phát lại
 
 - **Kiểm toán chi phí:** người dùng chạy trên laptop, 19 phiên. `exam.fill_cost: measured`, `exam.stop_fill: 0.05`. Ghi vào `research/log.md` trước, điền cấu hình sau. Từ nay `try` chạy được;
