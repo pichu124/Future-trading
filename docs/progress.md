@@ -1,5 +1,12 @@
 # Tiến độ
 
+## 2027-01-02 — #12 (basis) đo phần đầu: không có tín hiệu, dừng
+
+- Đo đúng lệnh đã đăng ký trên 15/10 → 31/12/2026: 52 ngày, tương quan +0,0049 (ngược chiều), p 0,574, lợi thế −1,00 điểm mỗi lượt sau phí. Không mở phần sau, không sửa tham số.
+  Chi tiết ở `research/log.md`, "Kết quả #12". Cả 12 ý đầu nay đã có kết luận (#8 không kiểm được vì thiếu dữ liệu), chưa ý nào đạt.
+- Kho `claude/ssi-bar-archive` có thêm nến VN30F2610 (16/09 → 15/10/2026). Hôm nay SSI trả rỗng cho nến 1 phút VN30F2611 (đã đáo hạn), nên vẫn phải lưu hằng tuần.
+- Không đổi code hay cấu hình nào.
+
 ## 2026-12-28 — P1 có kết quả: giữ lệnh giới hạn 30 s
 
 - Người dùng chạy `backtest.queue_policy` trên laptop, đủ 20 phiên. Chọn loại lệnh theo hàng chờ không rẻ hơn (−0,002 ± 0,006 điểm mỗi chiều, p 0,699) ⇒ giữ lệnh giới hạn 30 s, P1 đóng.
